@@ -1,0 +1,6 @@
+{
+  "name": "ExamSphere",
+  "description": "Telegram-based MCQ learning, live CBT examination platform, and admin control panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

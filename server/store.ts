@@ -1,0 +1,394 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type {
+  AdminAccount,
+  AdminAuditLog,
+  Announcement,
+  Chapter,
+  CommunityMembership,
+  Course,
+  CourseEnrollment,
+  DetectedTelegramGroup,
+  ExamSession,
+  LiveExamination,
+  LiveExamSession,
+  McqSet,
+  NotificationRecord,
+  PaymentOrder,
+  PlatformSettings,
+  PracticeAttempt,
+  Question,
+  ScheduledGroupMessage,
+  Student,
+  Subject,
+  SupportTicket,
+  TelegramCommunity,
+  TelegramInviteLink,
+  TelegramQuizAnswer,
+  TelegramQuizPoll,
+  UpiBankStatement,
+  UpiBankTransaction,
+} from '../src/shared/types.ts';
+import {
+  detectSupabaseKeyRole,
+  isSupabaseConfigured,
+  loadDatabaseFromSupabase,
+  supabaseSyncer,
+} from './supabase.ts';
+
+export interface PlatformDatabase {
+  admin: AdminAccount | null;
+  students: Student[];
+  courses: Course[];
+  enrollments: CourseEnrollment[];
+  subjects: Subject[];
+  chapters: Chapter[];
+  mcqSets: McqSet[];
+  questions: Question[];
+  practiceAttempts: PracticeAttempt[];
+  examinations: LiveExamination[];
+  examSessions: ExamSession[];
+  liveExamSessions: LiveExamSession[];
+  telegramQuizPolls: TelegramQuizPoll[];
+  telegramQuizAnswers: TelegramQuizAnswer[];
+  payments: PaymentOrder[];
+  bankStatements: UpiBankStatement[];
+  bankTransactions: UpiBankTransaction[];
+  processedWebhookEvents: string[];
+  communities: TelegramCommunity[];
+  detectedTelegramGroups: DetectedTelegramGroup[];
+  inviteLinks: TelegramInviteLink[];
+  memberships: CommunityMembership[];
+  announcements: Announcement[];
+  scheduledGroupMessages: ScheduledGroupMessage[];
+  supportTickets: SupportTicket[];
+  notifications: NotificationRecord[];
+  auditLogs: AdminAuditLog[];
+  settings: PlatformSettings;
+}
+
+export type StorageMode = 'supabase' | 'local_empty' | 'supabase_error';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_FILE = path.join(DATA_DIR, 'examsphere-store.json');
+
+// RFC 4122 UUIDs so every record maps directly to PostgreSQL UUID primary keys
+export function uid(_prefix = 'id'): string {
+  return crypto.randomUUID();
+}
+
+export function buildDefaultSettings(): PlatformSettings {
+  return {
+    platformName: 'ExamSphere',
+    logoUrl: '',
+    brandColor: '#4338ca',
+    themeMode: 'system',
+    brandTagline: 'MCQ Learning & Live Examination Platform',
+    supportContact: '',
+    supportBotUrl: '',
+    timezone: 'Asia/Kolkata',
+    defaultLanguage: 'English',
+    upiId: process.env.UPI_ID?.trim() || '',
+    upiMerchantName: process.env.UPI_MERCHANT_NAME?.trim() || 'ExamSphere Education',
+    paymentInstructions:
+      'Pay via any UPI app or scan the dynamic QR code for the exact order amount. After payment, upload your receipt screenshot and submit the 12-digit UTR/RRN for bank statement verification.',
+    manualVerificationEnabled: true,
+    upiReceiptRetentionDays: 30,
+    defaultMarksPerCorrect: 2,
+    defaultNegativeMarking: 0.66,
+    defaultResultPolicy: 'immediate',
+    defaultReminderMinutes: [1440, 60, 15, 0],
+    defaultLeaderboardEnabled: true,
+    notificationToggles: {
+      purchaseSuccess: true,
+      paymentFailed: true,
+      courseActivated: true,
+      expiryReminders: true,
+      newCourse: true,
+      newMcqSet: true,
+      examReminders: true,
+      examStart: true,
+      resultPublished: true,
+      supportReply: true,
+      groupAnnouncements: true,
+    },
+    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME?.trim() || '',
+    miniAppUrl: process.env.MINI_APP_URL?.trim() || '',
+    rateLimitPerMinute: 120,
+    sessionTimeoutMinutes: 480,
+    businessIdentity: {
+      ownerName: 'Arman Kumar Mohanty',
+      supportEmail: 'support@adyansh.academy',
+      supportPhone: '+91 98765 43210',
+      businessAddress: 'Bhubaneswar, Odisha, India — 751024',
+      supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+    },
+  };
+}
+
+export function buildEmptyDatabase(): PlatformDatabase {
+  return {
+    admin: null,
+    students: [],
+    courses: [],
+    enrollments: [],
+    subjects: [],
+    chapters: [],
+    mcqSets: [],
+    questions: [],
+    practiceAttempts: [],
+    examinations: [],
+    examSessions: [],
+    liveExamSessions: [],
+    telegramQuizPolls: [],
+    telegramQuizAnswers: [],
+    payments: [],
+    bankStatements: [],
+    bankTransactions: [],
+    processedWebhookEvents: [],
+    communities: [],
+    detectedTelegramGroups: [],
+    inviteLinks: [],
+    memberships: [],
+    announcements: [],
+    scheduledGroupMessages: [],
+    supportTickets: [],
+    notifications: [],
+    auditLogs: [],
+    settings: buildDefaultSettings(),
+  };
+}
+
+class PlatformStore {
+  private db: PlatformDatabase;
+  private mode: StorageMode = 'local_empty';
+  private connectionDetail = '';
+  private persistDisabled = false;
+
+  constructor() {
+    this.db = this.loadLocal();
+  }
+
+  private loadLocal(): PlatformDatabase {
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      if (fs.existsSync(DATA_FILE)) {
+        const raw = fs.readFileSync(DATA_FILE, 'utf8');
+        const parsed = JSON.parse(raw) as PlatformDatabase;
+        // Merge default settings cleanly in case new keys were added
+        parsed.settings = { ...buildDefaultSettings(), ...(parsed.settings || {}) };
+        parsed.liveExamSessions = parsed.liveExamSessions || [];
+        parsed.telegramQuizPolls = parsed.telegramQuizPolls || [];
+        parsed.telegramQuizAnswers = parsed.telegramQuizAnswers || [];
+        parsed.bankStatements = parsed.bankStatements || [];
+        parsed.bankTransactions = parsed.bankTransactions || [];
+        parsed.scheduledGroupMessages = parsed.scheduledGroupMessages || [];
+        return parsed;
+      }
+    } catch (err) {
+      console.error('Failed to read local store file, starting empty:', err);
+    }
+    const empty = buildEmptyDatabase();
+    this.persistLocal(empty);
+    return empty;
+  }
+
+  async init(): Promise<void> {
+    if (!isSupabaseConfigured()) {
+      this.mode = 'local_empty';
+      this.connectionDetail = 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set. Running with a clean empty store (no demo data).';
+      return;
+    }
+
+    try {
+      const remoteDb = await loadDatabaseFromSupabase(buildDefaultSettings());
+      this.db = remoteDb;
+      supabaseSyncer.seedSnapshot(remoteDb);
+      this.mode = 'supabase';
+      this.connectionDetail = 'Connected to Supabase PostgreSQL.';
+      console.log('ExamSphere connected to Supabase PostgreSQL.');
+    } catch (err) {
+      this.mode = 'supabase_error';
+      this.connectionDetail = err instanceof Error ? err.message : 'Unable to connect to Supabase PostgreSQL.';
+      console.error('Supabase connection failed:', this.connectionDetail);
+    }
+    this.purgeExpiredEnrollments();
+  }
+
+  setPersistDisabled(disabled: boolean): void {
+    this.persistDisabled = disabled;
+  }
+
+  private persistLocal(data: PlatformDatabase): void {
+    if (this.persistDisabled) return;
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      const tmp = `${DATA_FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+      fs.renameSync(tmp, DATA_FILE);
+    } catch (err) {
+      console.error('Failed to persist local store file:', err);
+    }
+  }
+
+  read(): PlatformDatabase {
+    return this.db;
+  }
+
+  getLatestLiveSession(examId: string): LiveExamSession | null {
+    const sessions = (this.db.liveExamSessions || []).filter((s) => s.examinationId === examId);
+    if (!sessions.length) return null;
+    return [...sessions].sort((a, b) => {
+      if (b.sessionNumber !== a.sessionNumber) return b.sessionNumber - a.sessionNumber;
+      return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
+    })[0];
+  }
+
+  save(): void {
+    if (this.persistDisabled) return;
+    if (this.mode === 'supabase') {
+      supabaseSyncer.enqueue(this.db);
+    } else {
+      this.persistLocal(this.db);
+    }
+  }
+
+  async saveNow(): Promise<{ ok: boolean; error?: string }> {
+    if (this.persistDisabled) return { ok: true };
+    if (this.mode === 'supabase_error' && isSupabaseConfigured()) {
+      const pendingBackup = this.db;
+      await this.init();
+      // If reconnect succeeded, restore unsaved local edits if Supabase was empty? Keep Supabase as source of truth
+      if (this.mode === 'supabase_error') {
+        this.db = pendingBackup;
+      }
+    }
+    if (this.mode === 'supabase') {
+      return supabaseSyncer.flushNow(this.db);
+    }
+    this.persistLocal(this.db);
+    if (this.mode === 'supabase_error') {
+      return {
+        ok: false,
+        error: `Not saved to Supabase: ${this.connectionDetail}`,
+      };
+    }
+    return { ok: true };
+  }
+
+  async reconnectSupabase(): Promise<ReturnType<PlatformStore['getStorageStatus']>> {
+    await this.init();
+    return this.getStorageStatus();
+  }
+
+  getStorageStatus(): {
+    mode: StorageMode;
+    supabaseConfigured: boolean;
+    connected: boolean;
+    keyRole: string;
+    detail: string;
+    lastSyncError?: string;
+  } {
+    return {
+      mode: this.mode,
+      supabaseConfigured: isSupabaseConfigured(),
+      connected: this.mode === 'supabase',
+      keyRole: detectSupabaseKeyRole(),
+      detail: this.connectionDetail,
+      lastSyncError: supabaseSyncer.lastError || undefined,
+    };
+  }
+
+  addAudit(adminName: string, action: string, entityType: string, entityId: string, details: string): void {
+    this.db.auditLogs.unshift({
+      id: uid('aud'),
+      adminName,
+      action,
+      entityType,
+      entityId,
+      details,
+      createdAt: new Date().toISOString(),
+    });
+    if (this.db.auditLogs.length > 500) {
+      this.db.auditLogs.length = 500;
+    }
+  }
+
+  hasActiveEnrollment(studentId: string, courseId: string): boolean {
+    const course = this.db.courses.find((c) => c.id === courseId);
+    if (!course) return false;
+    if (course.isFree) return true;
+    const now = Date.now();
+    return this.db.enrollments.some(
+      (e) =>
+        e.studentId === studentId &&
+        e.courseId === courseId &&
+        e.status === 'active' &&
+        new Date(e.expiresAt).getTime() > now,
+    );
+  }
+
+  /**
+   * Automatically expires overdue course enrollments and deletes that student's
+   * practice attempts/scores and live exam sessions/results for the expired course.
+   */
+  purgeExpiredEnrollments(targetStudentId?: string): number {
+    const now = Date.now();
+    let purgedCount = 0;
+
+    for (const enr of this.db.enrollments) {
+      if (targetStudentId && enr.studentId !== targetStudentId) continue;
+      if (enr.status !== 'active') continue;
+      if (new Date(enr.expiresAt).getTime() > now) continue;
+
+      enr.status = 'expired';
+      purgedCount += 1;
+
+      const course = this.db.courses.find((c) => c.id === enr.courseId);
+      const subjectIds = new Set(
+        this.db.subjects.filter((s) => s.courseId === enr.courseId).map((s) => s.id),
+      );
+      const chapterIds = new Set(
+        this.db.chapters.filter((ch) => subjectIds.has(ch.subjectId)).map((ch) => ch.id),
+      );
+      const mcqSetIds = new Set(
+        this.db.mcqSets.filter((m) => chapterIds.has(m.chapterId)).map((m) => m.id),
+      );
+      const examIds = new Set(
+        this.db.examinations.filter((ex) => ex.courseId === enr.courseId).map((ex) => ex.id),
+      );
+
+      const beforePractice = this.db.practiceAttempts.length;
+      this.db.practiceAttempts = this.db.practiceAttempts.filter(
+        (a) => !(a.studentId === enr.studentId && mcqSetIds.has(a.mcqSetId)),
+      );
+      const removedPractice = beforePractice - this.db.practiceAttempts.length;
+
+      const beforeSessions = this.db.examSessions.length;
+      this.db.examSessions = this.db.examSessions.filter(
+        (s) => !(s.studentId === enr.studentId && examIds.has(s.examinationId)),
+      );
+      const removedSessions = beforeSessions - this.db.examSessions.length;
+
+      this.addAudit(
+        'System',
+        'Course Validity Expired — Scores Purged',
+        'enrollment',
+        enr.id,
+        `${course?.name || enr.courseId} expired: removed ${removedPractice} practice attempt(s) and ${removedSessions} exam session(s).`,
+      );
+    }
+
+    if (purgedCount > 0) {
+      this.save();
+    }
+    return purgedCount;
+  }
+}
+
+export const store = new PlatformStore();

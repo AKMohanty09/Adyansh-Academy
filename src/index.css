@@ -1,0 +1,410 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "katex/dist/katex.min.css";
+
+@theme {
+  /* Adyansh Academy — 3-Family Typography */
+  --font-display: "Wix Madefor Display", system-ui, sans-serif;
+  --font-sans: "Instrument Sans", system-ui, sans-serif;
+  --font-karla: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, monospace;
+
+  /* Adyansh Academy — Semantic Color Tokens (Dark-Mode-First Slate-Navy & Warm Amber) */
+  --color-primary: #FFC880;
+  --color-on-primary: #452B00;
+  --color-primary-container: #F5A623;
+  --color-on-primary-container: #291800;
+
+  --color-secondary: #AFC9EA;
+  --color-on-secondary: #18324D;
+  --color-secondary-container: #324B67;
+  --color-on-secondary-container: #D1E4FF;
+
+  --color-tertiary: #FFC2CE;
+  --color-on-tertiary: #66002B;
+  --color-tertiary-container: #FF98B1;
+  --color-on-tertiary-container: #3F0018;
+
+  --color-success: #6EE7B7;
+  --color-on-success: #022C22;
+  --color-success-container: #064E3B;
+  --color-on-success-container: #D1FAE5;
+
+  --color-error: #FFB4AB;
+  --color-on-error: #690005;
+  --color-error-container: #93000A;
+  --color-on-error-container: #FFDAD6;
+
+  --color-surface: #05151F;
+  --color-surface-dim: #05151F;
+  --color-surface-bright: #2C3B47;
+  --color-surface-lowest: #02101A;
+  --color-surface-low: #0E1D28;
+  --color-surface-container: #12212C;
+  --color-surface-high: #1D2C37;
+  --color-surface-highest: #283642;
+  --color-surface-variant: #3A4855;
+
+  --color-on-surface: #D5E4F4;
+  --color-on-surface-variant: #B9C8D7;
+  --color-outline: #8393A0;
+  --color-outline-variant: #283642;
+
+  --color-inverse-surface: #D5E4F4;
+  --color-inverse-on-surface: #23323E;
+  --color-inverse-primary: #835500;
+
+  /* Harmonize Tailwind slate ramp with Adyansh Academy slate-navy tonal layers */
+  --color-slate-50: #F4F7FA;
+  --color-slate-100: #E7EEF5;
+  --color-slate-200: #CFD9E3;
+  --color-slate-300: #B9C8D7;
+  --color-slate-400: #8393A0;
+  --color-slate-500: #5B6E7E;
+  --color-slate-600: #3A4855;
+  --color-slate-700: #283642;
+  --color-slate-800: #1D2C37;
+  --color-slate-900: #12212C;
+  --color-slate-950: #05151F;
+
+  /* Adyansh Academy Shape Scale */
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+}
+
+:root {
+  color-scheme: light;
+  --brand-primary: #F5A623;
+  --brand-primary-hover: #D98E10;
+  --brand-primary-light: #FFC880;
+  --brand-on-primary: #291800;
+  --brand-soft: rgba(245, 166, 35, 0.14);
+  --brand-border: rgba(180, 105, 0, 0.34);
+  --brand-text: #8A5200;
+
+  /* Light-mode tonal equivalents */
+  --app-bg: #F4F7FA;
+  --app-surface-lowest: #FFFFFF;
+  --app-surface-low: #EEF3F8;
+  --app-surface: #FFFFFF;
+  --app-surface-high: #E7EEF5;
+  --app-border: #CFD9E3;
+  --app-text: #0B1F2E;
+  --app-text-muted: #4B5F70;
+  --app-accent-secondary: #18324D;
+  --app-accent-tertiary: #9D174D;
+
+  /* Motion tokens */
+  --motion-state: 120ms ease-out;
+  --motion-enter: 220ms cubic-bezier(0.2, 0, 0, 1);
+  --motion-exit: 150ms cubic-bezier(0.3, 0, 1, 1);
+}
+
+.dark {
+  color-scheme: dark;
+  --brand-primary: #F5A623;
+  --brand-primary-hover: #FFC880;
+  --brand-primary-light: #FFC880;
+  --brand-on-primary: #291800;
+  --brand-soft: rgba(245, 166, 35, 0.14);
+  --brand-border: rgba(255, 200, 128, 0.34);
+  --brand-text: #FFC880;
+
+  /* Adyansh Academy dark-mode tonal layers */
+  --app-bg: #05151F;
+  --app-surface-lowest: #02101A;
+  --app-surface-low: #0E1D28;
+  --app-surface: #12212C;
+  --app-surface-high: #1D2C37;
+  --app-border: #283642;
+  --app-text: #D5E4F4;
+  --app-text-muted: #B9C8D7;
+  --app-accent-secondary: #AFC9EA;
+  --app-accent-tertiary: #FFC2CE;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-karla {
+  font-family: var(--font-sans);
+}
+
+.font-mono,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Crisp dark-mode optical legibility */
+.dark body {
+  letter-spacing: 0.005em;
+}
+
+/* Accessible focus rings anchored in warm amber-gold */
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+@keyframes podiumRise {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes crownFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes surfaceEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes marqueeScroll {
+  0%,
+  15% {
+    transform: translateX(0);
+  }
+  85%,
+  100% {
+    transform: translateX(min(0px, calc(-100% + 100cqi)));
+  }
+}
+
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes toastSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastSlideDown {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastCountdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-podium-rise {
+  animation: podiumRise 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-crown-float {
+  animation: crownFloat 3s ease-in-out infinite;
+}
+
+.animate-surface-enter {
+  animation: surfaceEnter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-drawer-in {
+  animation: drawerSlideIn 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-toast-up {
+  animation: toastSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-down {
+  animation: toastSlideDown 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-enter {
+  animation: toastEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.title-marquee-container {
+  container-type: inline-size;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.title-marquee-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.title-marquee-container:hover .title-marquee-text,
+.title-marquee-container:focus-within .title-marquee-text,
+.title-marquee-container[data-scrolling="true"] .title-marquee-text,
+.title-marquee-container[data-auto-scroll="true"] .title-marquee-text {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  animation: marqueeScroll 5.5s linear infinite alternate;
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(148, 163, 184, 0.22);
+}
+
+.dark .shimmer {
+  background-color: #1d2c37;
+}
+
+.shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: shimmerSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(175, 201, 234, 0.14) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes preloaderRail {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-preloader-rail {
+  animation: preloaderRail 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-podium-rise,
+  .animate-crown-float,
+  .animate-surface-enter,
+  .animate-drawer-in,
+  .animate-preloader-rail,
+  .shimmer::after,
+  .title-marquee-container:hover .title-marquee-text,
+  .title-marquee-container:focus-within .title-marquee-text,
+  .title-marquee-container[data-scrolling="true"] .title-marquee-text,
+  .title-marquee-container[data-auto-scroll="true"] .title-marquee-text {
+    animation: none;
+  }
+}
+
+/* Subtle scrollbar for dense admin tables and CBT question palettes */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(131, 147, 160, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(131, 147, 160, 0.48);
+}
+
+.katex {
+  font-size: 1.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

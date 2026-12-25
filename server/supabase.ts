@@ -1,0 +1,1810 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  AdminAuditLog,
+  Announcement,
+  Chapter,
+  CommunityMembership,
+  Course,
+  CourseEnrollment,
+  ExamAnswerRecord,
+  ExamSession,
+  ExamSnapshotQuestion,
+  LiveExamination,
+  LiveExamSession,
+  McqSet,
+  NotificationRecord,
+  PaymentOrder,
+  PlatformSettings,
+  PracticeAnswerRecord,
+  PracticeAttempt,
+  Question,
+  ScheduledGroupMessage,
+  ScoredResult,
+  Student,
+  Subject,
+  SupportTicket,
+  TelegramCommunity,
+  TelegramInviteLink,
+  TelegramQuizAnswer,
+  TelegramQuizPoll,
+  TopicBreakdownItem,
+  UpiBankStatement,
+  UpiBankTransaction,
+} from '../src/shared/types.ts';
+import type { PlatformDatabase } from './store.ts';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(v?: string | null): v is string {
+  return Boolean(v && UUID_RE.test(v));
+}
+
+export function normalizeSupabaseUrl(raw?: string): string {
+  if (!raw) return '';
+  let url = raw.trim().replace(/^SUPABASE_URL\s*=\s*/i, '');
+  url = url.replace(/^["'\s]+|["'\s]+$/g, '');
+  url = url.replace(/\/(rest|auth|storage)\/v\d+\/?$/i, '');
+  url = url.replace(/\/+$/, '');
+  return url;
+}
+
+export function normalizeSupabaseKey(raw?: string): string {
+  if (!raw) return '';
+  let key = raw.trim().replace(/^SUPABASE_SERVICE_ROLE_KEY\s*=\s*/i, '');
+  key = key.replace(/^["'\s]+|["'\s]+$/g, '');
+  key = key.replace(/^Bearer\s+/i, '');
+  key = key.replace(/^["'\s]+|["'\s]+$/g, '');
+  return key;
+}
+
+export function isSupabaseConfigured(): boolean {
+  return Boolean(
+    normalizeSupabaseUrl(process.env.SUPABASE_URL) &&
+      normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY),
+  );
+}
+
+/**
+ * Safely inspect the configured Supabase key type without exposing any secret value.
+ * Helps immediately diagnose accidentally using the `anon` / publishable key, quotes,
+ * swapped URL/key values, or a malformed token instead of `service_role` / `sb_secret_...`.
+ */
+export function detectSupabaseKeyRole(rawKey?: string): string {
+  const key = normalizeSupabaseKey(rawKey ?? process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!key) return 'missing';
+  if (/^https?:\/\//i.test(key)) return 'unknown (looks like a URL — paste the API key, not SUPABASE_URL)';
+  if (key.startsWith('sb_publishable_')) return 'publishable (wrong key — use service_role/secret)';
+  if (key.startsWith('sb_secret_')) return 'sb_secret';
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+      const payload = JSON.parse(payloadJson) as { role?: string };
+      if (payload.role) return String(payload.role);
+      return 'unknown (JWT without role claim)';
+    } catch {
+      return 'unknown (malformed JWT)';
+    }
+  }
+  if (key.length < 24) return 'unknown (too short — key may be truncated or wrong secret)';
+  return 'unknown (not a Supabase service_role JWT or sb_secret_ key)';
+}
+
+function getClient(): SupabaseClient | null {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!url || !key) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('SUPABASE_URL must start with https://');
+    }
+  } catch {
+    throw new Error('SUPABASE_URL is not a valid URL. Use your Supabase Project URL (https://<project-ref>.supabase.co).');
+  }
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function selectAll<T>(client: SupabaseClient, table: string): Promise<T[]> {
+  const PAGE_SIZE = 1000;
+  const rows: T[] = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await client.from(table).select('*').range(offset, offset + PAGE_SIZE - 1);
+    if (error) {
+      if (/invalid api key/i.test(error.message)) {
+        const roleHint = detectSupabaseKeyRole();
+        throw new Error(
+          `Supabase rejected SUPABASE_SERVICE_ROLE_KEY ("Invalid API key", detected: ${roleHint}). Open Supabase Dashboard → Project Settings → API Keys, copy the exact "service_role" (or "sb_secret_...") key without quotes or extra spaces, and save it in AI Studio Secrets.`,
+        );
+      }
+      throw new Error(`Supabase read failed on "${table}": ${error.message}`);
+    }
+    const batch = (data || []) as T[];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+    offset += PAGE_SIZE;
+  }
+
+  return rows;
+}
+
+export async function loadDatabaseFromSupabase(
+  defaultSettings: PlatformSettings,
+): Promise<PlatformDatabase> {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (/^https?:\/\//i.test(key) && !/^https?:\/\//i.test(url)) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY appear to be swapped in AI Studio Secrets.');
+  }
+  const client = getClient();
+  if (!client) {
+    throw new Error('SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is missing.');
+  }
+
+  const [
+    adminsRows,
+    studentsRows,
+    coursesRows,
+    enrollmentsRows,
+    subjectsRows,
+    chaptersRows,
+    mcqSetsRows,
+    questionsRows,
+    optionsRows,
+    versionsRows,
+    practiceAttemptsRows,
+    practiceAnswersRows,
+    practiceResultsRows,
+    examsRows,
+    snapshotsRows,
+    sessionsRows,
+    examAnswersRows,
+    examResultsRows,
+    liveExamSessionsRows,
+    quizPollsRows,
+    quizAnswersRows,
+    paymentsRows,
+    bankStatementsRows,
+    bankTransactionsRows,
+    paymentLogsRows,
+    webhookEventsRows,
+    communitiesRows,
+    invitesRows,
+    membershipsRows,
+    announcementsRows,
+    ticketsRows,
+    ticketMessagesRows,
+    notificationsRows,
+    auditRows,
+    settingsRows,
+  ] = await Promise.all([
+    selectAll<Record<string, any>>(client, 'admins'),
+    selectAll<Record<string, any>>(client, 'students'),
+    selectAll<Record<string, any>>(client, 'courses'),
+    selectAll<Record<string, any>>(client, 'course_enrollments'),
+    selectAll<Record<string, any>>(client, 'subjects'),
+    selectAll<Record<string, any>>(client, 'chapters'),
+    selectAll<Record<string, any>>(client, 'mcq_sets'),
+    selectAll<Record<string, any>>(client, 'questions'),
+    selectAll<Record<string, any>>(client, 'question_options'),
+    selectAll<Record<string, any>>(client, 'question_versions'),
+    selectAll<Record<string, any>>(client, 'practice_attempts'),
+    selectAll<Record<string, any>>(client, 'practice_answers'),
+    selectAll<Record<string, any>>(client, 'practice_results'),
+    selectAll<Record<string, any>>(client, 'examinations'),
+    selectAll<Record<string, any>>(client, 'examination_question_snapshots'),
+    selectAll<Record<string, any>>(client, 'examination_sessions'),
+    selectAll<Record<string, any>>(client, 'examination_answers'),
+    selectAll<Record<string, any>>(client, 'examination_results'),
+    selectAll<Record<string, any>>(client, 'live_exam_sessions'),
+    selectAll<Record<string, any>>(client, 'telegram_quiz_polls'),
+    selectAll<Record<string, any>>(client, 'telegram_quiz_answers'),
+    selectAll<Record<string, any>>(client, 'payment_orders'),
+    selectAll<Record<string, any>>(client, 'upi_bank_statements'),
+    selectAll<Record<string, any>>(client, 'upi_bank_transactions'),
+    selectAll<Record<string, any>>(client, 'payment_verification_logs'),
+    selectAll<Record<string, any>>(client, 'payment_webhook_events'),
+    selectAll<Record<string, any>>(client, 'telegram_communities'),
+    selectAll<Record<string, any>>(client, 'telegram_invite_links'),
+    selectAll<Record<string, any>>(client, 'community_memberships'),
+    selectAll<Record<string, any>>(client, 'announcements'),
+    selectAll<Record<string, any>>(client, 'support_tickets'),
+    selectAll<Record<string, any>>(client, 'support_messages'),
+    selectAll<Record<string, any>>(client, 'notifications'),
+    selectAll<Record<string, any>>(client, 'admin_audit_logs'),
+    selectAll<Record<string, any>>(client, 'platform_settings'),
+  ]);
+
+  const adminRow = adminsRows[0];
+  const admin = adminRow
+    ? {
+        id: adminRow.id,
+        name: adminRow.name,
+        email: adminRow.email,
+        role: 'Super Admin',
+        avatarUrl: adminRow.avatar_url || '/src/assets/images/admin_avatar_1797940113430.jpg',
+        passwordHash: adminRow.password_hash,
+        createdAt: adminRow.created_at,
+      }
+    : null;
+
+  const optionsByQ = new Map<string, [string, string, string, string]>();
+  const correctByQ = new Map<string, number>();
+  for (const opt of optionsRows) {
+    const arr = optionsByQ.get(opt.question_id) || ['', '', '', ''];
+    if (opt.option_index >= 0 && opt.option_index <= 3) {
+      arr[opt.option_index] = opt.option_text;
+      if (opt.is_correct) correctByQ.set(opt.question_id, opt.option_index);
+    }
+    optionsByQ.set(opt.question_id, arr as [string, string, string, string]);
+  }
+
+  const versionsByQ = new Map<string, Question['versions']>();
+  for (const v of versionsRows) {
+    const list = versionsByQ.get(v.question_id) || [];
+    list.push({
+      version: v.version,
+      questionText: v.question_text,
+      options: (v.options_json || ['', '', '', '']) as [string, string, string, string],
+      correctOptionIndex: v.correct_option_index,
+      explanation: v.explanation || '',
+      editedBy: v.edited_by || 'Admin',
+      editedAt: v.created_at,
+    });
+    versionsByQ.set(v.question_id, list);
+  }
+
+  const questions: Question[] = questionsRows.map((q) => ({
+    id: q.id,
+    mcqSetId: q.mcq_set_id,
+    questionText: q.question_text,
+    options: optionsByQ.get(q.id) || ['', '', '', ''],
+    correctOptionIndex: correctByQ.get(q.id) ?? 0,
+    explanation: q.explanation || '',
+    imageUrl: q.image_url || undefined,
+    difficulty: q.difficulty,
+    topicTag: q.topic_tag || 'General',
+    version: q.version || 1,
+    versions: (versionsByQ.get(q.id) || []).sort((a, b) => a.version - b.version),
+    createdAt: q.created_at,
+    updatedAt: q.updated_at,
+  }));
+
+  const pAnsByAttempt = new Map<string, Record<string, PracticeAnswerRecord>>();
+  for (const a of practiceAnswersRows) {
+    const map = pAnsByAttempt.get(a.attempt_id) || {};
+    map[a.question_id] = {
+      questionId: a.question_id,
+      selectedIndex: a.selected_index,
+      isMarkedForReview: Boolean(a.is_marked_for_review),
+      updatedAt: a.updated_at,
+    };
+    pAnsByAttempt.set(a.attempt_id, map);
+  }
+
+  const pResByAttempt = new Map<string, ScoredResult>();
+  for (const r of practiceResultsRows) {
+    pResByAttempt.set(r.attempt_id, {
+      totalQuestions: r.total_questions,
+      attempted: r.attempted,
+      correct: r.correct,
+      incorrect: r.incorrect,
+      unattempted: r.unattempted,
+      marksObtained: Number(r.marks_obtained),
+      negativeMarks: Number(r.negative_marks),
+      finalScore: Number(r.final_score),
+      maxMarks: Number(r.max_marks),
+      percentage: Number(r.percentage),
+      accuracy: Number(r.accuracy),
+      timeTakenSeconds: r.time_taken_seconds,
+      topicBreakdown: Array.isArray(r.topic_breakdown_json) ? (r.topic_breakdown_json as TopicBreakdownItem[]) : [],
+    });
+  }
+
+  const practiceAttempts: PracticeAttempt[] = practiceAttemptsRows.map((p) => ({
+    id: p.id,
+    studentId: p.student_id,
+    mcqSetId: p.mcq_set_id,
+    attemptNumber: Number(p.attempt_number || 1),
+    isOfficial: p.is_official !== undefined ? Boolean(p.is_official) : true,
+    startedAt: p.started_at,
+    submittedAt: p.submitted_at || undefined,
+    status: p.status,
+    answers: pAnsByAttempt.get(p.id) || {},
+    result: pResByAttempt.get(p.id),
+  }));
+
+  const snapsByExam = new Map<string, ExamSnapshotQuestion[]>();
+  for (const s of snapshotsRows) {
+    const list = snapsByExam.get(s.examination_id) || [];
+    list.push({
+      id: s.id,
+      sourceQuestionId: s.source_question_id || s.id,
+      order: s.question_order,
+      questionText: s.question_text,
+      options: (s.options_json || ['', '', '', '']) as [string, string, string, string],
+      correctOptionIndex: s.correct_option_index,
+      explanation: s.explanation || '',
+      topicTag: s.topic_tag || 'General',
+      difficulty: s.difficulty || 'medium',
+    });
+    snapsByExam.set(s.examination_id, list);
+  }
+
+  const settingsRowEarly = settingsRows.find((r) => r.id === 'global') || settingsRows[0];
+  const rawTogglesEarly: Record<string, unknown> =
+    settingsRowEarly?.notification_toggles && typeof settingsRowEarly.notification_toggles === 'object'
+      ? settingsRowEarly.notification_toggles
+      : {};
+  const extMetaEarly = (rawTogglesEarly.__ext && typeof rawTogglesEarly.__ext === 'object'
+    ? rawTogglesEarly.__ext
+    : {}) as {
+    examMeta?: Record<string, { timePerQuestionSeconds?: number; questionCount?: number }>;
+  };
+  const examMetaMap = extMetaEarly.examMeta && typeof extMetaEarly.examMeta === 'object' ? extMetaEarly.examMeta : {};
+
+  const examinations: LiveExamination[] = examsRows.map((e) => {
+    const snaps = (snapsByExam.get(e.id) || []).sort((a, b) => a.order - b.order);
+    const meta = examMetaMap[e.id] || {};
+    return {
+      id: e.id,
+      title: e.title,
+      description: e.description || '',
+      instructions: e.instructions || '',
+      courseId: e.course_id,
+      subjectId: e.subject_id || undefined,
+      chapterId: e.chapter_id || undefined,
+      selectedSetIds: Array.isArray(e.selected_set_ids) ? e.selected_set_ids : [],
+      selectedQuestionIds: Array.isArray(e.selected_question_ids) ? e.selected_question_ids : [],
+      randomCount: Number(e.random_count || 0),
+      durationMinutes: Number(e.duration_minutes),
+      timePerQuestionSeconds: Number(e.time_per_question_seconds ?? meta.timePerQuestionSeconds ?? 30),
+      questionCount: Number(e.snapshot_question_count ?? meta.questionCount ?? snaps.length),
+      marksPerCorrect: Number(e.marks_per_correct),
+      negativeMarking: Number(e.negative_marking),
+      scheduledStartAt: e.scheduled_start_at,
+      scheduledEndAt: e.scheduled_end_at,
+      maxAttempts: Number(e.max_attempts || 1),
+      eligibilityType: e.eligibility_type,
+      status: e.status,
+      leaderboardEnabled: Boolean(e.leaderboard_enabled),
+      provisionalLeaderboard: Boolean(e.provisional_leaderboard),
+      hideStudentNames: Boolean(e.hide_student_names),
+      resultReleasePolicy: e.result_release_policy,
+      tieBreaker: e.tie_breaker,
+      reminderMinutes: Array.isArray(e.reminder_minutes) ? e.reminder_minutes : [1440, 60, 15, 0],
+      snapshotLocked: Boolean(e.is_snapshot_locked),
+      snapshotQuestions: snaps,
+      createdAt: e.created_at,
+    };
+  });
+
+  const eAnsBySession = new Map<string, Record<string, ExamAnswerRecord>>();
+  for (const a of examAnswersRows) {
+    const map = eAnsBySession.get(a.session_id) || {};
+    map[a.snapshot_question_id] = {
+      snapshotQuestionId: a.snapshot_question_id,
+      selectedIndex: a.selected_index,
+      status: a.status,
+      idempotencyKey: a.idempotency_key || undefined,
+      updatedAt: a.updated_at,
+    };
+    eAnsBySession.set(a.session_id, map);
+  }
+
+  const eResBySession = new Map<string, { result: ScoredResult; rank?: number }>();
+  for (const r of examResultsRows) {
+    const correct = Number(r.correct);
+    const incorrect = Number(r.incorrect);
+    const unattempted = Number(r.unattempted);
+    const breakdown = Array.isArray(r.topic_breakdown_json)
+      ? (r.topic_breakdown_json as TopicBreakdownItem[])
+      : [];
+    eResBySession.set(r.session_id, {
+      rank: r.rank ?? undefined,
+      result: {
+        totalQuestions: correct + incorrect + unattempted,
+        attempted: correct + incorrect,
+        correct,
+        incorrect,
+        unattempted,
+        marksObtained: Number(r.marks_obtained),
+        negativeMarks: Number(r.negative_marks),
+        finalScore: Number(r.final_score),
+        maxMarks: Number(r.max_marks),
+        percentage: Number(r.percentage),
+        accuracy: Number(r.accuracy),
+        timeTakenSeconds: Number(r.time_taken_seconds),
+        topicBreakdown: breakdown,
+      },
+    });
+  }
+
+  const examSessions: ExamSession[] = sessionsRows.map((s) => {
+    const res = eResBySession.get(s.id);
+    return {
+      id: s.id,
+      examinationId: s.examination_id,
+      studentId: s.student_id,
+      state: s.state,
+      joinedWaitingAt: s.joined_waiting_at || s.started_at || s.last_seen_at,
+      startedAt: s.started_at || undefined,
+      deadlineAt: s.deadline_at,
+      submittedAt: s.submitted_at || undefined,
+      lastSeenAt: s.last_seen_at,
+      answers: eAnsBySession.get(s.id) || {},
+      result: res?.result,
+      rank: res?.rank,
+    };
+  });
+
+  const logsByPayment = new Map<string, PaymentOrder['logs']>();
+  for (const l of paymentLogsRows) {
+    const list = logsByPayment.get(l.payment_order_id) || [];
+    list.push({
+      id: l.id,
+      action: l.action,
+      actor: l.actor,
+      note: typeof l.details?.note === 'string' ? l.details.note : '',
+      reason: typeof l.details?.reason === 'string' ? l.details.reason : undefined,
+      metadata: l.details?.metadata && typeof l.details.metadata === 'object' ? l.details.metadata : undefined,
+      at: l.created_at,
+    });
+    logsByPayment.set(l.payment_order_id, list);
+  }
+
+  const payments: PaymentOrder[] = paymentsRows.map((p) => ({
+    id: p.id,
+    orderCode: p.order_code,
+    paymentReference: p.payment_reference || undefined,
+    studentId: p.student_id,
+    studentMobile: p.student_mobile || undefined,
+    courseId: p.course_id,
+    expectedAmount: Number(p.expected_amount),
+    paymentMethod: p.payment_method === 'upi' || p.payment_method === 'qr' ? p.payment_method : undefined,
+    status: p.status,
+    utrReference: p.utr_reference || '',
+    payerUpiId: p.payer_upi_id || undefined,
+    upiAppName: p.upi_app_name || undefined,
+    paidDate: p.paid_date || undefined,
+    paidTime: p.paid_time || undefined,
+    displayedStatus: p.displayed_status || undefined,
+    screenshotUrl: p.screenshot_url || '',
+    receiptStorageKey: p.receipt_storage_key || undefined,
+    receiptMimeType: p.receipt_mime_type || undefined,
+    receiptUploadedAt: p.receipt_uploaded_at || undefined,
+    receiptDeletedAt: p.receipt_deleted_at || undefined,
+    ocrData: p.ocr_data_json && typeof p.ocr_data_json === 'object' ? p.ocr_data_json : undefined,
+    matchedBankTransactionId: p.matched_bank_transaction_id || undefined,
+    matchMethod: p.match_method || undefined,
+    reviewReason: p.review_reason || undefined,
+    reviewerNotes: p.reviewer_notes || '',
+    verifiedBy: p.verified_by || undefined,
+    verifiedAt: p.verified_at || undefined,
+    submittedAt: p.submitted_at || undefined,
+    refundReason: p.refund_reason || undefined,
+    refundReference: p.refund_reference || undefined,
+    refundRequestedAt: p.refund_requested_at || undefined,
+    refundApprovedAt: p.refund_approved_at || undefined,
+    refundProcessedAt: p.refund_processed_at || undefined,
+    refundRejectedReason: p.refund_rejected_reason || undefined,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    logs: (logsByPayment.get(p.id) || []).sort((a, b) => a.at.localeCompare(b.at)),
+  }));
+
+  const bankStatements: UpiBankStatement[] = bankStatementsRows
+    .sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)))
+    .map((s) => ({
+      id: s.id,
+      fileName: s.file_name,
+      fileType: s.file_type,
+      fileHash: s.file_hash,
+      fileSizeBytes: Number(s.file_size_bytes || 0),
+      storageKey: s.storage_key || undefined,
+      uploadedBy: s.uploaded_by || 'Admin',
+      uploadedAt: s.uploaded_at,
+      processingStatus: s.processing_status,
+      totalRowsParsed: Number(s.total_rows_parsed || 0),
+      newlyImportedCount: Number(s.newly_imported_count || 0),
+      skippedDuplicateCount: Number(s.skipped_duplicate_count || 0),
+      matchedCount: Number(s.matched_count || 0),
+      reviewRequiredCount: Number(s.review_required_count || 0),
+      unmatchedCount: Number(s.unmatched_count || 0),
+      errorDetail: s.error_detail || undefined,
+    }));
+
+  const bankTransactions: UpiBankTransaction[] = bankTransactionsRows
+    .sort((a, b) => String(b.imported_at).localeCompare(String(a.imported_at)))
+    .map((t) => ({
+      id: t.id,
+      statementId: t.statement_id,
+      transactionFingerprint: t.transaction_fingerprint,
+      utrReference: t.utr_reference || '',
+      paymentReference: t.payment_reference || undefined,
+      amount: Number(t.amount || 0),
+      creditDate: t.credit_date || '',
+      creditTime: t.credit_time || undefined,
+      narration: t.narration || '',
+      payerUpiId: t.payer_upi_id || undefined,
+      matchStatus: t.match_status,
+      matchedPaymentOrderId: t.matched_payment_order_id || undefined,
+      matchMethod: t.match_method || undefined,
+      reviewReason: t.review_reason || undefined,
+      importedAt: t.imported_at,
+    }));
+
+  const msgsByTicket = new Map<string, SupportTicket['messages']>();
+  for (const m of ticketMessagesRows) {
+    const list = msgsByTicket.get(m.ticket_id) || [];
+    list.push({
+      id: m.id,
+      senderType: m.sender_type,
+      senderName: m.sender_name,
+      body: m.body,
+      createdAt: m.created_at,
+    });
+    msgsByTicket.set(m.ticket_id, list);
+  }
+
+  const supportTickets: SupportTicket[] = ticketsRows.map((t) => ({
+    id: t.id,
+    ticketNumber: t.ticket_number,
+    studentId: t.student_id,
+    category: t.category,
+    subject: t.subject,
+    relatedCourseId: t.related_course_id || undefined,
+    status: t.status,
+    assignedAdmin: t.assigned_admin_id || 'Admin',
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
+    messages: (msgsByTicket.get(t.id) || []).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  }));
+
+  const settingsRow = settingsRows.find((r) => r.id === 'global') || settingsRows[0];
+  const rawToggles: Record<string, unknown> =
+    settingsRow?.notification_toggles && typeof settingsRow.notification_toggles === 'object'
+      ? settingsRow.notification_toggles
+      : {};
+  const extMeta = (rawToggles.__ext && typeof rawToggles.__ext === 'object'
+    ? rawToggles.__ext
+    : {}) as {
+    supportBotUrl?: string;
+    mcqPublishMessageTemplate?: string;
+    courseStartDates?: Record<string, string>;
+    mcqSetDurations?: Record<string, number>;
+    scheduledGroupMessages?: ScheduledGroupMessage[];
+    communityMeta?: Record<string, Record<string, unknown>>;
+    announcementMeta?: Record<string, Record<string, unknown>>;
+    detectedTelegramGroups?: Array<Record<string, unknown>>;
+    upiReceiptRetentionDays?: number;
+  };
+  const cleanToggles: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(rawToggles)) {
+    if (k !== '__ext' && typeof v === 'boolean') cleanToggles[k] = v;
+  }
+  const courseStartDates = extMeta.courseStartDates && typeof extMeta.courseStartDates === 'object' ? extMeta.courseStartDates : {};
+  const mcqSetDurations = extMeta.mcqSetDurations && typeof extMeta.mcqSetDurations === 'object' ? extMeta.mcqSetDurations : {};
+  const scheduledGroupMessages = Array.isArray(extMeta.scheduledGroupMessages) ? extMeta.scheduledGroupMessages : [];
+  const communityMeta = extMeta.communityMeta && typeof extMeta.communityMeta === 'object' ? extMeta.communityMeta : {};
+  const announcementMeta = extMeta.announcementMeta && typeof extMeta.announcementMeta === 'object' ? extMeta.announcementMeta : {};
+  const detectedTelegramGroups = Array.isArray(extMeta.detectedTelegramGroups)
+    ? (extMeta.detectedTelegramGroups as unknown as PlatformDatabase['detectedTelegramGroups'])
+    : [];
+
+  const settings: PlatformSettings = settingsRow
+    ? {
+        platformName: settingsRow.platform_name || defaultSettings.platformName,
+        logoUrl: typeof settingsRow.logo_url === 'string' ? settingsRow.logo_url : defaultSettings.logoUrl,
+        brandColor:
+          typeof settingsRow.brand_color === 'string' && /^#[0-9a-f]{6}$/i.test(settingsRow.brand_color)
+            ? settingsRow.brand_color
+            : defaultSettings.brandColor,
+        themeMode:
+          settingsRow.theme_mode === 'light' || settingsRow.theme_mode === 'dark' || settingsRow.theme_mode === 'system'
+            ? settingsRow.theme_mode
+            : defaultSettings.themeMode,
+        brandTagline:
+          typeof settingsRow.brand_tagline === 'string' ? settingsRow.brand_tagline : defaultSettings.brandTagline,
+        supportContact: settingsRow.support_contact ?? defaultSettings.supportContact,
+        supportBotUrl: typeof extMeta.supportBotUrl === 'string' ? extMeta.supportBotUrl : '',
+        timezone: settingsRow.timezone || defaultSettings.timezone,
+        defaultLanguage: settingsRow.default_language || defaultSettings.defaultLanguage,
+        upiId: settingsRow.upi_id ?? defaultSettings.upiId,
+        upiMerchantName: settingsRow.upi_merchant_name ?? defaultSettings.upiMerchantName,
+        paymentInstructions: settingsRow.payment_instructions || defaultSettings.paymentInstructions,
+        manualVerificationEnabled: settingsRow.manual_verification_enabled ?? true,
+        upiReceiptRetentionDays: Number(
+          settingsRow.upi_receipt_retention_days ??
+            extMeta.upiReceiptRetentionDays ??
+            defaultSettings.upiReceiptRetentionDays ??
+            30,
+        ),
+        defaultMarksPerCorrect: Number(settingsRow.default_marks_per_correct ?? defaultSettings.defaultMarksPerCorrect),
+        defaultNegativeMarking: Number(settingsRow.default_negative_marking ?? defaultSettings.defaultNegativeMarking),
+        defaultResultPolicy: settingsRow.default_result_policy || defaultSettings.defaultResultPolicy,
+        defaultReminderMinutes: Array.isArray(settingsRow.default_reminder_minutes)
+          ? settingsRow.default_reminder_minutes
+          : defaultSettings.defaultReminderMinutes,
+        defaultLeaderboardEnabled: settingsRow.default_leaderboard_enabled ?? true,
+        notificationToggles:
+          Object.keys(cleanToggles).length > 0 ? cleanToggles : defaultSettings.notificationToggles,
+        mcqPublishMessageTemplate:
+          typeof settingsRow.mcq_publish_message_template === 'string' && settingsRow.mcq_publish_message_template
+            ? settingsRow.mcq_publish_message_template
+            : typeof extMeta.mcqPublishMessageTemplate === 'string'
+              ? extMeta.mcqPublishMessageTemplate
+              : '',
+        telegramBotUsername: settingsRow.telegram_bot_username || defaultSettings.telegramBotUsername,
+        miniAppUrl: settingsRow.mini_app_url || defaultSettings.miniAppUrl,
+        rateLimitPerMinute: Number(settingsRow.rate_limit_per_minute ?? defaultSettings.rateLimitPerMinute),
+        sessionTimeoutMinutes: Number(settingsRow.session_timeout_minutes ?? defaultSettings.sessionTimeoutMinutes),
+      }
+    : defaultSettings;
+
+  return {
+    admin,
+    students: studentsRows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      telegramId: String(s.telegram_id),
+      telegramUsername: s.telegram_username || '',
+      avatarUrl: s.avatar_url || '',
+      mobile: s.mobile || '',
+      status: s.status,
+      registeredAt: s.registered_at,
+      lastActiveAt: s.last_active_at,
+    })) as Student[],
+    courses: coursesRows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description || '',
+      thumbnailUrl: c.thumbnail_url || '',
+      isFree: Boolean(c.is_free),
+      priceInr: Number(c.price_inr),
+      validityDays: Number(c.validity_days),
+      startDate: courseStartDates[c.id] || undefined,
+      status: c.status,
+      sortOrder: Number(c.sort_order || 0),
+      createdAt: c.created_at,
+      updatedAt: c.updated_at,
+    })) as Course[],
+    enrollments: enrollmentsRows.map((e) => ({
+      id: e.id,
+      studentId: e.student_id,
+      courseId: e.course_id,
+      source: e.source,
+      paymentOrderId: e.payment_order_id || undefined,
+      grantedAt: e.granted_at,
+      expiresAt: e.expires_at,
+      status: e.status,
+    })) as CourseEnrollment[],
+    subjects: subjectsRows.map((s) => ({
+      id: s.id,
+      courseId: s.course_id,
+      name: s.name,
+      icon: s.icon || 'BookOpen',
+      sortOrder: Number(s.sort_order || 0),
+      createdAt: s.created_at,
+    })) as Subject[],
+    chapters: chaptersRows.map((c) => ({
+      id: c.id,
+      subjectId: c.subject_id,
+      name: c.name,
+      isPublished: Boolean(c.is_published),
+      sortOrder: Number(c.sort_order || 0),
+      createdAt: c.created_at,
+    })) as Chapter[],
+    mcqSets: mcqSetsRows.map((m) => ({
+      id: m.id,
+      chapterId: m.chapter_id,
+      title: m.title,
+      description: m.description || '',
+      marksPerCorrect: Number(m.marks_per_correct),
+      negativeMarking: Number(m.negative_marking),
+      durationMinutes: Number(mcqSetDurations[m.id] || 30),
+      practiceAttemptLimit: Number(m.practice_attempt_limit || 0),
+      status: m.status,
+      showExplanations: Boolean(m.show_explanations),
+      availableFrom: m.available_from || undefined,
+      availableUntil: m.available_until || undefined,
+      sortOrder: Number(m.sort_order || 0),
+      createdAt: m.created_at,
+    })) as McqSet[],
+    questions,
+    practiceAttempts,
+    examinations,
+    examSessions,
+    liveExamSessions: liveExamSessionsRows.map((ls) => ({
+      id: ls.id,
+      examinationId: ls.examination_id,
+      courseId: ls.course_id,
+      telegramGroupId: ls.telegram_group_id,
+      groupName: ls.group_name || '',
+      sessionNumber: Number(ls.session_number || 1),
+      status: ls.status,
+      startedBy: ls.started_by || 'Admin',
+      startedAt: ls.started_at,
+      endedAt: ls.ended_at || undefined,
+    })) as LiveExamSession[],
+    telegramQuizPolls: quizPollsRows.map((p) => ({
+      id: p.id,
+      examinationId: p.examination_id,
+      liveExamSessionId: p.live_exam_session_id || undefined,
+      questionId: p.question_id,
+      questionOrder: Number(p.question_order || 1),
+      telegramGroupId: p.telegram_group_id,
+      telegramPollId: p.telegram_poll_id,
+      telegramMessageId: p.telegram_message_id ? Number(p.telegram_message_id) : undefined,
+      questionText: p.question_text,
+      options: (p.options_json || ['', '', '', '']) as [string, string, string, string],
+      correctOptionIndex: Number(p.correct_option_index ?? 0),
+      explanation: p.explanation || '',
+      openPeriodSeconds: Number(p.open_period_seconds || 30),
+      sentAt: p.sent_at,
+      closesAt: p.closes_at || undefined,
+    })) as TelegramQuizPoll[],
+    telegramQuizAnswers: quizAnswersRows.map((a) => ({
+      id: a.id,
+      examinationId: a.examination_id,
+      liveExamSessionId: a.live_exam_session_id || undefined,
+      telegramPollId: a.telegram_poll_id,
+      studentId: a.student_id,
+      telegramUserId: String(a.telegram_user_id),
+      selectedOptionIndex: Number(a.selected_option_index),
+      isCorrect: Boolean(a.is_correct),
+      answeredAt: a.answered_at,
+    })) as TelegramQuizAnswer[],
+    payments,
+    bankStatements,
+    bankTransactions,
+    processedWebhookEvents: webhookEventsRows.map((w) => w.provider_event_id),
+    communities: communitiesRows.map((c) => {
+      const extra = (communityMeta[c.id] || {}) as Partial<TelegramCommunity>;
+      return {
+        id: c.id,
+        courseId: c.course_id,
+        groupName: c.group_name,
+        telegramGroupId: c.telegram_group_id,
+        inviteUrl: c.invite_url || undefined,
+        isEnabled: Boolean(c.is_enabled),
+        botIsAdmin: Boolean(c.bot_is_admin),
+        autoRemoveOnExpiry: Boolean(c.auto_remove_on_expiry),
+        createdAt: c.created_at,
+        ...(extra.description !== undefined ? { description: extra.description } : {}),
+        ...(extra.photoUrl !== undefined ? { photoUrl: extra.photoUrl } : {}),
+        ...(extra.welcomeMessage !== undefined ? { welcomeMessage: extra.welcomeMessage } : {}),
+        ...(extra.chatLocked !== undefined ? { chatLocked: Boolean(extra.chatLocked) } : {}),
+        ...(extra.strictEnrollmentGuard !== undefined ? { strictEnrollmentGuard: Boolean(extra.strictEnrollmentGuard) } : {}),
+        ...(extra.protectContent !== undefined ? { protectContent: Boolean(extra.protectContent) } : {}),
+        ...(typeof extra.memberCount === 'number' ? { memberCount: extra.memberCount } : {}),
+        ...(extra.setupStatus ? { setupStatus: extra.setupStatus } : {}),
+        ...(extra.botPermissions ? { botPermissions: extra.botPermissions } : {}),
+        ...(extra.lastSyncedAt ? { lastSyncedAt: extra.lastSyncedAt } : {}),
+        ...(extra.lastError ? { lastError: extra.lastError } : {}),
+      } as TelegramCommunity;
+    }),
+    detectedTelegramGroups,
+    inviteLinks: invitesRows.map((i) => ({
+      id: i.id,
+      communityId: i.community_id,
+      studentId: i.student_id,
+      inviteUrl: i.invite_url,
+      memberLimit: Number(i.member_limit || 1),
+      expiresAt: i.expires_at,
+      isRevoked: Boolean(i.is_revoked),
+      createdAt: i.created_at,
+    })) as TelegramInviteLink[],
+    memberships: membershipsRows.map((m) => ({
+      id: m.id,
+      communityId: m.community_id,
+      studentId: m.student_id,
+      status: m.status,
+      joinedAt: m.joined_at || undefined,
+      removedAt: m.removed_at || undefined,
+    })) as CommunityMembership[],
+    announcements: announcementsRows.map((a) => {
+      const meta = (announcementMeta[a.id] || {}) as Record<string, any>;
+      return {
+        id: a.id,
+        title: a.title,
+        body: a.body,
+        imageUrl: (typeof a.image_url === 'string' && a.image_url ? a.image_url : meta.imageUrl) || undefined,
+        targetType: a.target_type,
+        recipientScope: a.recipient_scope || meta.recipientScope || undefined,
+        courseId: a.course_id || undefined,
+        targetStudentId: a.target_student_id || meta.targetStudentId || undefined,
+        status: meta.status || a.status,
+        scheduledFor: a.scheduled_for || undefined,
+        sentAt: a.sent_at || undefined,
+        recipientCount: Number(a.recipient_count || 0),
+        attemptedCount:
+          a.attempted_count !== undefined && a.attempted_count !== null
+            ? Number(a.attempted_count)
+            : typeof meta.attemptedCount === 'number'
+              ? meta.attemptedCount
+              : undefined,
+        error: a.error_detail || meta.error || undefined,
+        createdAt: a.created_at,
+      };
+    }) as Announcement[],
+    scheduledGroupMessages,
+    supportTickets,
+    notifications: notificationsRows.map((n) => ({
+      id: n.id,
+      studentId: n.student_id || undefined,
+      type: n.type,
+      title: n.title,
+      body: n.body,
+      channel: n.channel,
+      status: n.status,
+      createdAt: n.created_at,
+    })) as NotificationRecord[],
+    auditLogs: auditRows
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .map((l) => ({
+        id: l.id,
+        adminName: l.admin_name,
+        action: l.action,
+        entityType: l.entity_type,
+        entityId: l.entity_id || '',
+        details: l.details || '',
+        createdAt: l.created_at,
+      })) as AdminAuditLog[],
+    settings,
+  };
+}
+
+class SupabaseSyncer {
+  private lastIds = new Map<string, Set<string>>();
+  private lastHashes = new Map<string, Map<string, string>>();
+  private syncing = false;
+  private dirty = false;
+  private pendingDb: PlatformDatabase | null = null;
+  public lastError = '';
+
+  seedSnapshot(db: PlatformDatabase): void {
+    // Capture current DB state so initial hydration doesn't trigger redundant writes
+    const tables = this.buildTableRows(db);
+    this.lastIds.clear();
+    this.lastHashes.clear();
+    for (const [table, rows] of Object.entries(tables)) {
+      const idSet = new Set<string>();
+      const hashMap = new Map<string, string>();
+      for (const r of rows) {
+        const key = String(r.id ?? `${r.question_id}:${r.option_index}`);
+        idSet.add(key);
+        hashMap.set(key, JSON.stringify(r));
+      }
+      this.lastIds.set(table, idSet);
+      this.lastHashes.set(table, hashMap);
+    }
+  }
+
+  enqueue(db: PlatformDatabase): void {
+    this.pendingDb = JSON.parse(JSON.stringify(db)) as PlatformDatabase;
+    this.dirty = true;
+    if (!this.syncing) {
+      void this.flush();
+    }
+  }
+
+  async flushNow(db: PlatformDatabase): Promise<{ ok: boolean; error?: string }> {
+    this.pendingDb = JSON.parse(JSON.stringify(db)) as PlatformDatabase;
+    this.dirty = true;
+    while (this.syncing) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await this.flush();
+    if (this.lastError) {
+      return { ok: false, error: this.lastError };
+    }
+    return { ok: true };
+  }
+
+  private async flush(): Promise<void> {
+    this.syncing = true;
+    while (this.dirty && this.pendingDb) {
+      this.dirty = false;
+      const snapshot = this.pendingDb;
+      try {
+        await this.pushDiff(snapshot);
+        this.lastError = '';
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : 'Supabase sync failed';
+        console.error('[Supabase sync error]', this.lastError);
+      }
+    }
+    this.syncing = false;
+  }
+
+  private buildTableRows(db: PlatformDatabase): Record<string, Record<string, any>[]> {
+    const admins = db.admin
+      ? [
+          {
+            id: db.admin.id,
+            name: db.admin.name,
+            email: db.admin.email,
+            password_hash: db.admin.passwordHash,
+            avatar_url: db.admin.avatarUrl,
+            is_active: true,
+            created_at: db.admin.createdAt,
+            updated_at: new Date().toISOString(),
+          },
+        ]
+      : [];
+
+    const students = db.students.map((s) => ({
+      id: s.id,
+      name: s.name,
+      telegram_id: s.telegramId,
+      telegram_username: s.telegramUsername || null,
+      avatar_url: s.avatarUrl || '',
+      mobile: s.mobile || '',
+      status: s.status,
+      registered_at: s.registeredAt,
+      last_active_at: s.lastActiveAt,
+    }));
+
+    const courses = db.courses.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      thumbnail_url: c.thumbnailUrl || '',
+      is_free: c.isFree,
+      price_inr: c.priceInr,
+      validity_days: c.validityDays,
+      status: c.status,
+      sort_order: c.sortOrder,
+      created_at: c.createdAt,
+      updated_at: c.updatedAt,
+    }));
+
+    const course_enrollments = db.enrollments.map((e) => ({
+      id: e.id,
+      student_id: e.studentId,
+      course_id: e.courseId,
+      source: e.source,
+      payment_order_id: isUuid(e.paymentOrderId) ? e.paymentOrderId : null,
+      granted_at: e.grantedAt,
+      expires_at: e.expiresAt,
+      status: e.status,
+    }));
+
+    const subjects = db.subjects.map((s) => ({
+      id: s.id,
+      course_id: s.courseId,
+      name: s.name,
+      icon: s.icon || 'BookOpen',
+      sort_order: s.sortOrder,
+      created_at: s.createdAt,
+    }));
+
+    const chapters = db.chapters.map((c) => ({
+      id: c.id,
+      subject_id: c.subjectId,
+      name: c.name,
+      is_published: c.isPublished,
+      sort_order: c.sortOrder,
+      created_at: c.createdAt,
+    }));
+
+    const mcq_sets = db.mcqSets.map((m) => ({
+      id: m.id,
+      chapter_id: m.chapterId,
+      title: m.title,
+      description: m.description,
+      marks_per_correct: m.marksPerCorrect,
+      negative_marking: m.negativeMarking,
+      practice_attempt_limit: m.practiceAttemptLimit,
+      status: m.status,
+      show_explanations: m.showExplanations,
+      available_from: m.availableFrom || null,
+      available_until: m.availableUntil || null,
+      sort_order: m.sortOrder,
+      created_at: m.createdAt,
+    }));
+
+    const questions = db.questions.map((q) => ({
+      id: q.id,
+      mcq_set_id: q.mcqSetId,
+      question_text: q.questionText,
+      image_url: q.imageUrl || null,
+      explanation: q.explanation,
+      difficulty: q.difficulty,
+      topic_tag: q.topicTag,
+      version: q.version,
+      created_at: q.createdAt,
+      updated_at: q.updatedAt,
+    }));
+
+    const question_options: Record<string, any>[] = [];
+    const question_versions: Record<string, any>[] = [];
+    for (const q of db.questions) {
+      q.options.forEach((optText, idx) => {
+        question_options.push({
+          id: `${q.id}_opt_${idx}`,
+          question_id: q.id,
+          option_index: idx,
+          option_text: optText,
+          is_correct: idx === q.correctOptionIndex,
+        });
+      });
+      q.versions.forEach((v) => {
+        question_versions.push({
+          id: `${q.id}_v_${v.version}`,
+          question_id: q.id,
+          version: v.version,
+          question_text: v.questionText,
+          options_json: v.options,
+          correct_option_index: v.correctOptionIndex,
+          explanation: v.explanation,
+          edited_by: isUuid(v.editedBy) ? v.editedBy : null,
+          created_at: v.editedAt,
+        });
+      });
+    }
+
+    const practice_attempts = db.practiceAttempts.map((p) => ({
+      id: p.id,
+      student_id: p.studentId,
+      mcq_set_id: p.mcqSetId,
+      attempt_number: p.attemptNumber ?? 1,
+      is_official: p.isOfficial ?? true,
+      started_at: p.startedAt,
+      submitted_at: p.submittedAt || null,
+      status: p.status,
+    }));
+
+    const practice_answers: Record<string, any>[] = [];
+    const practice_results: Record<string, any>[] = [];
+    for (const p of db.practiceAttempts) {
+      for (const a of Object.values(p.answers)) {
+        practice_answers.push({
+          id: `${p.id}:${a.questionId}`,
+          attempt_id: p.id,
+          question_id: a.questionId,
+          selected_index: a.selectedIndex,
+          is_marked_for_review: a.isMarkedForReview,
+          updated_at: a.updatedAt,
+        });
+      }
+      if (p.result) {
+        practice_results.push({
+          id: p.id,
+          attempt_id: p.id,
+          student_id: p.studentId,
+          total_questions: p.result.totalQuestions,
+          attempted: p.result.attempted,
+          correct: p.result.correct,
+          incorrect: p.result.incorrect,
+          unattempted: p.result.unattempted,
+          marks_obtained: p.result.marksObtained,
+          negative_marks: p.result.negativeMarks,
+          final_score: p.result.finalScore,
+          max_marks: p.result.maxMarks,
+          percentage: p.result.percentage,
+          accuracy: p.result.accuracy,
+          time_taken_seconds: p.result.timeTakenSeconds,
+          topic_breakdown_json: p.result.topicBreakdown || [],
+        });
+      }
+    }
+
+    const examinations = db.examinations.map((e) => ({
+      id: e.id,
+      title: e.title,
+      description: e.description,
+      instructions: e.instructions,
+      course_id: e.courseId,
+      subject_id: isUuid(e.subjectId) ? e.subjectId : null,
+      chapter_id: isUuid(e.chapterId) ? e.chapterId : null,
+      selected_set_ids: e.selectedSetIds,
+      selected_question_ids: e.selectedQuestionIds,
+      random_count: e.randomCount,
+      duration_minutes: e.durationMinutes,
+      time_per_question_seconds: e.timePerQuestionSeconds ?? 30,
+      snapshot_question_count: e.snapshotQuestions.length > 0 ? e.snapshotQuestions.length : (e.questionCount ?? 0),
+      marks_per_correct: e.marksPerCorrect,
+      negative_marking: e.negativeMarking,
+      scheduled_start_at: e.scheduledStartAt,
+      scheduled_end_at: e.scheduledEndAt,
+      max_attempts: e.maxAttempts,
+      eligibility_type: e.eligibilityType,
+      status: e.status,
+      leaderboard_enabled: e.leaderboardEnabled,
+      provisional_leaderboard: e.provisionalLeaderboard,
+      hide_student_names: e.hideStudentNames,
+      result_release_policy: e.resultReleasePolicy,
+      tie_breaker: e.tieBreaker,
+      reminder_minutes: e.reminderMinutes,
+      is_snapshot_locked: e.snapshotLocked,
+      created_at: e.createdAt,
+    }));
+
+    const examination_question_snapshots: Record<string, any>[] = [];
+    for (const e of db.examinations) {
+      for (const s of e.snapshotQuestions) {
+        examination_question_snapshots.push({
+          id: s.id,
+          examination_id: e.id,
+          source_question_id: isUuid(s.sourceQuestionId) ? s.sourceQuestionId : null,
+          question_order: s.order,
+          question_text: s.questionText,
+          options_json: s.options,
+          correct_option_index: s.correctOptionIndex,
+          explanation: s.explanation,
+          topic_tag: s.topicTag,
+          difficulty: s.difficulty,
+        });
+      }
+    }
+
+    const examination_sessions = db.examSessions.map((s) => ({
+      id: s.id,
+      examination_id: s.examinationId,
+      student_id: s.studentId,
+      state: s.state,
+      joined_waiting_at: s.joinedWaitingAt || null,
+      started_at: s.startedAt || null,
+      deadline_at: s.deadlineAt,
+      submitted_at: s.submittedAt || null,
+      last_seen_at: s.lastSeenAt,
+    }));
+
+    const examination_answers: Record<string, any>[] = [];
+    const examination_results: Record<string, any>[] = [];
+    for (const s of db.examSessions) {
+      for (const a of Object.values(s.answers)) {
+        examination_answers.push({
+          id: `${s.id}:${a.snapshotQuestionId}`,
+          session_id: s.id,
+          snapshot_question_id: a.snapshotQuestionId,
+          selected_index: a.selectedIndex,
+          status: a.status,
+          idempotency_key: a.idempotencyKey || null,
+          updated_at: a.updatedAt,
+        });
+      }
+      if (s.result) {
+        examination_results.push({
+          id: s.id,
+          examination_id: s.examinationId,
+          session_id: s.id,
+          student_id: s.studentId,
+          correct: s.result.correct,
+          incorrect: s.result.incorrect,
+          unattempted: s.result.unattempted,
+          marks_obtained: s.result.marksObtained,
+          negative_marks: s.result.negativeMarks,
+          final_score: s.result.finalScore,
+          max_marks: s.result.maxMarks,
+          percentage: s.result.percentage,
+          accuracy: s.result.accuracy,
+          time_taken_seconds: s.result.timeTakenSeconds,
+          rank: s.rank ?? null,
+          topic_breakdown_json: s.result.topicBreakdown,
+        });
+      }
+    }
+
+    const payment_orders = db.payments.map((p) => ({
+      id: p.id,
+      order_code: p.orderCode,
+      payment_reference: p.paymentReference?.trim() ? p.paymentReference.trim() : null,
+      student_id: p.studentId,
+      student_mobile: p.studentMobile || null,
+      course_id: p.courseId,
+      expected_amount: p.expectedAmount,
+      payment_method: p.paymentMethod || null,
+      status: p.status,
+      utr_reference: p.utrReference?.trim() ? p.utrReference.trim() : null,
+      payer_upi_id: p.payerUpiId || null,
+      upi_app_name: p.upiAppName || null,
+      paid_date: p.paidDate || null,
+      paid_time: p.paidTime || null,
+      displayed_status: p.displayedStatus || null,
+      screenshot_url: p.screenshotUrl || null,
+      receipt_storage_key: p.receiptStorageKey || null,
+      receipt_mime_type: p.receiptMimeType || null,
+      receipt_uploaded_at: p.receiptUploadedAt || null,
+      receipt_deleted_at: p.receiptDeletedAt || null,
+      ocr_data_json: p.ocrData || null,
+      matched_bank_transaction_id: isUuid(p.matchedBankTransactionId) ? p.matchedBankTransactionId : null,
+      match_method: p.matchMethod || null,
+      review_reason: p.reviewReason || null,
+      reviewer_notes: p.reviewerNotes || null,
+      verified_by: isUuid(p.verifiedBy) ? p.verifiedBy : null,
+      verified_at: p.verifiedAt || null,
+      submitted_at: p.submittedAt || null,
+      refund_reason: p.refundReason || null,
+      refund_reference: p.refundReference || null,
+      refund_requested_at: p.refundRequestedAt || null,
+      refund_approved_at: p.refundApprovedAt || null,
+      refund_processed_at: p.refundProcessedAt || null,
+      refund_rejected_reason: p.refundRejectedReason || null,
+      created_at: p.createdAt,
+      updated_at: p.updatedAt,
+    }));
+
+    const upi_bank_statements = (db.bankStatements || []).map((s) => ({
+      id: s.id,
+      file_name: s.fileName,
+      file_type: s.fileType,
+      file_hash: s.fileHash,
+      file_size_bytes: s.fileSizeBytes,
+      storage_key: s.storageKey || null,
+      uploaded_by: s.uploadedBy,
+      uploaded_at: s.uploadedAt,
+      processing_status: s.processingStatus,
+      total_rows_parsed: s.totalRowsParsed,
+      newly_imported_count: s.newlyImportedCount,
+      skipped_duplicate_count: s.skippedDuplicateCount,
+      matched_count: s.matchedCount,
+      review_required_count: s.reviewRequiredCount,
+      unmatched_count: s.unmatchedCount,
+      error_detail: s.errorDetail || null,
+    }));
+
+    const upi_bank_transactions = (db.bankTransactions || []).map((t) => ({
+      id: t.id,
+      statement_id: t.statementId,
+      transaction_fingerprint: t.transactionFingerprint,
+      utr_reference: t.utrReference || '',
+      payment_reference: t.paymentReference || null,
+      amount: t.amount,
+      credit_date: t.creditDate || '',
+      credit_time: t.creditTime || null,
+      narration: t.narration || '',
+      payer_upi_id: t.payerUpiId || null,
+      match_status: t.matchStatus,
+      matched_payment_order_id: isUuid(t.matchedPaymentOrderId) ? t.matchedPaymentOrderId : null,
+      match_method: t.matchMethod || null,
+      review_reason: t.reviewReason || null,
+      imported_at: t.importedAt,
+    }));
+
+    const payment_verification_logs: Record<string, any>[] = [];
+    for (const p of db.payments) {
+      p.logs.forEach((l, idx) => {
+        payment_verification_logs.push({
+          id: `${p.id}:log:${idx}`,
+          payment_order_id: p.id,
+          action: l.action,
+          actor: l.actor,
+          details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
+          created_at: l.at,
+        });
+      });
+    }
+
+    const telegram_communities = db.communities.map((c) => ({
+      id: c.id,
+      course_id: c.courseId,
+      group_name: c.groupName,
+      telegram_group_id: c.telegramGroupId,
+      invite_url: c.inviteUrl || null,
+      is_enabled: c.isEnabled,
+      bot_is_admin: c.botIsAdmin,
+      auto_remove_on_expiry: c.autoRemoveOnExpiry,
+      created_at: c.createdAt,
+    }));
+
+    const live_exam_sessions = (db.liveExamSessions || []).map((ls) => ({
+      id: ls.id,
+      examination_id: ls.examinationId,
+      course_id: ls.courseId,
+      telegram_group_id: ls.telegramGroupId,
+      group_name: ls.groupName || '',
+      session_number: ls.sessionNumber,
+      status: ls.status,
+      started_by: ls.startedBy || 'Admin',
+      started_at: ls.startedAt,
+      ended_at: ls.endedAt || null,
+    }));
+
+    const telegram_quiz_polls = (db.telegramQuizPolls || []).map((p) => ({
+      id: p.id,
+      examination_id: p.examinationId,
+      live_exam_session_id: isUuid(p.liveExamSessionId) ? p.liveExamSessionId : null,
+      question_id: p.questionId,
+      question_order: p.questionOrder,
+      telegram_group_id: p.telegramGroupId,
+      telegram_poll_id: p.telegramPollId,
+      telegram_message_id: p.telegramMessageId ?? null,
+      question_text: p.questionText,
+      options_json: p.options,
+      correct_option_index: p.correctOptionIndex,
+      explanation: p.explanation || '',
+      open_period_seconds: p.openPeriodSeconds,
+      sent_at: p.sentAt,
+      closes_at: p.closesAt || null,
+    }));
+
+    const telegram_quiz_answers = (db.telegramQuizAnswers || []).map((a) => ({
+      id: a.id,
+      examination_id: a.examinationId,
+      live_exam_session_id: isUuid(a.liveExamSessionId) ? a.liveExamSessionId : null,
+      telegram_poll_id: a.telegramPollId,
+      student_id: a.studentId,
+      telegram_user_id: a.telegramUserId,
+      selected_option_index: a.selectedOptionIndex,
+      is_correct: a.isCorrect,
+      answered_at: a.answeredAt,
+    }));
+
+    const telegram_invite_links = db.inviteLinks.map((i) => ({
+      id: i.id,
+      community_id: i.communityId,
+      student_id: i.studentId,
+      invite_url: i.inviteUrl,
+      member_limit: i.memberLimit,
+      expires_at: i.expiresAt,
+      is_revoked: i.isRevoked,
+      created_at: i.createdAt,
+    }));
+
+    const community_memberships = db.memberships.map((m) => ({
+      id: m.id,
+      community_id: m.communityId,
+      student_id: m.studentId,
+      status: m.status,
+      joined_at: m.joinedAt || null,
+      removed_at: m.removedAt || null,
+    }));
+
+    const announcements = db.announcements.map((a) => ({
+      id: a.id,
+      title: a.title,
+      body: a.body,
+      image_url: a.imageUrl || null,
+      target_type: a.targetType,
+      recipient_scope: a.recipientScope || (a.targetStudentId ? 'single_student' : a.courseId ? 'course_students' : 'all_students'),
+      course_id: isUuid(a.courseId) ? a.courseId : null,
+      target_student_id: isUuid(a.targetStudentId) ? a.targetStudentId : null,
+      status: a.status,
+      scheduled_for: a.scheduledFor || null,
+      sent_at: a.sentAt || null,
+      recipient_count: a.recipientCount,
+      attempted_count: a.attemptedCount ?? a.recipientCount,
+      error_detail: a.error || null,
+      created_at: a.createdAt,
+    }));
+
+    const support_tickets = db.supportTickets.map((t) => ({
+      id: t.id,
+      ticket_number: t.ticketNumber,
+      student_id: t.studentId,
+      category: t.category,
+      subject: t.subject,
+      related_course_id: isUuid(t.relatedCourseId) ? t.relatedCourseId : null,
+      status: t.status,
+      assigned_admin_id: isUuid(t.assignedAdmin) ? t.assignedAdmin : null,
+      created_at: t.createdAt,
+      updated_at: t.updatedAt,
+    }));
+
+    const support_messages: Record<string, any>[] = [];
+    for (const t of db.supportTickets) {
+      for (const m of t.messages) {
+        support_messages.push({
+          id: m.id,
+          ticket_id: t.id,
+          sender_type: m.senderType,
+          sender_name: m.senderName,
+          body: m.body,
+          created_at: m.createdAt,
+        });
+      }
+    }
+
+    const notifications = db.notifications.map((n) => ({
+      id: n.id,
+      student_id: isUuid(n.studentId) ? n.studentId : null,
+      channel: n.channel,
+      type: n.type,
+      title: n.title,
+      body: n.body,
+      status: n.status,
+      created_at: n.createdAt,
+    }));
+
+    const admin_audit_logs = db.auditLogs.map((l) => ({
+      id: l.id,
+      admin_name: l.adminName,
+      action: l.action,
+      entity_type: l.entityType,
+      entity_id: l.entityId,
+      details: l.details,
+      created_at: l.createdAt,
+    }));
+
+    const platform_settings = [
+      {
+        id: 'global',
+        platform_name: db.settings.platformName,
+        logo_url: db.settings.logoUrl || '',
+        brand_color: db.settings.brandColor || '#4338ca',
+        theme_mode: db.settings.themeMode || 'system',
+        brand_tagline: db.settings.brandTagline || '',
+        support_contact: db.settings.supportContact,
+        timezone: db.settings.timezone,
+        default_language: db.settings.defaultLanguage,
+        upi_id: db.settings.upiId,
+        upi_merchant_name: db.settings.upiMerchantName,
+        payment_instructions: db.settings.paymentInstructions,
+        manual_verification_enabled: db.settings.manualVerificationEnabled,
+        default_marks_per_correct: db.settings.defaultMarksPerCorrect,
+        default_negative_marking: db.settings.defaultNegativeMarking,
+        default_result_policy: db.settings.defaultResultPolicy,
+        default_reminder_minutes: db.settings.defaultReminderMinutes,
+        default_leaderboard_enabled: db.settings.defaultLeaderboardEnabled,
+        telegram_bot_username: db.settings.telegramBotUsername,
+        mini_app_url: db.settings.miniAppUrl,
+        rate_limit_per_minute: db.settings.rateLimitPerMinute,
+        session_timeout_minutes: db.settings.sessionTimeoutMinutes,
+        upi_receipt_retention_days: db.settings.upiReceiptRetentionDays ?? 30,
+        notification_toggles: {
+          ...(db.settings.notificationToggles || {}),
+          __ext: {
+            supportBotUrl: db.settings.supportBotUrl || '',
+            mcqPublishMessageTemplate: db.settings.mcqPublishMessageTemplate || '',
+            upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
+            courseStartDates: Object.fromEntries(
+              db.courses.filter((c) => Boolean(c.startDate)).map((c) => [c.id, c.startDate!]),
+            ),
+            mcqSetDurations: Object.fromEntries(
+              db.mcqSets
+                .filter((m) => typeof m.durationMinutes === 'number' && m.durationMinutes > 0)
+                .map((m) => [m.id, m.durationMinutes!]),
+            ),
+            scheduledGroupMessages: db.scheduledGroupMessages || [],
+            announcementMeta: Object.fromEntries(
+              db.announcements.map((a) => [
+                a.id,
+                {
+                  imageUrl: a.imageUrl && a.imageUrl.length <= 200_000 ? a.imageUrl : undefined,
+                  recipientScope: a.recipientScope,
+                  targetStudentId: a.targetStudentId,
+                  status: a.status,
+                  attemptedCount: a.attemptedCount,
+                  error: a.error,
+                },
+              ]),
+            ),
+            communityMeta: Object.fromEntries(
+              db.communities.map((c) => [
+                c.id,
+                {
+                  description: c.description || '',
+                  photoUrl: c.photoUrl && c.photoUrl.length <= 200_000 ? c.photoUrl : undefined,
+                  welcomeMessage: c.welcomeMessage || '',
+                  chatLocked: Boolean(c.chatLocked),
+                  strictEnrollmentGuard: Boolean(c.strictEnrollmentGuard),
+                  protectContent: Boolean(c.protectContent),
+                  memberCount: c.memberCount,
+                  setupStatus: c.setupStatus,
+                  botPermissions: c.botPermissions,
+                  lastSyncedAt: c.lastSyncedAt,
+                  lastError: c.lastError,
+                },
+              ]),
+            ),
+            detectedTelegramGroups: (db.detectedTelegramGroups || []).slice(0, 30),
+            examMeta: Object.fromEntries(
+              db.examinations.map((e) => [
+                e.id,
+                {
+                  timePerQuestionSeconds: e.timePerQuestionSeconds ?? 30,
+                  questionCount: e.snapshotQuestions.length > 0 ? e.snapshotQuestions.length : (e.questionCount ?? 0),
+                },
+              ]),
+            ),
+          },
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ];
+
+    return {
+      admins,
+      students,
+      courses,
+      course_enrollments,
+      subjects,
+      chapters,
+      mcq_sets,
+      questions,
+      question_options,
+      question_versions,
+      practice_attempts,
+      practice_answers,
+      practice_results,
+      examinations,
+      examination_question_snapshots,
+      examination_sessions,
+      examination_answers,
+      examination_results,
+      live_exam_sessions,
+      telegram_quiz_polls,
+      telegram_quiz_answers,
+      payment_orders,
+      upi_bank_statements,
+      upi_bank_transactions,
+      payment_verification_logs,
+      telegram_communities,
+      telegram_invite_links,
+      community_memberships,
+      announcements,
+      support_tickets,
+      support_messages,
+      notifications,
+      admin_audit_logs,
+      platform_settings,
+    };
+  }
+
+  private async pushDiff(db: PlatformDatabase): Promise<void> {
+    const client = getClient();
+    if (!client) return;
+    const allTables = this.buildTableRows(db);
+
+    // Parent-first order for upserts; reverse for deletes
+    const upsertOrder = [
+      'platform_settings',
+      'admins',
+      'students',
+      'courses',
+      'subjects',
+      'chapters',
+      'mcq_sets',
+      'questions',
+      'examinations',
+      'examination_question_snapshots',
+      'live_exam_sessions',
+      'telegram_quiz_polls',
+      'telegram_quiz_answers',
+      'payment_orders',
+      'upi_bank_statements',
+      'upi_bank_transactions',
+      'course_enrollments',
+      'practice_attempts',
+      'practice_results',
+      'examination_sessions',
+      'examination_results',
+      'telegram_communities',
+      'telegram_invite_links',
+      'community_memberships',
+      'announcements',
+      'support_tickets',
+      'support_messages',
+      'notifications',
+      'admin_audit_logs',
+    ];
+
+    // Capture deletions before overwriting lastIds, then execute child-first
+    const removedByTable = new Map<string, string[]>();
+    for (const table of upsertOrder) {
+      const prevIds = this.lastIds.get(table) || new Set<string>();
+      const currentIds = new Set((allTables[table] || []).map((r) => String(r.id)));
+      const removed: string[] = [];
+      for (const oldId of prevIds) {
+        if (!currentIds.has(oldId)) removed.push(oldId);
+      }
+      if (removed.length > 0) removedByTable.set(table, removed);
+    }
+
+    // Delete removed rows child-first BEFORE upserting so unique-key updates (e.g. question_order) don't collide
+    for (const table of [...upsertOrder].reverse()) {
+      const removed = removedByTable.get(table);
+      if (removed && removed.length > 0) {
+        const validIds = removed.filter((id) => table === 'platform_settings' || isUuid(id));
+        if (validIds.length > 0) {
+          const { error } = await client.from(table).delete().in('id', validIds);
+          if (error) throw new Error(`Delete ${table}: ${error.message}`);
+        }
+        const current = this.lastIds.get(table);
+        if (current) {
+          for (const id of removed) current.delete(id);
+        }
+        removedByTable.delete(table);
+      }
+    }
+
+    // Special composite child tables replaced by parent foreign key when changed
+    for (const table of upsertOrder) {
+      const rows = allTables[table] || [];
+      const prevHashes = this.lastHashes.get(table) || new Map<string, string>();
+      const changed: Record<string, any>[] = [];
+      const nextIds = new Set<string>();
+      const nextHashes = new Map<string, string>();
+
+      for (const r of rows) {
+        const id = String(r.id);
+        const hash = JSON.stringify(r);
+        nextIds.add(id);
+        nextHashes.set(id, hash);
+        if (prevHashes.get(id) !== hash) {
+          changed.push(r);
+        }
+      }
+
+      if (changed.length > 0) {
+        const { error } = await client.from(table).upsert(changed, { onConflict: 'id' });
+        if (error) {
+          // Graceful fallback if new columns haven't been added in Supabase SQL Editor yet
+          if (table === 'announcements') {
+            const legacyRows = changed.map((r) => ({
+              id: r.id,
+              title: r.title,
+              body: r.body,
+              target_type: r.target_type,
+              course_id: r.course_id,
+              status: r.status === 'failed' ? 'sent' : r.status,
+              scheduled_for: r.scheduled_for,
+              sent_at: r.sent_at,
+              recipient_count: r.recipient_count,
+              created_at: r.created_at,
+            }));
+            const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict: 'id' });
+            if (retryErr) {
+              throw new Error(`Upsert ${table}: ${retryErr.message}`);
+            }
+          } else if (table === 'examinations' && /time_per_question_seconds|snapshot_question_count/i.test(error.message)) {
+            const legacyRows = changed.map(({ time_per_question_seconds: _tpq, snapshot_question_count: _sqc, ...rest }) => rest);
+            const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict: 'id' });
+            if (retryErr) {
+              throw new Error(`Upsert ${table}: ${retryErr.message}`);
+            }
+          } else if (table === 'platform_settings' && /logo_url|brand_color|theme_mode|brand_tagline/i.test(error.message)) {
+            throw new Error(
+              `Supabase "platform_settings" is missing new branding columns (${error.message}). Run the updated ALTER TABLE SQL in Supabase SQL Editor.`,
+            );
+          } else {
+            throw new Error(`Upsert ${table}: ${error.message}`);
+          }
+        }
+
+        // Keep child options in sync whenever a question changes
+        if (table === 'questions') {
+          for (const qRow of changed) {
+            const qId = String(qRow.id);
+            const qObj = db.questions.find((q) => q.id === qId);
+            if (!qObj) continue;
+            const { error: optErr } = await client.from('question_options').upsert(
+              qObj.options.map((text, idx) => ({
+                question_id: qId,
+                option_index: idx,
+                option_text: text,
+                is_correct: idx === qObj.correctOptionIndex,
+              })),
+              { onConflict: 'question_id,option_index' },
+            );
+            if (optErr) throw new Error(`Upsert question_options: ${optErr.message}`);
+            const latestV = qObj.versions[qObj.versions.length - 1];
+            if (latestV) {
+              const { error: delVErr } = await client.from('question_versions').delete().eq('question_id', qId).eq('version', latestV.version);
+              if (delVErr) throw new Error(`Delete question_versions: ${delVErr.message}`);
+              const { error: insVErr } = await client.from('question_versions').insert({
+                question_id: qId,
+                version: latestV.version,
+                question_text: latestV.questionText,
+                options_json: latestV.options,
+                correct_option_index: latestV.correctOptionIndex,
+                explanation: latestV.explanation,
+                edited_by: isUuid(latestV.editedBy) ? latestV.editedBy : null,
+                created_at: latestV.editedAt,
+              });
+              if (insVErr) throw new Error(`Insert question_versions: ${insVErr.message}`);
+            }
+          }
+        }
+
+        // Keep payment verification logs synced
+        if (table === 'payment_orders') {
+          for (const oRow of changed) {
+            const oObj = db.payments.find((p) => p.id === oRow.id);
+            if (!oObj) continue;
+            const { error: delLogErr } = await client.from('payment_verification_logs').delete().eq('payment_order_id', oObj.id);
+            if (delLogErr) throw new Error(`Delete payment_verification_logs: ${delLogErr.message}`);
+            if (oObj.logs.length > 0) {
+              const { error: insLogErr } = await client.from('payment_verification_logs').insert(
+                oObj.logs.map((l) => ({
+                  payment_order_id: oObj.id,
+                  action: l.action,
+                  actor: l.actor,
+                  details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
+                  created_at: l.at,
+                })),
+              );
+              if (insLogErr) throw new Error(`Insert payment_verification_logs: ${insLogErr.message}`);
+            }
+          }
+        }
+      }
+
+      // Sync answers even when parent row hash itself didn't change
+      if (table === 'practice_attempts') {
+        const ansRows = allTables.practice_answers || [];
+        const prevAnsHashes = this.lastHashes.get('practice_answers') || new Map<string, string>();
+        const nextAnsHashes = new Map<string, string>();
+        const changedAns: Record<string, any>[] = [];
+        for (const r of ansRows) {
+          const key = String(r.id);
+          const h = JSON.stringify(r);
+          nextAnsHashes.set(key, h);
+          if (prevAnsHashes.get(key) !== h) {
+            changedAns.push({
+              attempt_id: r.attempt_id,
+              question_id: r.question_id,
+              selected_index: r.selected_index,
+              is_marked_for_review: r.is_marked_for_review,
+              updated_at: r.updated_at,
+            });
+          }
+        }
+        if (changedAns.length > 0) {
+          const { error: paErr } = await client.from('practice_answers').upsert(changedAns, { onConflict: 'attempt_id,question_id' });
+          if (paErr) throw new Error(`Upsert practice_answers: ${paErr.message}`);
+        }
+        this.lastHashes.set('practice_answers', nextAnsHashes);
+      }
+
+      if (table === 'examination_sessions') {
+        const ansRows = allTables.examination_answers || [];
+        const prevAnsHashes = this.lastHashes.get('examination_answers') || new Map<string, string>();
+        const nextAnsHashes = new Map<string, string>();
+        const changedAns: Record<string, any>[] = [];
+        for (const r of ansRows) {
+          const key = String(r.id);
+          const h = JSON.stringify(r);
+          nextAnsHashes.set(key, h);
+          if (prevAnsHashes.get(key) !== h) {
+            changedAns.push({
+              session_id: r.session_id,
+              snapshot_question_id: r.snapshot_question_id,
+              selected_index: r.selected_index,
+              status: r.status,
+              idempotency_key: r.idempotency_key,
+              updated_at: r.updated_at,
+            });
+          }
+        }
+        if (changedAns.length > 0) {
+          const { error: eaErr } = await client.from('examination_answers').upsert(changedAns, { onConflict: 'session_id,snapshot_question_id' });
+          if (eaErr) throw new Error(`Upsert examination_answers: ${eaErr.message}`);
+        }
+        this.lastHashes.set('examination_answers', nextAnsHashes);
+      }
+
+      this.lastHashes.set(table, nextHashes);
+      this.lastIds.set(table, new Set(nextIds));
+    }
+
+    // Persist idempotent webhook event IDs
+    if (db.processedWebhookEvents.length > 0) {
+      const { error: whErr } = await client.from('payment_webhook_events').upsert(
+        db.processedWebhookEvents.map((eventId) => ({
+          provider_event_id: eventId,
+          signature_valid: true,
+          payload: {},
+        })),
+        { onConflict: 'provider_event_id', ignoreDuplicates: true },
+      );
+      if (whErr) throw new Error(`Upsert payment_webhook_events: ${whErr.message}`);
+    }
+  }
+}
+
+export const supabaseSyncer = new SupabaseSyncer();
+
+// Clean helper for explicit deletes so FK cascade stays exact
+export async function deleteRowFromSupabase(table: string, id: string): Promise<void> {
+  const client = getClient();
+  if (!client || !isUuid(id)) return;
+  await client.from(table).delete().eq('id', id);
+}

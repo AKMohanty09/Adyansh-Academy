@@ -1,0 +1,625 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'node:http';
+import path from 'node:path';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createServer as createViteServer } from 'vite';
+import { z } from 'zod';
+import { store, uid } from './server/store.ts';
+import {
+  constantTimeEquals,
+  hashPassword,
+  signAvatarSignature,
+  signToken,
+  verifyAvatarSignature,
+  verifyTelegramInitData,
+  verifyToken,
+  verifyWebhookSignature,
+} from './server/security.ts';
+import {
+  DEFAULT_ADMIN_AVATAR_URL,
+  buildAdminSessionCookie,
+  extractAdminTokenFromRequest,
+  isHttpsRequest,
+  resolveSessionTtlMinutes,
+  validateAdminLoginCredentials,
+  verifyCookieMutationOrigin,
+} from './server/authCookies.ts';
+import {
+  ensureTelegramUpdateTransport,
+  fetchTelegramUserAvatar,
+  handleTelegramWebhookUpdate,
+  isTelegramConfigured,
+  markTelegramWebhookHit,
+  pinTelegramChatMessage,
+  resolveBaseUrl,
+  sendTelegramMessage,
+  sendTelegramMessageWithId,
+  sendTelegramPhoto,
+} from './server/telegram.ts';
+import { normalizeTelegramSupportUrl, startGroupMessageScheduler } from './server/groupScheduler.ts';
+import { startAnnouncementScheduler } from './server/announcementScheduler.ts';
+import { createAdminRouter } from './server/routes/admin.ts';
+import { createStudentRouter } from './server/routes/student.ts';
+import { activateVerifiedPaymentOrder, purgeExpiredReceiptFiles } from './server/upiPayments.ts';
+import { registerRealtimeBroadcaster } from './server/realtime.ts';
+
+async function bootstrap() {
+  await store.init();
+  // Hourly sweep to expire overdue course enrollments, delete expired scores, and purge expired temporary receipt files
+  const expirySweep = setInterval(() => {
+    store.purgeExpiredEnrollments();
+    purgeExpiredReceiptFiles();
+    broadcast('student:updated', { reason: 'expiry_sweep' });
+    broadcast('course:updated', { reason: 'expiry_sweep' });
+  }, 60 * 60 * 1000);
+  expirySweep.unref();
+  const app = express();
+  app.set('trust proxy', 1);
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  const clients = new Set<WebSocket>();
+  const aliveMap = new WeakMap<WebSocket, boolean>();
+  wss.on('connection', (ws) => {
+    clients.add(ws);
+    aliveMap.set(ws, true);
+    ws.send(JSON.stringify({ event: 'connected', serverTimeMs: Date.now() }));
+    ws.on('pong', () => aliveMap.set(ws, true));
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw)) as { event?: string };
+        if (msg?.event === 'ping' && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ event: 'pong', serverTimeMs: Date.now() }));
+        }
+      } catch {
+        // Ignore malformed client frames
+      }
+    });
+    ws.on('close', () => clients.delete(ws));
+    ws.on('error', () => clients.delete(ws));
+  });
+
+  const wsHeartbeat = setInterval(() => {
+    for (const client of clients) {
+      if (aliveMap.get(client) === false) {
+        clients.delete(client);
+        client.terminate();
+        continue;
+      }
+      aliveMap.set(client, false);
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    }
+  }, 25_000);
+  wsHeartbeat.unref();
+
+  const broadcast = (event: string, payload: unknown) => {
+    const msg = JSON.stringify({ event, payload, at: new Date().toISOString() });
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(msg);
+      }
+    }
+  };
+  registerRealtimeBroadcaster(broadcast);
+
+  // Route-scoped higher limit strictly for base64 UPI receipt screenshots & bank statements
+  const uploadJson = express.json({ limit: '25mb' });
+  app.use('/api/student/payments/:orderId/ocr-receipt', uploadJson);
+  app.use('/api/admin/payments/statements/upload', uploadJson);
+
+  // Capture raw body for webhook HMAC signature verification (global strict 2 MB limit)
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
+
+  // Simple sliding-window rate limiter on API routes
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  app.use('/api', (req, res, next) => {
+    const ip = req.ip || 'local';
+    const now = Date.now();
+    const limit = store.read().settings.rateLimitPerMinute || 120;
+    const entry = hits.get(ip);
+    if (!entry || now > entry.resetAt) {
+      hits.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else {
+      entry.count += 1;
+      if (entry.count > limit) {
+        res.status(429).json({ error: 'Rate limit exceeded. Please wait briefly.' });
+        return;
+      }
+    }
+    next();
+  });
+
+  // ---- Admin Authentication (First-run claim + env override + HttpOnly cookie session) ----
+  app.get('/api/auth/admin/status', (req, res) => {
+    const db = store.read();
+    const envPass = process.env.ADMIN_PASSCODE?.trim() || '';
+    const { token } = extractAdminTokenFromRequest(req);
+    const payload = verifyToken(token);
+    const authenticated = Boolean(payload && payload.role === 'admin');
+    res.json({
+      setupRequired: !envPass && !db.admin,
+      envConfigured: Boolean(envPass),
+      authenticated,
+      admin: authenticated
+        ? {
+            name: db.admin?.name || 'Administrator',
+            email: db.admin?.email || process.env.ADMIN_EMAIL || 'admin@examsphere.edu',
+            role: db.admin?.role || 'Super Admin',
+            avatarUrl: db.admin?.avatarUrl || DEFAULT_ADMIN_AVATAR_URL,
+          }
+        : null,
+    });
+  });
+
+  app.post('/api/auth/admin/setup', (req, res) => {
+    const db = store.read();
+    const envPass = process.env.ADMIN_PASSCODE?.trim() || '';
+    if (envPass || db.admin) {
+      res.status(409).json({ error: 'Admin account is already configured.' });
+      return;
+    }
+    const parsed = z.object({
+      name: z.string().trim().min(2, 'Full name is required.').max(80),
+      email: z.string().trim().email('Valid administrator email is required.'),
+      password: z.string().min(8, 'Choose a password with at least 8 characters.').max(128),
+      rememberMe: z.boolean().optional().default(false),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid setup fields.' });
+      return;
+    }
+    db.admin = {
+      id: uid('adm'),
+      name: parsed.data.name,
+      email: parsed.data.email.toLowerCase(),
+      role: 'Super Admin',
+      avatarUrl: DEFAULT_ADMIN_AVATAR_URL,
+      passwordHash: hashPassword(parsed.data.password),
+      createdAt: new Date().toISOString(),
+    };
+    store.addAudit(db.admin.name, 'Admin Account Claimed', 'admin', db.admin.id, 'First-run setup completed.');
+    store.save();
+    const rememberMe = Boolean(parsed.data.rememberMe);
+    const ttlMinutes = resolveSessionTtlMinutes(rememberMe, db.settings.sessionTimeoutMinutes);
+    const token = signToken({ sub: db.admin.id, role: 'admin', name: db.admin.name }, ttlMinutes);
+    res.setHeader(
+      'Set-Cookie',
+      buildAdminSessionCookie({ token, rememberMe, isHttps: isHttpsRequest(req) }),
+    );
+    res.status(201).json({
+      token,
+      admin: { name: db.admin.name, email: db.admin.email, role: db.admin.role, avatarUrl: db.admin.avatarUrl },
+    });
+  });
+
+  app.post('/api/auth/admin/login', (req, res) => {
+    const parsed = z.object({
+      email: z.string().trim().email('Valid administrator email is required.'),
+      password: z.string().min(1, 'Password is required.'),
+      rememberMe: z.boolean().optional().default(false),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Email and password are required.' });
+      return;
+    }
+    const db = store.read();
+    const envPass = process.env.ADMIN_PASSCODE?.trim() || '';
+    const identity = validateAdminLoginCredentials({
+      email: parsed.data.email,
+      password: parsed.data.password,
+      envPass,
+      envEmail: process.env.ADMIN_EMAIL,
+      storedAdmin: db.admin,
+    });
+    if (!identity) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    const rememberMe = Boolean(parsed.data.rememberMe);
+    const ttlMinutes = resolveSessionTtlMinutes(rememberMe, db.settings.sessionTimeoutMinutes);
+    const token = signToken({ sub: identity.sub, role: 'admin', name: identity.name }, ttlMinutes);
+    res.setHeader(
+      'Set-Cookie',
+      buildAdminSessionCookie({ token, rememberMe, isHttps: isHttpsRequest(req) }),
+    );
+    res.json({
+      token,
+      admin: {
+        name: identity.name,
+        email: identity.email,
+        role: identity.role,
+        avatarUrl: identity.avatarUrl,
+      },
+    });
+  });
+
+  app.post('/api/auth/admin/logout', (req, res) => {
+    const { viaCookie } = extractAdminTokenFromRequest(req);
+    if (viaCookie && !verifyCookieMutationOrigin(req)) {
+      res.status(403).json({ error: 'Cross-origin logout request blocked.' });
+      return;
+    }
+    res.setHeader(
+      'Set-Cookie',
+      buildAdminSessionCookie({ clear: true, isHttps: isHttpsRequest(req) }),
+    );
+    res.json({ ok: true });
+  });
+
+  // ---- Student Telegram WebApp Authentication (Telegram initData only) ----
+  app.post('/api/auth/student/telegram', (req, res) => {
+    const parsed = z.object({
+      initData: z.string().min(10),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(401).json({ error: 'Student access is available only inside Telegram. Open the Mini App from the Telegram bot.' });
+      return;
+    }
+    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
+    if (!botToken) {
+      res.status(503).json({ error: 'Telegram authentication is not configured on the server yet.' });
+      return;
+    }
+
+    const check = verifyTelegramInitData(parsed.data.initData, botToken);
+    if (!check.valid || !check.user) {
+      res.status(401).json({ error: 'Telegram WebApp signature verification failed.' });
+      return;
+    }
+
+    const tgId = String(check.user.id);
+    const name = [check.user.first_name, check.user.last_name].filter(Boolean).join(' ') || 'Student';
+    const username = check.user.username || `user_${tgId.slice(-4)}`;
+    const rawPhoto = typeof check.user.photo_url === 'string' ? check.user.photo_url.trim() : '';
+    const safePhotoUrl = rawPhoto.startsWith('https://') && !rawPhoto.includes('/bot') ? rawPhoto : '';
+
+    const db = store.read();
+    let student = db.students.find((s) => s.telegramId === tgId);
+    if (!student) {
+      student = {
+        id: uid('stu'),
+        name,
+        telegramId: tgId,
+        telegramUsername: username,
+        avatarUrl: safePhotoUrl,
+        mobile: '',
+        status: 'active',
+        registeredAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+      };
+      db.students.push(student);
+      store.save();
+    } else if (student.status === 'blocked') {
+      res.status(403).json({ error: 'This student account is currently blocked.' });
+      return;
+    } else {
+      student.name = name;
+      student.telegramUsername = username;
+      if (safePhotoUrl) student.avatarUrl = safePhotoUrl;
+      student.lastActiveAt = new Date().toISOString();
+      store.save();
+    }
+
+    const avatarProxyUrl = `/api/public/student-avatar/${encodeURIComponent(student.id)}?sig=${encodeURIComponent(signAvatarSignature(student.id))}`;
+    const token = signToken({ sub: student.id, role: 'student', name: student.name }, 720);
+    res.json({
+      token,
+      student: { ...student, avatarProxyUrl },
+    });
+  });
+
+  // Signed proxy serving student's Telegram profile picture without exposing bot token
+  app.get('/api/public/student-avatar/:studentId', async (req, res) => {
+    const { studentId } = req.params;
+    const sig = typeof req.query.sig === 'string' ? req.query.sig : '';
+    if (!verifyAvatarSignature(studentId, sig)) {
+      res.status(403).json({ error: 'Invalid avatar signature.' });
+      return;
+    }
+    const student = store.read().students.find((s) => s.id === studentId);
+    if (!student) {
+      res.status(404).end();
+      return;
+    }
+    const tgAvatar = await fetchTelegramUserAvatar(student.telegramId);
+    if (tgAvatar) {
+      res.setHeader('Content-Type', tgAvatar.contentType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(tgAvatar.buffer);
+      return;
+    }
+    if (student.avatarUrl && student.avatarUrl.startsWith('https://') && !student.avatarUrl.includes('/bot')) {
+      try {
+        const upstream = await fetch(student.avatarUrl);
+        if (upstream.ok) {
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+          res.setHeader('Cache-Control', 'private, max-age=300');
+          res.send(buf);
+          return;
+        }
+      } catch {
+        // Fallback to monogram SVG below
+      }
+    }
+    const initials = student.name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('') || 'ST';
+    const safeInitials = initials.replace(/[<>&"]/g, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient></defs><rect width="128" height="128" rx="64" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Karla,Plus Jakarta Sans,system-ui,sans-serif" font-size="44" font-weight="700" fill="#ffffff">${safeInitials}</text></svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Cache-Control', 'private, max-age=120');
+    res.send(svg);
+  });
+
+  // Public non-PII platform info & branding for the Admin Gate and Student Mini App
+  app.get('/api/public/platform-info', (_req, res) => {
+    const db = store.read();
+    res.json({
+      platformName: db.settings.platformName || 'ExamSphere',
+      logoUrl: db.settings.logoUrl || '',
+      brandColor: /^#[0-9a-f]{6}$/i.test(db.settings.brandColor || '') ? db.settings.brandColor : '#4338ca',
+      themeMode: db.settings.themeMode || 'system',
+      brandTagline: db.settings.brandTagline || '',
+      botUsername: db.settings.telegramBotUsername.replace(/^@/, ''),
+      supportBotUrl: normalizeTelegramSupportUrl(db.settings.supportBotUrl),
+      businessIdentity: db.settings.businessIdentity || {
+        ownerName: 'Arman Kumar Mohanty',
+        supportEmail: 'support@adyansh.academy',
+        supportPhone: '+91 98765 43210',
+        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
+        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+      },
+    });
+  });
+
+  // ---- Health Check (verify live URL reachability before registering webhooks) ----
+  app.get('/api/health', (req, res) => {
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
+    const origin = host ? `${proto}://${host}` : '';
+    const baseUrl = resolveBaseUrl(origin);
+    res.json({
+      ok: true,
+      time: new Date().toISOString(),
+      database: store.getStorageStatus(),
+      telegramConfigured: isTelegramConfigured(),
+      webhookSecretConfigured: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET?.trim()),
+      baseUrl,
+      webhookUrl: baseUrl ? `${baseUrl}/api/telegram/webhook` : '/api/telegram/webhook',
+      miniAppUrl: baseUrl ? `${baseUrl}/miniapp` : '/miniapp',
+    });
+  });
+
+  // ---- Real Telegram Bot Webhook ----
+  app.post('/api/telegram/webhook', async (req, res) => {
+    const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+    if (expectedSecret) {
+      const provided = req.headers['x-telegram-bot-api-secret-token'];
+      if (typeof provided !== 'string' || !constantTimeEquals(provided, expectedSecret)) {
+        res.status(401).json({ error: 'Invalid webhook secret token.' });
+        return;
+      }
+    }
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
+    const origin = host ? `${proto}://${host}` : undefined;
+    markTelegramWebhookHit();
+    await handleTelegramWebhookUpdate(
+      req.body || {},
+      origin,
+      (evt) => {
+        broadcast('exam:session_update', evt);
+      },
+      (memEvt) => {
+        broadcast('community:updated', memEvt);
+        broadcast('course:updated', memEvt);
+      },
+    );
+    res.json({ ok: true });
+  });
+
+  // ---- Signed Payment Verification Webhook (Idempotent) ----
+  app.post('/api/payments/webhook', async (req, res) => {
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+      res.status(503).json({ error: 'PAYMENT_WEBHOOK_SECRET is not configured on server.' });
+      return;
+    }
+    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || '';
+    const sig = req.headers['x-webhook-signature'];
+    if (typeof sig !== 'string' || !verifyWebhookSignature(rawBody, sig, secret)) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+    const parsed = z.object({
+      providerEventId: z.string().min(1),
+      orderCode: z.string().min(1),
+      amount: z.number().positive(),
+      utrReference: z.string().min(6),
+      status: z.enum(['verified', 'failed', 'VERIFIED', 'FAILED']),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid webhook payload.' });
+      return;
+    }
+    const db = store.read();
+    if (db.processedWebhookEvents.includes(parsed.data.providerEventId)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+    db.processedWebhookEvents.push(parsed.data.providerEventId);
+    const order = db.payments.find((p) => p.orderCode === parsed.data.orderCode);
+    const canonical = parsed.data.status.toUpperCase() === 'VERIFIED' ? 'VERIFIED' : 'FAILED';
+    if (order && Math.abs(order.expectedAmount - parsed.data.amount) < 0.01) {
+      order.utrReference = parsed.data.utrReference.trim().toUpperCase();
+      order.updatedAt = new Date().toISOString();
+      if (canonical === 'VERIFIED') {
+        await activateVerifiedPaymentOrder({
+          order,
+          actorName: 'Payment Webhook',
+          matchMethod: 'exact_reference_amount',
+          note: `Webhook event ${parsed.data.providerEventId} verified exact amount & order code.`,
+          broadcast,
+        });
+      } else {
+        order.status = 'FAILED';
+        order.logs.push({
+          action: 'FAILED',
+          actor: 'Payment Provider',
+          note: `Event ${parsed.data.providerEventId} -> FAILED`,
+          at: new Date().toISOString(),
+        });
+        broadcast('payment:updated', { paymentId: order.id, status: order.status });
+        broadcast('notification:updated', { studentId: order.studentId });
+      }
+    }
+    await store.saveNow();
+    res.json({ ok: true });
+  });
+
+  // Guarantee every successful mutation emits a targeted real-time event across all connected clients
+  const autoBroadcastMiddleware = (prefix: 'admin' | 'student'): express.RequestHandler => (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+    res.on('finish', () => {
+      if (res.statusCode < 200 || res.statusCode >= 300) return;
+      const p = req.path || '';
+      if (prefix === 'admin') {
+        if (p.startsWith('/students')) {
+          broadcast('student:updated', { path: p });
+          if (p.includes('/enroll') || p.includes('/revoke') || req.method === 'DELETE') {
+            broadcast('course:updated', { path: p });
+          }
+        } else if (
+          p.startsWith('/courses') ||
+          p.startsWith('/subjects') ||
+          p.startsWith('/chapters') ||
+          p.startsWith('/mcq-sets') ||
+          p.startsWith('/questions')
+        ) {
+          broadcast('course:updated', { path: p });
+        } else if (p.startsWith('/communities')) {
+          broadcast('community:updated', { path: p });
+          broadcast('student:updated', { path: p });
+        } else if (p.startsWith('/announcements')) {
+          broadcast('announcement:updated', { path: p });
+          broadcast('notification:updated', { path: p });
+        } else if (p.startsWith('/payments')) {
+          broadcast('payment:updated', { path: p });
+          broadcast('notification:updated', { path: p });
+        } else if (p.startsWith('/scheduled-posts')) {
+          broadcast('scheduled_posts:updated', { path: p });
+        } else if (p.startsWith('/database/reconnect')) {
+          broadcast('sync:all', { reason: 'database_reconnect' });
+        } else if (p.startsWith('/support')) {
+          broadcast('support:updated', { path: p });
+        } else if (p.startsWith('/exams')) {
+          broadcast('exam:session_update', { path: p });
+        }
+      } else {
+        if (p.startsWith('/payments')) {
+          broadcast('payment:updated', { path: p, source: 'student' });
+          if (p === '/payments/orders') {
+            broadcast('course:updated', { path: p, source: 'student' });
+            broadcast('student:updated', { path: p, source: 'student' });
+          }
+        } else if (p.startsWith('/support')) {
+          broadcast('support:updated', { path: p, source: 'student' });
+        } else if (p.includes('/submit')) {
+          broadcast('practice:leaderboard_updated', { path: p, source: 'student' });
+          broadcast('student:updated', { path: p, source: 'student' });
+        }
+      }
+    });
+    next();
+  };
+
+  // Mount modular routers
+  app.use('/api/admin', autoBroadcastMiddleware('admin'), createAdminRouter(broadcast));
+  app.use('/api/student', autoBroadcastMiddleware('student'), createStudentRouter(broadcast));
+
+  // Dev Vite middleware vs production static serve
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = Number(process.env.PORT) || 3000;
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`ExamSphere server listening on http://localhost:${PORT}`);
+    void ensureTelegramUpdateTransport({
+      onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
+      onMembershipUpdate: (memEvt) => {
+        broadcast('community:updated', memEvt);
+        broadcast('course:updated', memEvt);
+      },
+    }).then((st) => {
+      console.log(`[Telegram transport] ${st.mode}: ${st.detail}`);
+    });
+    startGroupMessageScheduler({
+      listMessages: () => store.read().scheduledGroupMessages || [],
+      sendMessage: async (chatId, text, imageUrl, options) => {
+        if (imageUrl && imageUrl.trim()) {
+          const photoRes = await sendTelegramPhoto(chatId, imageUrl, text, {
+            protectContent: options?.protectContent,
+          });
+          if (photoRes.ok && options?.pinMessage && photoRes.messageId) {
+            await pinTelegramChatMessage(chatId, photoRes.messageId, true);
+          }
+          return { ok: photoRes.ok, detail: photoRes.detail };
+        }
+        const sent = await sendTelegramMessageWithId(chatId, text, undefined, {
+          protectContent: options?.protectContent,
+        });
+        if (sent.sent && options?.pinMessage && sent.messageId) {
+          await pinTelegramChatMessage(chatId, sent.messageId, true);
+        }
+        return { ok: sent.sent, detail: sent.detail };
+      },
+      onStatusChange: async () => {
+        await store.saveNow();
+      },
+      onBroadcast: (event, payload) => broadcast(event, payload),
+    });
+    startAnnouncementScheduler({
+      getDb: () => store.read(),
+      addAudit: (adminName, action, entityType, entityId, details) =>
+        store.addAudit(adminName, action, entityType, entityId, details),
+      onSave: async () => {
+        await store.saveNow();
+      },
+      onBroadcast: (event, payload) => broadcast(event, payload),
+    });
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});

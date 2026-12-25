@@ -1,0 +1,496 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createRealtimeSocket, publicApi, setAdminToken } from './lib/api';
+import {
+  ALL_REALTIME_CHANNELS,
+  bumpRealtimeChannels,
+  createInitialRealtimeSignals,
+  mapRealtimeEventToChannels,
+  type RealtimeChannel,
+  type RealtimeChannelSignals,
+} from './utils/realtimeChannels';
+import { toast } from './utils/toastStore';
+import { resolveAdminBackAction, useHardwareBackNavigation } from './utils/backNavigation';
+import { AdminAuthGate } from './components/AdminAuthGate';
+import { AppPreloader } from './components/AppPreloader';
+import { ToastViewport } from './components/ToastViewport';
+import { AdminLayout, type AdminHeaderOverride, type AdminSection } from './components/admin/AdminLayout';
+import { DashboardView } from './components/admin/DashboardView';
+import { StudentsView } from './components/admin/StudentsView';
+import { CoursesView } from './components/admin/CoursesView';
+import { PaymentsView } from './components/admin/PaymentsView';
+import { CommunitiesView, type CommunitiesRouteTarget } from './components/admin/CommunitiesView';
+import {
+  AnnouncementsView,
+  NotificationsView,
+  ResultsAnalyticsView,
+  SettingsView,
+} from './components/admin/OperationsViews';
+import { StudentMiniApp } from './components/miniapp/StudentMiniApp';
+import type { PublicBrandInfo } from './shared/types';
+
+type AppMode = 'admin' | 'miniapp';
+type ThemePreference = 'system' | 'light' | 'dark';
+
+const DEFAULT_BRAND: PublicBrandInfo = {
+  platformName: 'Adyansh Academy',
+  logoUrl: '',
+  brandColor: '#F5A623',
+  themeMode: 'dark',
+  brandTagline: 'Competitive Exam Prep & Live Quiz Platform',
+  botUsername: '',
+};
+
+function resolveSystemTheme(): 'light' | 'dark' {
+  const tg = (window as unknown as { Telegram?: { WebApp?: { colorScheme?: string } } }).Telegram?.WebApp;
+  if (tg?.colorScheme === 'dark') return 'dark';
+  if (tg?.colorScheme === 'light') return 'light';
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+    return 'light';
+  }
+  return 'dark';
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = /^#[0-9a-f]{6}$/i.test(hex.trim()) ? hex.trim() : '#F5A623';
+  return [
+    parseInt(clean.slice(1, 3), 16),
+    parseInt(clean.slice(3, 5), 16),
+    parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  const toLinear = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+function toHex(r: number, g: number, b: number): string {
+  const c = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${c(r).toString(16).padStart(2, '0')}${c(g).toString(16).padStart(2, '0')}${c(b).toString(16).padStart(2, '0')}`;
+}
+
+function applyBrandVariables(brand: PublicBrandInfo, isDark: boolean) {
+  const [r, g, b] = parseHexRgb(brand.brandColor);
+  const lum = relativeLuminance(r, g, b);
+  const root = document.documentElement;
+  const primaryHex = toHex(r, g, b);
+
+  root.style.setProperty('--brand-primary', primaryHex);
+  root.style.setProperty(
+    '--brand-primary-hover',
+    isDark && lum > 0.35
+      ? toHex(r + (255 - r) * 0.24, g + (255 - g) * 0.24, b + (255 - b) * 0.24)
+      : toHex(r * 0.84, g * 0.84, b * 0.84),
+  );
+
+  // Automatic high-contrast foreground on primary buttons (#291800 on warm amber-gold, #FFFFFF on dark colors)
+  const onPrimary = lum > 0.36 ? (r > 180 && g > 120 ? '#291800' : '#05151F') : '#FFFFFF';
+  root.style.setProperty('--brand-on-primary', onPrimary);
+
+  const lightHex = toHex(r + (255 - r) * 0.38, g + (255 - g) * 0.38, b + (255 - b) * 0.38);
+  root.style.setProperty('--brand-primary-light', lightHex);
+
+  // Ensure accessible link/accent text on both dark slate-navy and light backgrounds
+  const brandTextHex = isDark
+    ? lum < 0.22
+      ? lightHex
+      : primaryHex === '#F5A623'
+        ? '#FFC880'
+        : primaryHex
+    : lum > 0.35
+      ? toHex(r * 0.56, g * 0.5, b * 0.4)
+      : primaryHex;
+  root.style.setProperty('--brand-text', brandTextHex);
+  root.style.setProperty('--brand-soft', `rgba(${r}, ${g}, ${b}, ${isDark ? 0.14 : 0.11})`);
+  root.style.setProperty('--brand-border', `rgba(${r}, ${g}, ${b}, ${isDark ? 0.38 : 0.32})`);
+
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.content = isDark ? '#05151F' : '#F4F7FA';
+  }
+
+  document.title = brand.brandTagline
+    ? `${brand.platformName} — ${brand.brandTagline}`
+    : brand.platformName;
+
+  // Dynamic favicon
+  let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!iconLink) {
+    iconLink = document.createElement('link');
+    iconLink.rel = 'icon';
+    document.head.appendChild(iconLink);
+  }
+  if (brand.logoUrl) {
+    iconLink.href = brand.logoUrl;
+  } else {
+    const initials = (brand.platformName || 'AA')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'AA';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#12212C" stroke="${primaryHex}" stroke-width="4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-size="24" font-weight="800" fill="${primaryHex}">${initials.replace(/[<>&"]/g, '')}</text></svg>`;
+    iconLink.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }
+}
+
+export default function App() {
+  const [brand, setBrand] = useState<PublicBrandInfo>(DEFAULT_BRAND);
+  const [themePref, setThemePref] = useState<ThemePreference>(() => {
+    try {
+      const saved = localStorage.getItem('app-theme-override');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      // ignore
+    }
+    return 'dark';
+  });
+  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(resolveSystemTheme);
+  const theme: 'light' | 'dark' = themePref === 'system' ? systemTheme : themePref;
+
+  const [mode] = useState<AppMode>(() =>
+    window.location.pathname.startsWith('/miniapp') ? 'miniapp' : 'admin',
+  );
+  const [authStatus, setAuthStatus] = useState<{
+    loaded: boolean;
+    setupRequired: boolean;
+    envConfigured: boolean;
+    admin: { name: string; email: string; role: string; avatarUrl: string } | null;
+  }>({ loaded: false, setupRequired: false, envConfigured: false, admin: null });
+
+  const [section, setSection] = useState<AdminSection>('dashboard');
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [communityRoute, setCommunityRoute] = useState<CommunitiesRouteTarget | null>(null);
+  const [headerOverride, setHeaderOverride] = useState<AdminHeaderOverride | null>(null);
+  const [signals, setSignals] = useState<RealtimeChannelSignals>(() => createInitialRealtimeSignals());
+  const pendingChannelsRef = useRef<Set<RealtimeChannel>>(new Set());
+  const flushTimerRef = useRef<number | null>(null);
+  const isAdminAuthedRef = useRef(false);
+
+  useEffect(() => {
+    setHeaderOverride(null);
+  }, [section]);
+
+  useEffect(() => {
+    isAdminAuthedRef.current = mode === 'admin' && Boolean(authStatus.admin);
+  }, [mode, authStatus.admin]);
+
+  const loadBrand = (overrideThemeWithAdminDefault = false) => {
+    publicApi
+      .get<PublicBrandInfo>('/api/public/platform-info')
+      .then((info) => {
+        const isLegacyDefaultColor = (info.brandColor || '').toLowerCase() === '#4338ca';
+        const isLegacyDefaultName = (info.platformName || '').trim() === 'ExamSphere';
+        const next: PublicBrandInfo = {
+          platformName: isLegacyDefaultName ? 'Adyansh Academy' : info.platformName || 'Adyansh Academy',
+          logoUrl: info.logoUrl || '',
+          brandColor: !isLegacyDefaultColor && /^#[0-9a-f]{6}$/i.test(info.brandColor || '') ? info.brandColor : '#F5A623',
+          themeMode: info.themeMode && info.themeMode !== 'system' ? info.themeMode : 'dark',
+          brandTagline: info.brandTagline || 'Competitive Exam Prep & Live Quiz Platform',
+          botUsername: info.botUsername || '',
+          supportBotUrl: info.supportBotUrl || '',
+        };
+        setBrand(next);
+        try {
+          const hasUserOverride = Boolean(localStorage.getItem('app-theme-override'));
+          if (overrideThemeWithAdminDefault || !hasUserOverride) {
+            setThemePref(next.themeMode);
+            if (overrideThemeWithAdminDefault) {
+              localStorage.removeItem('app-theme-override');
+            }
+          }
+        } catch {
+          setThemePref(next.themeMode);
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const handleSystem = () => setSystemTheme(resolveSystemTheme());
+    mq?.addEventListener?.('change', handleSystem);
+
+    const tg = (window as unknown as {
+      Telegram?: {
+        WebApp?: {
+          colorScheme?: string;
+          onEvent?: (name: string, cb: () => void) => void;
+          offEvent?: (name: string, cb: () => void) => void;
+        };
+      };
+    }).Telegram?.WebApp;
+    tg?.onEvent?.('themeChanged', handleSystem);
+    return () => {
+      mq?.removeEventListener?.('change', handleSystem);
+      tg?.offEvent?.('themeChanged', handleSystem);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.style.colorScheme = theme;
+    applyBrandVariables(brand, theme === 'dark');
+  }, [theme, brand]);
+
+  useEffect(() => {
+    loadBrand(false);
+
+    publicApi
+      .get<{
+        setupRequired: boolean;
+        envConfigured: boolean;
+        authenticated?: boolean;
+        admin?: { name: string; email: string; role: string; avatarUrl: string } | null;
+      }>('/api/auth/admin/status')
+      .then((res) =>
+        setAuthStatus({
+          loaded: true,
+          setupRequired: res.setupRequired,
+          envConfigured: res.envConfigured,
+          admin: res.authenticated && res.admin ? res.admin : null,
+        }),
+      )
+      .catch(() => setAuthStatus({ loaded: true, setupRequired: false, envConfigured: false, admin: null }));
+
+    const enqueueChannels = (channels: RealtimeChannel[]) => {
+      if (channels.length === 0) return;
+      for (const ch of channels) {
+        pendingChannelsRef.current.add(ch);
+      }
+      if (flushTimerRef.current !== null) return;
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        const batch = Array.from(pendingChannelsRef.current);
+        pendingChannelsRef.current.clear();
+        if (batch.length > 0) {
+          setSignals((prev) => bumpRealtimeChannels(prev, batch));
+        }
+      }, 120);
+    };
+
+    const disconnect = createRealtimeSocket((event, payload) => {
+      const p = (payload && typeof payload === 'object' ? payload : null) as Record<string, unknown> | null;
+
+      if (event === 'settings:updated') {
+        const brandPatch = p as Partial<PublicBrandInfo> | null;
+        if (brandPatch && brandPatch.platformName) {
+          setBrand((prev) => ({
+            platformName: brandPatch.platformName || prev.platformName,
+            logoUrl: brandPatch.logoUrl ?? prev.logoUrl,
+            brandColor: brandPatch.brandColor || prev.brandColor,
+            themeMode: brandPatch.themeMode || prev.themeMode,
+            brandTagline: brandPatch.brandTagline ?? prev.brandTagline,
+            botUsername: brandPatch.botUsername ?? prev.botUsername,
+          }));
+          if (brandPatch.themeMode) {
+            setThemePref(brandPatch.themeMode);
+            try {
+              localStorage.removeItem('app-theme-override');
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          loadBrand(true);
+        }
+      }
+
+      if (event === 'realtime:reconnected') {
+        enqueueChannels(ALL_REALTIME_CHANNELS);
+        if (p?.source !== 'visibility') {
+          toast.info('Back online — synced live data.', { dedupeKey: 'realtime:reconnected' });
+        }
+        return;
+      }
+
+      const mapped = mapRealtimeEventToChannels(event);
+      if (mapped.length > 0) {
+        enqueueChannels(mapped);
+      }
+
+      // Surface high-signal incoming external events for signed-in admins
+      if (isAdminAuthedRef.current && p) {
+        if (event === 'student:updated' && p.isNew === true) {
+          const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'A new student';
+          toast.info(`${name} joined via Telegram.`, {
+            title: 'New student registered',
+            dedupeKey: `new-student:${String(p.studentId || name)}`,
+          });
+        } else if (event === 'payment:updated' && p.source === 'student') {
+          const path = typeof p.path === 'string' ? p.path : '';
+          if (path.includes('submit') || path.includes('proof')) {
+            toast.info('A student submitted payment proof for verification.', {
+              title: 'New UPI proof received',
+              dedupeKey: `upi-proof:${path}`,
+            });
+          } else if (path.includes('refund')) {
+            toast.warning('A student requested a course refund.', {
+              title: 'Refund request received',
+              dedupeKey: `refund-req:${path}`,
+            });
+          }
+        }
+      }
+    });
+    return () => {
+      disconnect();
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingChannelsRef.current.clear();
+    };
+  }, []);
+
+  const toggleTheme = () => {
+    setThemePref((prev) => {
+      const current = prev === 'system' ? systemTheme : prev;
+      const next = current === 'light' ? 'dark' : 'light';
+      try {
+        localStorage.setItem('app-theme-override', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleBrandUpdated = (next: Partial<PublicBrandInfo>) => {
+    setBrand((prev) => ({
+      ...prev,
+      ...next,
+    }));
+    if (next.themeMode) {
+      setThemePref(next.themeMode);
+      try {
+        localStorage.removeItem('app-theme-override');
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleOpenLiveQuizzes = useCallback(
+    (opts?: { courseId?: string; examId?: string; scheduleNew?: boolean }) => {
+      setCommunityRoute({
+        courseId: opts?.courseId,
+        examId: opts?.examId,
+        scheduleNew: opts?.scheduleNew,
+        subPage: 'quizzes',
+      });
+      setSection('communities');
+    },
+    [],
+  );
+
+  const handleConsumeCommunityRoute = useCallback(() => {
+    setCommunityRoute(null);
+  }, []);
+
+  const adminBackResolution = resolveAdminBackAction({
+    drawerOpen: adminDrawerOpen,
+    hasHeaderBack: Boolean(headerOverride?.onBack),
+    section,
+  });
+
+  useHardwareBackNavigation({
+    enabled: mode === 'admin' && Boolean(authStatus.admin) && adminBackResolution !== 'exit',
+    onBack: () => {
+      if (adminBackResolution === 'close_drawer') {
+        setAdminDrawerOpen(false);
+      } else if (adminBackResolution === 'header_back') {
+        headerOverride?.onBack?.();
+      } else if (adminBackResolution === 'go_dashboard') {
+        setSection('dashboard');
+      }
+    },
+  });
+
+  let content;
+  if (mode === 'miniapp') {
+    content = (
+      <StudentMiniApp
+        brand={brand}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        refreshSignal={signals.courses + signals.payments + signals.exams + signals.settings}
+      />
+    );
+  } else if (!authStatus.loaded) {
+    content = <AppPreloader brand={brand} message="Preparing your learning workspace..." />;
+  } else if (!authStatus.admin) {
+    content = (
+      <AdminAuthGate
+        brand={brand}
+        setupRequired={authStatus.setupRequired}
+        envConfigured={authStatus.envConfigured}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthenticated={(admin) => setAuthStatus((prev) => ({ ...prev, setupRequired: false, admin }))}
+      />
+    );
+  } else {
+    content = (
+      <AdminLayout
+        brand={brand}
+        active={section}
+        onSelect={setSection}
+        admin={authStatus.admin}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        headerOverride={headerOverride}
+        drawerOpen={adminDrawerOpen}
+        onDrawerOpenChange={setAdminDrawerOpen}
+        onSignOut={() => {
+          publicApi.post('/api/auth/admin/logout', {}).catch(() => {});
+          setAdminToken(null);
+          setAdminDrawerOpen(false);
+          setHeaderOverride(null);
+          setSection('dashboard');
+          setAuthStatus((prev) => ({ ...prev, admin: null }));
+        }}
+      >
+        {section === 'dashboard' && (
+          <DashboardView
+            onNavigate={setSection}
+            onOpenLiveQuizzes={handleOpenLiveQuizzes}
+            refreshSignal={signals.dashboard}
+          />
+        )}
+        {section === 'students' && <StudentsView refreshSignal={signals.students} />}
+        {section === 'courses' && <CoursesView refreshSignal={signals.courses} />}
+        {section === 'payments' && <PaymentsView refreshSignal={signals.payments} />}
+        {section === 'communities' && (
+          <CommunitiesView
+            refreshSignal={signals.communities + signals.exams}
+            onHeaderChange={setHeaderOverride}
+            initialRoute={communityRoute}
+            onConsumeInitialRoute={handleConsumeCommunityRoute}
+          />
+        )}
+        {section === 'announcements' && <AnnouncementsView refreshSignal={signals.announcements} />}
+        {section === 'results' && <ResultsAnalyticsView refreshSignal={signals.results} />}
+        {section === 'notifications' && <NotificationsView refreshSignal={signals.notifications} />}
+        {(section === 'bot_settings' || section === 'settings' || section === 'profile') && (
+          <SettingsView mode={section} onBrandUpdated={handleBrandUpdated} refreshSignal={signals.settings} />
+        )}
+      </AdminLayout>
+    );
+  }
+
+  return (
+    <>
+      {content}
+      <ToastViewport />
+    </>
+  );
+}
