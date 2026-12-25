@@ -380,6 +380,7 @@ export interface PaymentOrder {
   couponCode?: string;
   couponUsageRecorded?: boolean;
   paymentGateway?: 'razorpay' | 'upi_legacy' | 'free' | 'coupon_100';
+  idempotencyKey?: string;
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   razorpaySignatureVerified?: boolean;

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createRealtimeSocket, publicApi, setAdminToken } from './lib/api';
 import {
   ALL_REALTIME_CHANNELS,
@@ -19,19 +19,41 @@ import { AdminAuthGate } from './components/AdminAuthGate';
 import { AppPreloader } from './components/AppPreloader';
 import { ToastViewport } from './components/ToastViewport';
 import { AdminLayout, type AdminHeaderOverride, type AdminSection } from './components/admin/AdminLayout';
-import { DashboardView } from './components/admin/DashboardView';
-import { StudentsView } from './components/admin/StudentsView';
-import { CoursesView } from './components/admin/CoursesView';
-import { PaymentsView } from './components/admin/PaymentsView';
-import { CouponsView } from './components/admin/CouponsView';
-import { CommunitiesView, type CommunitiesRouteTarget } from './components/admin/CommunitiesView';
-import {
-  AnnouncementsView,
-  NotificationsView,
-  SettingsView,
-} from './components/admin/OperationsViews';
-import { StudentMiniApp } from './components/miniapp/StudentMiniApp';
-import { LegalPageView } from './components/LegalPageView';
+import type { CommunitiesRouteTarget } from './components/admin/CommunitiesView';
+
+const DashboardView = lazy(() =>
+  import('./components/admin/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const StudentsView = lazy(() =>
+  import('./components/admin/StudentsView').then((m) => ({ default: m.StudentsView })),
+);
+const CoursesView = lazy(() =>
+  import('./components/admin/CoursesView').then((m) => ({ default: m.CoursesView })),
+);
+const PaymentsView = lazy(() =>
+  import('./components/admin/PaymentsView').then((m) => ({ default: m.PaymentsView })),
+);
+const CouponsView = lazy(() =>
+  import('./components/admin/CouponsView').then((m) => ({ default: m.CouponsView })),
+);
+const CommunitiesView = lazy(() =>
+  import('./components/admin/CommunitiesView').then((m) => ({ default: m.CommunitiesView })),
+);
+const AnnouncementsView = lazy(() =>
+  import('./components/admin/OperationsViews').then((m) => ({ default: m.AnnouncementsView })),
+);
+const NotificationsView = lazy(() =>
+  import('./components/admin/OperationsViews').then((m) => ({ default: m.NotificationsView })),
+);
+const SettingsView = lazy(() =>
+  import('./components/admin/OperationsViews').then((m) => ({ default: m.SettingsView })),
+);
+const StudentMiniApp = lazy(() =>
+  import('./components/miniapp/StudentMiniApp').then((m) => ({ default: m.StudentMiniApp })),
+);
+const LegalPageView = lazy(() =>
+  import('./components/LegalPageView').then((m) => ({ default: m.LegalPageView })),
+);
 import {
   APP_NAVIGATE_EVENT,
   DEFAULT_BUSINESS_IDENTITY,
@@ -477,24 +499,28 @@ export default function App() {
   let content;
   if (activeLegalPage) {
     content = (
-      <LegalPageView
-        brand={brand}
-        page={activeLegalPage}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onBack={() => navigateToPath(lastAppPathRef.current || '/')}
-      />
+      <Suspense fallback={<AppPreloader brand={brand} message="Loading page..." />}>
+        <LegalPageView
+          brand={brand}
+          page={activeLegalPage}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onBack={() => navigateToPath(lastAppPathRef.current || '/')}
+        />
+      </Suspense>
     );
   } else if (mode === 'miniapp') {
     content = (
-      <StudentMiniApp
-        brand={brand}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        pathname={pathname}
-        search={searchStr}
-        refreshSignal={signals.courses + signals.payments + signals.exams + signals.settings}
-      />
+      <Suspense fallback={<AppPreloader brand={brand} message="Loading learning app..." />}>
+        <StudentMiniApp
+          brand={brand}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          pathname={pathname}
+          search={searchStr}
+          refreshSignal={signals.courses + signals.payments + signals.exams + signals.settings}
+        />
+      </Suspense>
     );
   } else if (!authStatus.loaded) {
     content = <AppPreloader brand={brand} message="Preparing your learning workspace..." />;
@@ -528,36 +554,62 @@ export default function App() {
           setAuthStatus((prev) => ({ ...prev, admin: null }));
         }}
       >
-        {section === 'dashboard' && (
-          <DashboardView
-            onNavigate={navigateAdminSection}
-            onOpenLiveQuizzes={handleOpenLiveQuizzes}
-            refreshSignal={signals.dashboard}
-          />
-        )}
-        {section === 'students' && <StudentsView refreshSignal={signals.students} />}
-        {section === 'courses' && (
-          <CoursesView refreshSignal={signals.courses} onHeaderChange={setHeaderOverride} />
-        )}
-        {section === 'payments' && (
-          <PaymentsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
-        )}
-        {section === 'coupons' && (
-          <CouponsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
-        )}
-        {section === 'communities' && (
-          <CommunitiesView
-            refreshSignal={signals.communities + signals.exams}
-            onHeaderChange={setHeaderOverride}
-            initialRoute={communityRoute}
-            onConsumeInitialRoute={handleConsumeCommunityRoute}
-          />
-        )}
-        {section === 'announcements' && <AnnouncementsView refreshSignal={signals.announcements} />}
-        {section === 'notifications' && <NotificationsView refreshSignal={signals.notifications} />}
-        {(section === 'bot_settings' || section === 'settings' || section === 'profile') && (
-          <SettingsView mode={section} onBrandUpdated={handleBrandUpdated} refreshSignal={signals.settings} />
-        )}
+        <Suspense
+          fallback={
+            <AppPreloader
+              fullScreen={false}
+              variant={
+                section === 'dashboard'
+                  ? 'admin_dashboard'
+                  : section === 'students'
+                    ? 'admin_students'
+                    : section === 'courses'
+                      ? 'admin_courses'
+                      : section === 'payments'
+                        ? 'admin_payments'
+                        : section === 'coupons'
+                          ? 'admin_coupons'
+                          : section === 'communities'
+                            ? 'admin_groups'
+                            : section === 'bot_settings' || section === 'settings' || section === 'profile'
+                              ? 'admin_settings'
+                              : 'admin_list'
+              }
+              message="Loading workspace..."
+            />
+          }
+        >
+          {section === 'dashboard' && (
+            <DashboardView
+              onNavigate={navigateAdminSection}
+              onOpenLiveQuizzes={handleOpenLiveQuizzes}
+              refreshSignal={signals.dashboard}
+            />
+          )}
+          {section === 'students' && <StudentsView refreshSignal={signals.students} />}
+          {section === 'courses' && (
+            <CoursesView refreshSignal={signals.courses} onHeaderChange={setHeaderOverride} />
+          )}
+          {section === 'payments' && (
+            <PaymentsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
+          )}
+          {section === 'coupons' && (
+            <CouponsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
+          )}
+          {section === 'communities' && (
+            <CommunitiesView
+              refreshSignal={signals.communities + signals.exams}
+              onHeaderChange={setHeaderOverride}
+              initialRoute={communityRoute}
+              onConsumeInitialRoute={handleConsumeCommunityRoute}
+            />
+          )}
+          {section === 'announcements' && <AnnouncementsView refreshSignal={signals.announcements} />}
+          {section === 'notifications' && <NotificationsView refreshSignal={signals.notifications} />}
+          {(section === 'bot_settings' || section === 'settings' || section === 'profile') && (
+            <SettingsView mode={section} onBrandUpdated={handleBrandUpdated} refreshSignal={signals.settings} />
+          )}
+        </Suspense>
       </AdminLayout>
     );
   }

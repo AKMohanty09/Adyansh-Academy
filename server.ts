@@ -9,12 +9,20 @@ import { store, uid } from './server/store.ts';
 import {
   constantTimeEquals,
   hashPassword,
+  needsPasswordRehash,
   signAvatarSignature,
   signToken,
   verifyAvatarSignature,
   verifyTelegramInitData,
   verifyToken,
 } from './server/security.ts';
+import { securityHeadersMiddleware } from './server/securityHeaders.ts';
+import { compressionMiddleware } from './server/compression.ts';
+import { requestTracingMiddleware, metricsCollector } from './server/observability.ts';
+import { appCache, invalidateCacheForAdminPath } from './server/cache.ts';
+import { createRateLimiter } from './server/rateLimit.ts';
+import { backgroundQueue } from './server/jobQueue.ts';
+import { razorpayCircuitBreaker, telegramCircuitBreaker } from './server/resilience.ts';
 import {
   DEFAULT_ADMIN_AVATAR_URL,
   buildAdminSessionCookie,
@@ -118,6 +126,12 @@ async function bootstrap() {
   };
   registerRealtimeBroadcaster(broadcast);
 
+  // Production security headers, Brotli/Gzip compression, and Request ID + P95/P99 tracing
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
+  app.use(requestTracingMiddleware);
+  app.use(compressionMiddleware);
+
   // Capture exact raw body bytes for Razorpay webhook HMAC signature verification (global strict 2 MB limit)
   app.use(
     express.json({
@@ -130,24 +144,31 @@ async function bootstrap() {
     }),
   );
 
-  // Simple sliding-window rate limiter on API routes
-  const hits = new Map<string, { count: number; resetAt: number }>();
-  app.use('/api', (req, res, next) => {
-    const ip = req.ip || 'local';
-    const now = Date.now();
-    const limit = store.read().settings.rateLimitPerMinute || 120;
-    const entry = hits.get(ip);
-    if (!entry || now > entry.resetAt) {
-      hits.set(ip, { count: 1, resetAt: now + 60_000 });
-    } else {
-      entry.count += 1;
-      if (entry.count > limit) {
-        res.status(429).json({ error: 'Rate limit exceeded. Please wait briefly.' });
-        return;
-      }
-    }
-    next();
+  // Tiered sliding-window rate limiters (Redis-backed when configured, bounded memory fallback otherwise)
+  app.use(
+    '/api',
+    createRateLimiter({
+      bucketPrefix: 'api_global',
+      windowMs: 60_000,
+      max: () => store.read().settings.rateLimitPerMinute || 180,
+      message: 'Rate limit exceeded. Please wait briefly.',
+    }),
+  );
+  const authRateLimit = createRateLimiter({
+    bucketPrefix: 'auth_strict',
+    windowMs: 15 * 60_000,
+    max: 25,
+    message: 'Too many authentication attempts. Please try again in a few minutes.',
   });
+  const paymentRateLimit = createRateLimiter({
+    bucketPrefix: 'payments_checkout',
+    windowMs: 60_000,
+    max: 20,
+    message: 'Too many payment requests. Please wait a moment and retry.',
+  });
+  app.use('/api/auth/admin/login', authRateLimit);
+  app.use('/api/auth/admin/setup', authRateLimit);
+  app.use('/api/student/checkout', paymentRateLimit);
 
   // ---- Admin Authentication (First-run claim + env override + HttpOnly cookie session) ----
   app.get('/api/auth/admin/status', (req, res) => {
@@ -201,7 +222,10 @@ async function bootstrap() {
     store.save();
     const rememberMe = Boolean(parsed.data.rememberMe);
     const ttlMinutes = resolveSessionTtlMinutes(rememberMe, db.settings.sessionTimeoutMinutes);
-    const token = signToken({ sub: db.admin.id, role: 'admin', name: db.admin.name }, ttlMinutes);
+    const token = signToken(
+      { sub: db.admin.id, role: 'admin', adminRole: db.admin.role, name: db.admin.name },
+      ttlMinutes,
+    );
     res.setHeader(
       'Set-Cookie',
       buildAdminSessionCookie({ token, rememberMe, isHttps: isHttpsRequest(req) }),
@@ -235,9 +259,18 @@ async function bootstrap() {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
+    // Transparently upgrade legacy scrypt admin password hash to Argon2id on successful login
+    if (!envPass && db.admin && needsPasswordRehash(db.admin.passwordHash)) {
+      db.admin.passwordHash = hashPassword(parsed.data.password);
+      store.addAudit(db.admin.name, 'Password Hash Upgraded', 'admin', db.admin.id, 'Automatically upgraded password hash to Argon2id.');
+      store.save();
+    }
     const rememberMe = Boolean(parsed.data.rememberMe);
     const ttlMinutes = resolveSessionTtlMinutes(rememberMe, db.settings.sessionTimeoutMinutes);
-    const token = signToken({ sub: identity.sub, role: 'admin', name: identity.name }, ttlMinutes);
+    const token = signToken(
+      { sub: identity.sub, role: 'admin', adminRole: identity.role, name: identity.name },
+      ttlMinutes,
+    );
     res.setHeader(
       'Set-Cookie',
       buildAdminSessionCookie({ token, rememberMe, isHttps: isHttpsRequest(req) }),
@@ -375,32 +408,37 @@ async function bootstrap() {
     res.send(svg);
   });
 
-  // Public non-PII platform info & branding for the Admin Gate, Student Mini App, and public legal pages
-  app.get('/api/public/platform-info', (_req, res) => {
-    const db = store.read();
-    const bi = db.settings.businessIdentity;
-    const fallbackEmail =
-      typeof db.settings.supportContact === 'string' && db.settings.supportContact.includes('@')
-        ? db.settings.supportContact.trim()
-        : '';
-    const businessIdentity = {
-      ownerName: bi?.ownerName?.trim() || 'Arman Kumar Mohanty',
-      supportEmail: bi?.supportEmail?.trim() || fallbackEmail || 'support@adyansh.academy',
-      supportPhone: bi?.supportPhone?.trim() || '+91 98765 43210',
-      businessAddress: bi?.businessAddress?.trim() || 'Bhubaneswar, Odisha, India — 751024',
-      supportAvailability: bi?.supportAvailability?.trim() || 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-    };
-    res.json({
-      platformName: db.settings.platformName || 'ExamSphere',
-      logoUrl: db.settings.logoUrl || '',
-      brandColor: /^#[0-9a-f]{6}$/i.test(db.settings.brandColor || '') ? db.settings.brandColor : '#4338ca',
-      themeMode: db.settings.themeMode || 'system',
-      brandTagline: db.settings.brandTagline || '',
-      botUsername: db.settings.telegramBotUsername.replace(/^@/, ''),
-      supportBotUrl: normalizeTelegramSupportUrl(db.settings.supportBotUrl),
-      supportContact: db.settings.supportContact || businessIdentity.supportEmail,
-      businessIdentity,
+  // Public non-PII platform info & branding (cached with stale-while-revalidate)
+  app.get('/api/public/platform-info', async (_req, res) => {
+    const { value, cacheHit } = await appCache.getOrCompute('public:platform_info', 60, () => {
+      const db = store.read();
+      const bi = db.settings.businessIdentity;
+      const fallbackEmail =
+        typeof db.settings.supportContact === 'string' && db.settings.supportContact.includes('@')
+          ? db.settings.supportContact.trim()
+          : '';
+      const businessIdentity = {
+        ownerName: bi?.ownerName?.trim() || 'Arman Kumar Mohanty',
+        supportEmail: bi?.supportEmail?.trim() || fallbackEmail || 'support@adyansh.academy',
+        supportPhone: bi?.supportPhone?.trim() || '+91 98765 43210',
+        businessAddress: bi?.businessAddress?.trim() || 'Bhubaneswar, Odisha, India — 751024',
+        supportAvailability: bi?.supportAvailability?.trim() || 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+      };
+      return {
+        platformName: db.settings.platformName || 'ExamSphere',
+        logoUrl: db.settings.logoUrl || '',
+        brandColor: /^#[0-9a-f]{6}$/i.test(db.settings.brandColor || '') ? db.settings.brandColor : '#4338ca',
+        themeMode: db.settings.themeMode || 'system',
+        brandTagline: db.settings.brandTagline || '',
+        botUsername: db.settings.telegramBotUsername.replace(/^@/, ''),
+        supportBotUrl: normalizeTelegramSupportUrl(db.settings.supportBotUrl),
+        supportContact: db.settings.supportContact || businessIdentity.supportEmail,
+        businessIdentity,
+      };
     });
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.setHeader('X-Cache', cacheHit ? 'HIT' : 'MISS');
+    res.json(value);
   });
 
   // Public OpenGraph preview page for sharing published courses on WhatsApp/Telegram
@@ -487,6 +525,36 @@ async function bootstrap() {
       baseUrl,
       webhookUrl: baseUrl ? `${baseUrl}/api/telegram/webhook` : '/api/telegram/webhook',
       miniAppUrl: baseUrl ? `${baseUrl}/miniapp` : '/miniapp',
+      cacheMode: appCache.getStats().mode,
+      uptimeSeconds: metricsCollector.snapshot().uptimeSeconds,
+    });
+  });
+
+  // ---- Readiness Probe (for load balancers / orchestrators) ----
+  app.get('/api/ready', async (_req, res) => {
+    const dbStatus = store.getStorageStatus();
+    const dbReady = dbStatus.mode !== 'supabase_error';
+    const redisConfigured = appCache.isRedisConfigured();
+    const redisOk = redisConfigured ? await appCache.pingRedis() : null;
+    const ready = dbReady && (redisOk === null || redisOk);
+    res.status(ready ? 200 : 503).json({
+      ready,
+      time: new Date().toISOString(),
+      checks: {
+        database: { ok: dbReady, mode: dbStatus.mode },
+        cache: {
+          mode: appCache.getStats().mode,
+          ok: redisOk === null ? true : redisOk,
+        },
+        jobQueue: {
+          pending: backgroundQueue.getStats().pending,
+          running: backgroundQueue.getStats().running,
+        },
+        circuitBreakers: {
+          razorpay: razorpayCircuitBreaker.snapshot().state,
+          telegram: telegramCircuitBreaker.snapshot().state,
+        },
+      },
     });
   });
 
@@ -768,6 +836,7 @@ async function bootstrap() {
       if (res.statusCode < 200 || res.statusCode >= 300) return;
       const p = req.path || '';
       if (prefix === 'admin') {
+        invalidateCacheForAdminPath(p);
         if (p.startsWith('/students')) {
           broadcast('student:updated', { path: p });
           if (p.includes('/enroll') || p.includes('/revoke') || req.method === 'DELETE') {
@@ -831,8 +900,21 @@ async function bootstrap() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        immutable: true,
+        maxAge: '365d',
+      }),
+    );
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        etag: true,
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
@@ -884,6 +966,32 @@ async function bootstrap() {
       onBroadcast: (event, payload) => broadcast(event, payload),
     });
   });
+
+  // Graceful shutdown for horizontal scaling & zero-drop deploys
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] Received ${signal}, draining connections...`);
+    clearInterval(expirySweep);
+    clearInterval(wsHeartbeat);
+    for (const client of clients) {
+      try {
+        client.close(1001, 'Server restarting');
+      } catch {
+        // ignore
+      }
+    }
+    await backgroundQueue.drain(5_000);
+    await store.saveNow().catch(() => {});
+    server.close(() => {
+      console.log('[Shutdown] HTTP server closed cleanly.');
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 8_000).unref();
+  };
+  process.once('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => void gracefulShutdown('SIGINT'));
 }
 
 bootstrap().catch((err) => {

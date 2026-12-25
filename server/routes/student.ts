@@ -853,12 +853,20 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
           .trim()
           .regex(/^[0-9+\-\s()]{8,20}$/, 'Enter a valid mobile number.'),
         couponCode: z.string().optional().default(''),
+        idempotencyKey: z.string().trim().min(8).max(120).optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please complete your billing details.' });
       return;
     }
+    const headerIdem =
+      typeof req.headers['idempotency-key'] === 'string'
+        ? req.headers['idempotency-key'].trim()
+        : '';
+    const rawIdemKey = parsed.data.idempotencyKey || headerIdem;
+    const idempotencyKey =
+      rawIdemKey && /^[A-Za-z0-9._:-]{8,120}$/.test(rawIdemKey) ? rawIdemKey : undefined;
 
     const studentId = getStudentId(req);
     store.purgeExpiredEnrollments(studentId);
@@ -875,6 +883,76 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         alreadyEnrolled: true,
       });
       return;
+    }
+
+    // Idempotency guard: if this exact client key already created a pending/verified order for this student+course, return it without duplicate Razorpay charge/order
+    if (idempotencyKey) {
+      const existingByKey = db.payments.find(
+        (p) =>
+          p.studentId === studentId &&
+          p.courseId === course.id &&
+          p.idempotencyKey === idempotencyKey &&
+          p.status !== 'FAILED',
+      );
+      if (existingByKey) {
+        if (existingByKey.status === 'VERIFIED') {
+          res.json({
+            freeActivated: existingByKey.paymentGateway === 'free' || existingByKey.paymentGateway === 'coupon_100',
+            replayed: true,
+            order: { ...existingByKey, courseName: course.name, courseThumbnailUrl: course.thumbnailUrl },
+            bill: {
+              originalAmount: existingByKey.originalAmount ?? existingByKey.expectedAmount,
+              discountAmount: existingByKey.discountAmount ?? 0,
+              taxRatePercent: existingByKey.taxRatePercent ?? 0,
+              taxAmount: existingByKey.taxAmount ?? 0,
+              finalAmount: existingByKey.finalAmount ?? existingByKey.expectedAmount,
+              finalAmountPaise: toPaise(existingByKey.finalAmount ?? existingByKey.expectedAmount),
+              subtotalAfterDiscount:
+                Math.max(
+                  0,
+                  (existingByKey.originalAmount ?? existingByKey.expectedAmount) -
+                    (existingByKey.discountAmount ?? 0),
+                ),
+            },
+          });
+          return;
+        }
+        if (existingByKey.razorpayOrderId && !isRazorpayOrderExpired(existingByKey)) {
+          res.json({
+            freeActivated: false,
+            replayed: true,
+            order: { ...existingByKey, courseName: course.name, courseThumbnailUrl: course.thumbnailUrl },
+            bill: {
+              originalAmount: existingByKey.originalAmount ?? existingByKey.expectedAmount,
+              discountAmount: existingByKey.discountAmount ?? 0,
+              taxRatePercent: existingByKey.taxRatePercent ?? 0,
+              taxAmount: existingByKey.taxAmount ?? 0,
+              finalAmount: existingByKey.finalAmount ?? existingByKey.expectedAmount,
+              finalAmountPaise: toPaise(existingByKey.finalAmount ?? existingByKey.expectedAmount),
+              subtotalAfterDiscount:
+                Math.max(
+                  0,
+                  (existingByKey.originalAmount ?? existingByKey.expectedAmount) -
+                    (existingByKey.discountAmount ?? 0),
+                ),
+            },
+            razorpay: {
+              keyId: getPublicRazorpayKeyId(),
+              orderId: existingByKey.razorpayOrderId,
+              amountPaise: toPaise(existingByKey.finalAmount ?? existingByKey.expectedAmount),
+              currency: 'INR',
+              name: db.settings.platformName || 'Adyansh Academy',
+              description: course.name.slice(0, 120),
+              prefill: {
+                name: existingByKey.billingName || parsed.data.fullName,
+                email: existingByKey.billingEmail || parsed.data.email,
+                contact: existingByKey.billingMobile || parsed.data.mobile,
+              },
+            },
+          });
+          return;
+        }
+      }
     }
 
     // Re-validate coupon server-side
@@ -1067,6 +1145,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       couponCode: appliedCoupon?.code,
       couponUsageRecorded: false,
       paymentGateway: 'razorpay',
+      idempotencyKey,
       paymentMethod: 'razorpay',
       razorpayOrderId: rzpOrder.id,
       razorpaySignatureVerified: false,

@@ -5,6 +5,7 @@ import {
   dispatchVerifiedPaymentSideEffects,
 } from './upiPayments.ts';
 import { normalizePaymentStatus } from '../src/utils/upiReconciliation.ts';
+import { razorpayCircuitBreaker, withExponentialBackoff } from './resilience.ts';
 import type { PaymentOrder } from '../src/shared/types.ts';
 
 const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
@@ -206,36 +207,71 @@ function buildBasicAuthHeader(): string {
 }
 
 async function razorpayRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await fetch(`${RAZORPAY_API_BASE}${path}`, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        Authorization: buildBasicAuthHeader(),
-        'Content-Type': 'application/json',
-        ...(init.headers || {}),
-      },
-    });
-    const text = await res.text();
-    let json: Record<string, any> = {};
-    try {
-      json = text ? (JSON.parse(text) as Record<string, any>) : {};
-    } catch {
-      json = {};
-    }
-    if (!res.ok) {
-      const apiMessage =
-        typeof json?.error?.description === 'string' && json.error.description.trim()
-          ? json.error.description.trim()
-          : `Razorpay API returned HTTP ${res.status}.`;
-      throw new Error(apiMessage);
-    }
-    return json as T;
-  } finally {
-    clearTimeout(timer);
+  if (!razorpayCircuitBreaker.canExecute()) {
+    throw new Error('Payment gateway temporarily paused due to upstream instability. Please retry in a few seconds.');
   }
+  const method = (init.method || 'GET').toUpperCase();
+  const isIdempotentRead = method === 'GET' || method === 'HEAD';
+
+  const executeOnce = async (): Promise<T> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const res = await fetch(`${RAZORPAY_API_BASE}${path}`, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          Authorization: buildBasicAuthHeader(),
+          'Content-Type': 'application/json',
+          ...(init.headers || {}),
+        },
+      });
+      const text = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = text ? (JSON.parse(text) as Record<string, any>) : {};
+      } catch {
+        json = {};
+      }
+      if (!res.ok) {
+        const apiMessage =
+          typeof json?.error?.description === 'string' && json.error.description.trim()
+            ? json.error.description.trim()
+            : `Razorpay API returned HTTP ${res.status}.`;
+        const err = new Error(apiMessage) as Error & { status?: number };
+        err.status = res.status;
+        // Only treat 5xx/429 upstream errors as circuit-breaker failures (not caller 4xx)
+        if (res.status >= 500 || res.status === 429) {
+          razorpayCircuitBreaker.recordFailure();
+        }
+        throw err;
+      }
+      razorpayCircuitBreaker.recordSuccess();
+      return json as T;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === undefined) {
+        // Network error / timeout
+        razorpayCircuitBreaker.recordFailure();
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (!isIdempotentRead) {
+    return executeOnce();
+  }
+  return withExponentialBackoff(() => executeOnce(), {
+    retries: 2,
+    baseDelayMs: 250,
+    maxDelayMs: 1500,
+    shouldRetry: (err) => {
+      const status = (err as { status?: number })?.status;
+      return status === undefined || status >= 500 || status === 429;
+    },
+  });
 }
 
 export async function createRazorpayOrder(params: {

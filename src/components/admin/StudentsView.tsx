@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDebounce } from '../../hooks/useDebounce';
 import {
   AlertTriangle,
   BookOpen,
@@ -63,6 +64,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
   const [students, setStudents] = useState<StudentCardSummary[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 200);
   const [statusFilter, setStatusFilter] = useState<StudentStatusFilter>('all');
   const [enrollmentFilter, setEnrollmentFilter] = useState<StudentEnrollmentFilter>('all');
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -210,14 +212,14 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
   const paginated = useMemo(
     () =>
       filterAndPaginateStudents(students, {
-        search,
+        search: debouncedSearch,
         statusFilter,
         enrollmentFilter,
         courseId: courseFilter,
         page,
         pageSize: PAGE_SIZE,
       }),
-    [students, search, statusFilter, enrollmentFilter, courseFilter, page],
+    [students, debouncedSearch, statusFilter, enrollmentFilter, courseFilter, page],
   );
 
   const courseProfiles = useMemo(() => {

@@ -23,6 +23,7 @@ import {
 import { adminApi, downloadProtectedPdf } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
+import { useDebounce } from '../../hooks/useDebounce';
 import { CustomSelect } from '../CustomSelect';
 import { filterAndPaginatePayments } from '../../utils/paymentCards';
 import {
@@ -154,6 +155,7 @@ export function PaymentsView({
 
   // Filters & Pagination
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 200);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [auditPage, setAuditPage] = useState(1);
@@ -299,16 +301,16 @@ export function PaymentsView({
   const paginatedOrders = useMemo(
     () =>
       filterAndPaginatePayments(payments, {
-        search,
+        search: debouncedSearch,
         statusFilter,
         page,
         pageSize: PAGE_SIZE,
       }),
-    [payments, search, statusFilter, page],
+    [payments, debouncedSearch, statusFilter, page],
   );
 
   const paginatedAudit = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     const filtered = !q
       ? auditLogs
       : auditLogs.filter(
@@ -332,7 +334,7 @@ export function PaymentsView({
       startIndex: filtered.length === 0 ? 0 : startOffset + 1,
       endIndex: Math.min(filtered.length, startOffset + items.length),
     };
-  }, [auditLogs, search, auditPage]);
+  }, [auditLogs, debouncedSearch, auditPage]);
 
   const statusOptions = useMemo(
     () => [

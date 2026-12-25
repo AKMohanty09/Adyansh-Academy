@@ -834,6 +834,35 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
 
+-- ============================================================
+-- ENTERPRISE PERFORMANCE, INDEXING & IDEMPOTENCY MIGRATION
+-- Safe to run repeatedly on existing production databases.
+-- Never drops tables or deletes existing data.
+-- ============================================================
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_idempotency_key
+  ON payment_orders (student_id, course_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
+
+CREATE INDEX IF NOT EXISTS idx_payment_orders_student_created
+  ON payment_orders (student_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_course_enrollments_course_status_expiry
+  ON course_enrollments (course_id, status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_practice_attempts_student_set_status
+  ON practice_attempts (student_id, mcq_set_id, status);
+CREATE INDEX IF NOT EXISTS idx_practice_results_student_created
+  ON practice_results (student_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcq_sets_chapter_status_order
+  ON mcq_sets (chapter_id, status, sort_order);
+CREATE INDEX IF NOT EXISTS idx_questions_mcq_set
+  ON questions (mcq_set_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_student_created
+  ON notifications (student_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_student_status
+  ON support_tickets (student_id, status);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created
+  ON admin_audit_logs (created_at DESC);
+
 -- Immediately refresh Supabase PostgREST API schema cache
 NOTIFY pgrst, 'reload schema';
 

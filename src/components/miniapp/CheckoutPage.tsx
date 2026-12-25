@@ -172,6 +172,8 @@ export function CheckoutPage({
   const [autoSlideSeq, setAutoSlideSeq] = useState(0);
   const autoSlideTimerRef = useRef<number | null>(null);
   const submitLockRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>('');
+  const idempotencyScopeRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
@@ -379,6 +381,16 @@ export function CheckoutPage({
     setPayBusy(true);
 
     try {
+      const scopeKey = `${course.id}:${appliedCode}:${bill.finalAmountPaise}`;
+      if (!idempotencyKeyRef.current || idempotencyScopeRef.current !== scopeKey) {
+        const rand =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        idempotencyKeyRef.current = `idem_${course.id.slice(0, 8)}_${rand}`;
+        idempotencyScopeRef.current = scopeKey;
+      }
+
       const created = await studentApi.post<{
         freeActivated: boolean;
         order: { id: string; orderCode: string };
@@ -397,6 +409,7 @@ export function CheckoutPage({
         email: cleanEmail,
         mobile: cleanMobile,
         couponCode: appliedCode,
+        idempotencyKey: idempotencyKeyRef.current,
       });
 
       setBill(created.bill);

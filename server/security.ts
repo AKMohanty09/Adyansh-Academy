@@ -1,36 +1,74 @@
 import crypto from 'node:crypto';
+import { hashSync as argon2HashSync, verifySync as argon2VerifySync } from '@node-rs/argon2';
 
 const SESSION_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
     : crypto.randomBytes(32).toString('hex');
 
+const ARGON2ID_OPTIONS = {
+  algorithm: 2, // Argon2id (avoids TS2748 ambient const enum access under isolatedModules)
+  memoryCost: 19456, // 19 MiB (OWASP recommended baseline)
+  timeCost: 2,
+  parallelism: 1,
+  outputLen: 32,
+};
+
 export interface TokenPayload {
   sub: string;
   role: 'admin' | 'student';
+  adminRole?: string;
   name: string;
+  jti?: string;
   exp: number;
 }
 
+/**
+ * Hashes a password using Argon2id (OWASP recommended memory-hard KDF).
+ */
 export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  return argon2HashSync(password, ARGON2ID_OPTIONS);
 }
 
+/**
+ * Verifies a password against either an Argon2id hash ($argon2id$...)
+ * or a legacy scrypt hash (salt:hex) for seamless zero-downtime migration.
+ */
 export function verifyPassword(password: string, storedHash: string): boolean {
-  if (!storedHash || !storedHash.includes(':')) return false;
+  if (!password || !storedHash) return false;
+  if (storedHash.startsWith('$argon2')) {
+    try {
+      return argon2VerifySync(storedHash, password);
+    } catch {
+      return false;
+    }
+  }
+  if (!storedHash.includes(':')) return false;
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const keyBuf = Buffer.from(keyHex, 'hex');
-  if (derived.length !== keyBuf.length) return false;
-  return crypto.timingSafeEqual(derived, keyBuf);
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  } catch {
+    return false;
+  }
 }
 
-export function signToken(payload: Omit<TokenPayload, 'exp'>, ttlMinutes = 480): string {
+/**
+ * Returns true if the stored hash uses a legacy format (e.g. scrypt) and should be
+ * transparently upgraded to Argon2id on the next successful login.
+ */
+export function needsPasswordRehash(storedHash: string): boolean {
+  if (!storedHash) return false;
+  return !storedHash.startsWith('$argon2id$');
+}
+
+export function signToken(payload: Omit<TokenPayload, 'exp' | 'jti'>, ttlMinutes = 480): string {
   const full: TokenPayload = {
     ...payload,
+    jti: crypto.randomBytes(12).toString('base64url'),
     exp: Math.floor(Date.now() / 1000) + ttlMinutes * 60,
   };
   const body = Buffer.from(JSON.stringify(full), 'utf8').toString('base64url');
@@ -52,6 +90,7 @@ export function verifyToken(token: string | undefined): TokenPayload | null {
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as TokenPayload;
     if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!parsed.sub || (parsed.role !== 'admin' && parsed.role !== 'student')) return null;
     return parsed;
   } catch {
     return null;

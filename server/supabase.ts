@@ -1535,6 +1535,7 @@ class SupabaseSyncer {
                 .filter(
                   (p) =>
                     p.paymentGateway ||
+                    p.idempotencyKey ||
                     p.razorpayOrderId ||
                     p.razorpayPaymentId ||
                     p.couponCode ||
@@ -1565,6 +1566,7 @@ class SupabaseSyncer {
                     couponCode: p.couponCode,
                     couponUsageRecorded: p.couponUsageRecorded,
                     paymentGateway: p.paymentGateway,
+                    idempotencyKey: p.idempotencyKey,
                     paymentMethod: p.paymentMethod,
                     razorpayOrderId: p.razorpayOrderId,
                     razorpayPaymentId: p.razorpayPaymentId,

@@ -138,6 +138,8 @@ export function AdminLayout({
             <img
               src={admin.avatarUrl || '/src/assets/images/admin_avatar_1797940113430.jpg'}
               alt={admin.name}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
