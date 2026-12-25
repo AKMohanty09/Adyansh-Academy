@@ -20,7 +20,6 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { GlobalFooter } from './GlobalFooter';
 import {
-  LEGAL_PAGE_ROUTES,
   getLegalPageMeta,
   navigateToPath,
   resolveBusinessIdentity,
@@ -117,33 +116,6 @@ export function LegalPageView({
             )}
           </div>
         </div>
-
-        {/* Dedicated Public Page Navigation Strip */}
-        <nav
-          aria-label="Public information and legal pages"
-          className="border-t border-slate-200/70 dark:border-outline-variant/80 bg-slate-50/90 dark:bg-surface-lowest/70"
-        >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 py-2 overflow-x-auto">
-            {LEGAL_PAGE_ROUTES.map((route) => {
-              const active = route.slug === page;
-              return (
-                <a
-                  key={route.slug}
-                  href={route.path}
-                  onClick={(e) => handleLinkClick(e, route.path)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`h-8 px-3 rounded-[10px] text-xs font-semibold whitespace-nowrap inline-flex items-center transition-colors shrink-0 ${
-                    active
-                      ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)]'
-                      : 'text-slate-600 dark:text-on-surface-variant hover:bg-slate-200/70 dark:hover:bg-surface-high hover:text-slate-900 dark:hover:text-on-surface'
-                  }`}
-                >
-                  {route.shortLabel}
-                </a>
-              );
-            })}
-          </div>
-        </nav>
       </header>
 
       {/* Main Dedicated Page Content */}
@@ -727,20 +699,6 @@ export function LegalPageView({
             </section>
           </div>
         )}
-
-        {/* Bottom Back CTA */}
-        <div className="pt-8 border-t border-slate-200 dark:border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={onBack}
-            className="h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold transition-colors cursor-pointer self-start"
-          >
-            Back to Home
-          </button>
-          <p className="text-xs text-slate-500 dark:text-outline font-mono">
-            Business operated by: {identity.ownerName} &middot; Business Type: Individual
-          </p>
-        </div>
       </main>
 
       {/* Consistent Global Footer */}
