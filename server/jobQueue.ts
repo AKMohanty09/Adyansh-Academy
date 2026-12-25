@@ -33,8 +33,11 @@ export class BackgroundJobQueue {
   private counter = 0;
   private accepting = true;
   private drainWaiters: Array<() => void> = [];
+  private readonly concurrency: number;
 
-  constructor(private readonly concurrency = 3) {}
+  constructor(concurrency = 3) {
+    this.concurrency = concurrency;
+  }
 
   enqueue(type: string, run: () => Promise<void>, opts: { maxAttempts?: number } = {}): string {
     if (!this.accepting) {

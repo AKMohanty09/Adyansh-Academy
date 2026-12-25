@@ -23,11 +23,15 @@ export class CircuitBreaker {
   private totalCalls = 0;
   private totalFailures = 0;
 
-  constructor(
-    public readonly name: string,
-    private readonly failureThreshold = 5,
-    private readonly resetTimeoutMs = 30_000,
-  ) {}
+  public readonly name: string;
+  private readonly failureThreshold: number;
+  private readonly resetTimeoutMs: number;
+
+  constructor(name: string, failureThreshold = 5, resetTimeoutMs = 30_000) {
+    this.name = name;
+    this.failureThreshold = failureThreshold;
+    this.resetTimeoutMs = resetTimeoutMs;
+  }
 
   canExecute(): boolean {
     if (this.state === 'closed') return true;

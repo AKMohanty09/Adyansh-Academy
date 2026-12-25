@@ -27,13 +27,15 @@
     "brandColor": "#4338ca",
     "themeMode": "system",
     "brandTagline": "MCQ Learning & Live Examination Platform",
-    "supportContact": "",
+    "supportContact": "support@adyansh.academy",
+    "supportBotUrl": "",
     "timezone": "Asia/Kolkata",
     "defaultLanguage": "English",
     "upiId": "8273429437@ybl",
     "upiMerchantName": "Adyansh Academy",
     "paymentInstructions": "Scan the UPI QR code or transfer the exact order amount. After payment, enter the 12-digit UTR reference number for verification.",
     "manualVerificationEnabled": true,
+    "upiReceiptRetentionDays": 30,
     "defaultMarksPerCorrect": 2,
     "defaultNegativeMarking": 0.66,
     "defaultResultPolicy": "immediate",
@@ -60,9 +62,19 @@
     "telegramBotUsername": "@AdyanshAcademybot",
     "miniAppUrl": "",
     "rateLimitPerMinute": 120,
-    "sessionTimeoutMinutes": 480
+    "sessionTimeoutMinutes": 480,
+    "taxRatePercent": 0,
+    "businessIdentity": {
+      "ownerName": "Arman Kumar Mohanty",
+      "supportEmail": "support@adyansh.academy",
+      "supportPhone": "+91 98765 43210",
+      "businessAddress": "Bhubaneswar, Odisha, India — 751024",
+      "supportAvailability": "Monday to Saturday, 9:00 AM – 7:00 PM IST"
+    }
   },
   "liveExamSessions": [],
   "bankStatements": [],
-  "bankTransactions": []
+  "bankTransactions": [],
+  "coupons": [],
+  "scheduledGroupMessages": []
 }
