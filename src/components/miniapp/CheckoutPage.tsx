@@ -298,35 +298,48 @@ export function CheckoutPage({
           razorpay_signature?: string;
         }) => {
           handlerSettled = true;
+          // Never trust frontend checkout callback directly — verify HMAC & capture status on backend
+          if (!response.razorpay_order_id || !response.razorpay_payment_id || !response.razorpay_signature) {
+            setCheckoutError('Payment could not be verified because gateway confirmation details were incomplete. Your course remains locked.');
+            setPayBusy(false);
+            submitLockRef.current = false;
+            return;
+          }
           setVerifying(true);
           try {
             const verifiedRes = await studentApi.post<{
               verified: boolean;
+              enrolled?: boolean;
               pending?: boolean;
               status: string;
               error?: string;
               message?: string;
             }>(`/api/student/payments/${encodeURIComponent(created.order.id)}/verify-razorpay`, {
-              razorpay_order_id: response.razorpay_order_id || '',
-              razorpay_payment_id: response.razorpay_payment_id || '',
-              razorpay_signature: response.razorpay_signature || '',
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
             });
 
-            if (verifiedRes.verified) {
+            if (verifiedRes.verified && verifiedRes.enrolled !== false && verifiedRes.status === 'VERIFIED') {
               onPaymentResolved(created.order.id, 'verified');
             } else if (verifiedRes.pending) {
               onPaymentResolved(created.order.id, 'pending');
             } else {
+              setCheckoutError(
+                verifiedRes.error ||
+                  verifiedRes.message ||
+                  'Payment verification failed. Your course has not been activated.',
+              );
               onPaymentResolved(created.order.id, 'failed');
             }
           } catch (verifyErr) {
-            // Check status cleanly in case server/webhook actually captured it
-            onPaymentResolved(created.order.id, 'pending');
-            toast.info(
+            const message =
               verifyErr instanceof Error
                 ? verifyErr.message
-                : 'Verifying your payment status with the server...',
-            );
+                : 'Payment verification could not be completed.';
+            setCheckoutError(`${message} Your course has not been activated.`);
+            toast.error(message);
+            onPaymentResolved(created.order.id, 'failed');
           } finally {
             setVerifying(false);
             setPayBusy(false);
@@ -341,15 +354,15 @@ export function CheckoutPage({
           failureResp?.error?.description ||
           failureResp?.error?.reason ||
           'Payment failed. Please try another payment method.';
-        const paymentId = failureResp?.error?.metadata?.payment_id || '';
+        // Non-authoritative log only; server determines true payment state via Razorpay API/webhook
         studentApi
           .post(`/api/student/payments/${encodeURIComponent(created.order.id)}/mark-failed`, {
             reason,
-            razorpayPaymentId: paymentId,
           })
           .catch(() => {});
         submitLockRef.current = false;
         setPayBusy(false);
+        setCheckoutError(reason);
         onPaymentResolved(created.order.id, 'failed');
       });
 

@@ -38,12 +38,20 @@ import {
   savePrivateReceipt,
 } from '../upiPayments.ts';
 import {
+  RAZORPAY_ORDER_ID_RE,
+  RAZORPAY_PAYMENT_ID_RE,
+  RAZORPAY_SIGNATURE_RE,
   activateRazorpayVerifiedOrder,
   createRazorpayOrder,
   fetchRazorpayOrderPayments,
   fetchRazorpayPayment,
+  findOrderUsingRazorpayPaymentId,
   getPublicRazorpayKeyId,
   isRazorpayConfigured,
+  isRazorpayOrderExpired,
+  isRazorpayPaymentCaptured,
+  isRefundOrLockedOrderStatus,
+  logPaymentSecurityEvent,
   verifyRazorpayCheckoutSignature,
   verifyRazorpayPaymentMatchesOrder,
 } from '../razorpay.ts';
@@ -894,8 +902,13 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       appliedCoupon = check.coupon;
     }
 
+    if (!Number.isFinite(Number(course.priceInr)) || Number(course.priceInr) < 0) {
+      res.status(400).json({ error: 'Course pricing is invalid. Please contact support.' });
+      return;
+    }
+
     const bill = computeCheckoutBill({
-      coursePriceInr: course.isFree ? 0 : course.priceInr,
+      coursePriceInr: course.isFree ? 0 : Number(course.priceInr),
       coupon: appliedCoupon,
       taxRatePercent,
     });
@@ -932,11 +945,11 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         couponId: appliedCoupon?.id,
         couponCode: appliedCoupon?.code,
         couponUsageRecorded: Boolean(appliedCoupon),
-        paymentGateway: course.isFree ? 'free' : 'razorpay',
+        paymentGateway: course.isFree ? 'free' : 'coupon_100',
         paymentMethod: 'razorpay',
         status: 'VERIFIED',
         utrReference: appliedCoupon ? `COUPON-${appliedCoupon.code}` : 'FREE-ENROLLMENT',
-        razorpaySignatureVerified: true,
+        razorpaySignatureVerified: false,
         verificationTimestamp: nowIso,
         enrollmentStatus: 'active',
         verifiedBy: appliedCoupon ? 'Coupon Checkout' : 'Free Enrollment',
@@ -1098,13 +1111,17 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
   router.post('/payments/:orderId/verify-razorpay', async (req, res) => {
     const parsed = z
       .object({
-        razorpay_order_id: z.string().min(4),
-        razorpay_payment_id: z.string().min(4),
-        razorpay_signature: z.string().min(10),
+        razorpay_order_id: z.string().trim().regex(RAZORPAY_ORDER_ID_RE, 'Invalid Razorpay order ID format.'),
+        razorpay_payment_id: z.string().trim().regex(RAZORPAY_PAYMENT_ID_RE, 'Invalid Razorpay payment ID format.'),
+        razorpay_signature: z.string().trim().regex(RAZORPAY_SIGNATURE_RE, 'Invalid Razorpay signature format.'),
       })
       .safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Incomplete payment verification parameters.' });
+      logPaymentSecurityEvent('verify_invalid_payload', { orderId: req.params.orderId });
+      res.status(400).json({
+        verified: false,
+        error: parsed.error.issues[0]?.message || 'Incomplete or invalid payment verification parameters.',
+      });
       return;
     }
 
@@ -1112,26 +1129,92 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     const db = store.read();
     const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
     if (!order) {
-      res.status(404).json({ error: 'Payment order not found.' });
+      res.status(404).json({ verified: false, error: 'Payment order not found.' });
+      return;
+    }
+    if (order.paymentGateway !== 'razorpay') {
+      res.status(400).json({ verified: false, error: 'This order does not use Razorpay checkout.' });
       return;
     }
     const course = db.courses.find((c) => c.id === order.courseId);
 
+    if (isRefundOrLockedOrderStatus(order.status)) {
+      res.status(409).json({
+        verified: false,
+        status: normalizePaymentStatus(order.status),
+        error: 'This payment order is closed and cannot be re-verified.',
+      });
+      return;
+    }
+
     if (order.status === 'VERIFIED' && order.enrollmentStatus === 'active') {
+      if (order.razorpayPaymentId && order.razorpayPaymentId !== parsed.data.razorpay_payment_id) {
+        logPaymentSecurityEvent('verify_replay_different_payment_id', {
+          orderCode: order.orderCode,
+          attemptedPaymentId: parsed.data.razorpay_payment_id,
+        });
+        res.status(409).json({
+          verified: false,
+          error: 'Order is already verified with a different payment transaction.',
+        });
+        return;
+      }
+      const activeEnr = store.hasActiveEnrollment(studentId, order.courseId);
       res.json({
-        verified: true,
+        verified: activeEnr,
         status: 'VERIFIED',
+        enrolled: activeEnr,
         alreadyVerified: true,
         order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
       });
       return;
     }
 
-    if (order.razorpayOrderId && order.razorpayOrderId !== parsed.data.razorpay_order_id) {
-      res.status(400).json({ error: 'Razorpay order ID does not match this checkout order.' });
+    if (!order.razorpayOrderId || !RAZORPAY_ORDER_ID_RE.test(order.razorpayOrderId)) {
+      logPaymentSecurityEvent('verify_missing_db_rzp_order_id', { orderCode: order.orderCode });
+      res.status(400).json({
+        verified: false,
+        error: 'Order is missing a valid server-issued Razorpay order ID.',
+      });
       return;
     }
 
+    if (order.razorpayOrderId !== parsed.data.razorpay_order_id) {
+      logPaymentSecurityEvent('verify_order_id_mismatch', {
+        orderCode: order.orderCode,
+        providedOrderId: parsed.data.razorpay_order_id,
+      });
+      res.status(400).json({
+        verified: false,
+        error: 'Razorpay order ID does not match this checkout order.',
+      });
+      return;
+    }
+
+    if (isRazorpayOrderExpired(order)) {
+      logPaymentSecurityEvent('verify_order_expired', { orderCode: order.orderCode });
+      res.status(400).json({
+        verified: false,
+        status: normalizePaymentStatus(order.status),
+        error: 'This checkout order has expired. Please start a new payment.',
+      });
+      return;
+    }
+
+    const dupOrder = findOrderUsingRazorpayPaymentId(db.payments, parsed.data.razorpay_payment_id, order.id);
+    if (dupOrder) {
+      logPaymentSecurityEvent('verify_duplicate_payment_id', {
+        orderCode: order.orderCode,
+        duplicateOrderCode: dupOrder.orderCode,
+      });
+      res.status(409).json({
+        verified: false,
+        error: 'This payment ID has already been used for another order.',
+      });
+      return;
+    }
+
+    // 1. Verify HMAC-SHA256 signature FIRST using server-only RAZORPAY_KEY_SECRET
     const signatureOk = verifyRazorpayCheckoutSignature({
       razorpayOrderId: parsed.data.razorpay_order_id,
       razorpayPaymentId: parsed.data.razorpay_payment_id,
@@ -1147,41 +1230,57 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         id: uid('plog'),
         action: 'SIGNATURE_FAILED',
         actor: 'Security Verifier',
-        note: `Invalid Razorpay signature received for payment ${parsed.data.razorpay_payment_id}.`,
+        note: `Invalid Razorpay signature received for payment ${parsed.data.razorpay_payment_id}. Course kept locked.`,
         at: nowIso,
       });
       await store.saveNow();
+      logPaymentSecurityEvent('verify_signature_failed', {
+        orderCode: order.orderCode,
+        razorpayPaymentId: parsed.data.razorpay_payment_id,
+      });
       res.status(400).json({
         verified: false,
         status: 'REVIEW_REQUIRED',
-        error: 'Payment signature could not be verified. Your course has not been activated yet.',
+        enrolled: false,
+        error: 'Payment signature could not be verified. Your course has not been activated.',
       });
       return;
     }
 
-    // Confirm directly with Razorpay API that payment is truly CAPTURED and matches amount/currency/order
+    // 2. Confirm directly with Razorpay server-side API (never trust frontend callback alone)
     let rzpPayment;
     try {
       rzpPayment = await fetchRazorpayPayment(parsed.data.razorpay_payment_id);
     } catch (err) {
+      const nowIso = new Date().toISOString();
       order.status = 'UNDER_VERIFICATION';
       order.razorpayPaymentId = parsed.data.razorpay_payment_id;
       order.enrollmentStatus = 'pending';
-      order.updatedAt = new Date().toISOString();
+      order.updatedAt = nowIso;
+      order.logs.push({
+        id: uid('plog'),
+        action: 'GATEWAY_LOOKUP_PENDING',
+        actor: 'Security Verifier',
+        note: 'Unable to reach Razorpay API to confirm capture. Course kept locked.',
+        at: nowIso,
+      });
       await store.saveNow();
+      logPaymentSecurityEvent('verify_gateway_lookup_failed', {
+        orderCode: order.orderCode,
+        razorpayPaymentId: parsed.data.razorpay_payment_id,
+      });
       res.status(202).json({
         verified: false,
         pending: true,
+        enrolled: false,
         status: 'UNDER_VERIFICATION',
-        message:
-          err instanceof Error
-            ? `Payment received — awaiting gateway capture confirmation (${err.message}).`
-            : 'Payment verification is pending confirmation from Razorpay.',
+        message: 'Payment verification is pending confirmation from Razorpay. Your course will activate automatically once capture is confirmed.',
         order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
       });
       return;
     }
 
+    // 3. Strictly verify order ID, exact integer paise amount, and INR currency against database order
     const expectedAmountPaise = toPaise(order.finalAmount ?? order.expectedAmount);
     const matchCheck = verifyRazorpayPaymentMatchesOrder({
       order,
@@ -1189,20 +1288,35 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       expectedAmountPaise,
     });
     if (!matchCheck.ok) {
+      const nowIso = new Date().toISOString();
       order.status = 'REVIEW_REQUIRED';
       order.reviewReason = matchCheck.reason;
       order.razorpayPaymentId = rzpPayment.id;
       order.enrollmentStatus = 'pending';
-      order.updatedAt = new Date().toISOString();
+      order.updatedAt = nowIso;
+      order.logs.push({
+        id: uid('plog'),
+        action: 'PAYMENT_MISMATCH',
+        actor: 'Security Verifier',
+        note: `${matchCheck.reason} Course kept locked.`,
+        at: nowIso,
+      });
       await store.saveNow();
+      logPaymentSecurityEvent('verify_payment_mismatch', {
+        orderCode: order.orderCode,
+        razorpayPaymentId: rzpPayment.id,
+        reason: matchCheck.reason,
+      });
       res.status(400).json({
         verified: false,
         status: 'REVIEW_REQUIRED',
+        enrolled: false,
         error: matchCheck.reason,
       });
       return;
     }
 
+    // 4. Reject failed/refunded/un-captured payments — ONLY accept status === "captured"
     const rzpStatus = String(rzpPayment.status || '').toLowerCase();
     if (rzpStatus === 'failed') {
       const reason = rzpPayment.error_description || 'Payment failed at Razorpay gateway.';
@@ -1213,48 +1327,88 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       order.displayedStatus = 'failed';
       order.updatedAt = new Date().toISOString();
       await store.saveNow();
+      logPaymentSecurityEvent('verify_payment_failed_status', {
+        orderCode: order.orderCode,
+        razorpayPaymentId: rzpPayment.id,
+      });
       res.status(400).json({
         verified: false,
         status: 'FAILED',
+        enrolled: false,
         error: reason,
         order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
       });
       return;
     }
 
-    if (rzpStatus !== 'captured') {
-      // Authorized or created — do NOT activate course yet
+    if (rzpStatus === 'refunded') {
+      order.status = 'FAILED';
+      order.failureReason = 'This payment has been refunded and cannot activate the course.';
+      order.razorpayPaymentId = rzpPayment.id;
+      order.enrollmentStatus = 'failed';
+      order.displayedStatus = 'refunded';
+      order.updatedAt = new Date().toISOString();
+      await store.saveNow();
+      res.status(400).json({
+        verified: false,
+        status: 'FAILED',
+        enrolled: false,
+        error: order.failureReason,
+      });
+      return;
+    }
+
+    if (!isRazorpayPaymentCaptured(rzpPayment)) {
+      // Authorized, created, or uncaptured — NEVER activate course
       order.status = 'UNDER_VERIFICATION';
       order.razorpayPaymentId = rzpPayment.id;
       order.displayedStatus = rzpStatus || 'pending';
       order.enrollmentStatus = 'pending';
       order.updatedAt = new Date().toISOString();
       await store.saveNow();
+      logPaymentSecurityEvent('verify_payment_not_captured', {
+        orderCode: order.orderCode,
+        razorpayPaymentId: rzpPayment.id,
+        gatewayStatus: rzpStatus,
+      });
       res.status(202).json({
         verified: false,
         pending: true,
+        enrolled: false,
         status: 'UNDER_VERIFICATION',
-        message: 'Payment is authorized and pending final capture confirmation from Razorpay. Your course will activate automatically once confirmed.',
+        message: 'Payment is awaiting final capture confirmation from Razorpay. Your course remains locked until capture completes.',
         order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
       });
       return;
     }
 
-    await activateRazorpayVerifiedOrder({
-      order,
-      razorpayOrderId: parsed.data.razorpay_order_id,
-      razorpayPaymentId: rzpPayment.id,
-      paymentMethod: rzpPayment.method,
-      actorName: 'Razorpay Verification',
-      matchMethod: 'razorpay_signature',
-      note: `Razorpay signature verified and payment ${rzpPayment.id} confirmed captured.`,
-      signatureVerified: true,
-      broadcast,
-    });
+    // 5. All server-side checks passed — atomically persist payment & activate course
+    try {
+      await activateRazorpayVerifiedOrder({
+        order,
+        razorpayOrderId: parsed.data.razorpay_order_id,
+        razorpayPaymentId: rzpPayment.id,
+        paymentMethod: rzpPayment.method,
+        actorName: 'Razorpay Verification',
+        matchMethod: 'razorpay_signature',
+        note: `Razorpay signature verified and payment ${rzpPayment.id} confirmed captured.`,
+        signatureVerified: true,
+        broadcast,
+      });
+    } catch (err) {
+      res.status(500).json({
+        verified: false,
+        enrolled: false,
+        error: err instanceof Error ? err.message : 'Unable to persist verified payment.',
+      });
+      return;
+    }
 
+    const enrolled = store.hasActiveEnrollment(studentId, order.courseId);
     res.json({
-      verified: true,
-      status: 'VERIFIED',
+      verified: enrolled && order.status === 'VERIFIED',
+      status: normalizePaymentStatus(order.status),
+      enrolled,
       order: {
         ...order,
         courseName: course?.name || 'Course',
@@ -1277,7 +1431,9 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     if (
       order.paymentGateway === 'razorpay' &&
       order.razorpayOrderId &&
+      RAZORPAY_ORDER_ID_RE.test(order.razorpayOrderId) &&
       order.status !== 'VERIFIED' &&
+      !isRefundOrLockedOrderStatus(order.status) &&
       isRazorpayConfigured()
     ) {
       try {
@@ -1285,8 +1441,9 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         const expectedAmountPaise = toPaise(order.finalAmount ?? order.expectedAmount);
         const captured = list.items.find(
           (p) =>
-            String(p.status || '').toLowerCase() === 'captured' &&
-            verifyRazorpayPaymentMatchesOrder({ order, payment: p, expectedAmountPaise }).ok,
+            isRazorpayPaymentCaptured(p) &&
+            verifyRazorpayPaymentMatchesOrder({ order, payment: p, expectedAmountPaise }).ok &&
+            !findOrderUsingRazorpayPaymentId(db.payments, p.id, order.id),
         );
         if (captured) {
           await activateRazorpayVerifiedOrder({
@@ -1295,22 +1452,24 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
             razorpayPaymentId: captured.id,
             paymentMethod: captured.method,
             actorName: 'Razorpay Reconciliation',
-            matchMethod: 'razorpay_webhook',
-            note: `Payment ${captured.id} confirmed captured during order status recovery check.`,
-            signatureVerified: true,
+            matchMethod: 'razorpay_api',
+            note: `Payment ${captured.id} confirmed captured directly via Razorpay API.`,
+            signatureVerified: false,
             broadcast,
           });
         } else {
           const failedOnly =
             list.items.length > 0 &&
             list.items.every((p) => String(p.status || '').toLowerCase() === 'failed');
-          if (failedOnly) {
+          if (failedOnly && order.status !== 'REVIEW_REQUIRED') {
             const latestFailed = list.items[list.items.length - 1];
             order.status = 'FAILED';
             order.enrollmentStatus = 'failed';
             order.failureReason =
               latestFailed.error_description || 'Your payment attempt was unsuccessful.';
-            order.razorpayPaymentId = latestFailed.id;
+            if (RAZORPAY_PAYMENT_ID_RE.test(String(latestFailed.id || ''))) {
+              order.razorpayPaymentId = latestFailed.id;
+            }
             order.updatedAt = new Date().toISOString();
             await store.saveNow();
           }
@@ -1321,23 +1480,30 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     }
 
     const activeEnrollment = store.hasActiveEnrollment(studentId, order.courseId);
+    const normStatus = normalizePaymentStatus(order.status);
+    const authoritativeVerified =
+      normStatus === 'VERIFIED' &&
+      activeEnrollment &&
+      (order.paymentGateway !== 'razorpay' || Boolean(order.razorpayPaymentId && RAZORPAY_PAYMENT_ID_RE.test(order.razorpayPaymentId)));
+
     res.json({
       order: {
         ...order,
-        status: normalizePaymentStatus(order.status),
+        status: normStatus,
         courseName: course?.name || 'Course',
         courseThumbnailUrl: course?.thumbnailUrl || '',
         courseValidityDays: course?.validityDays || 180,
       },
       enrolled: activeEnrollment,
+      verified: authoritativeVerified,
     });
   });
 
+  // Non-authoritative client event log only — students can NEVER manually alter payment status or payment IDs
   router.post('/payments/:orderId/mark-failed', async (req, res) => {
     const parsed = z
       .object({
         reason: z.string().max(400).optional(),
-        razorpayPaymentId: z.string().max(80).optional(),
       })
       .safeParse(req.body || {});
     const studentId = getStudentId(req);
@@ -1347,30 +1513,24 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       res.status(404).json({ error: 'Payment order not found.' });
       return;
     }
-    if (order.status === 'VERIFIED') {
-      res.json({ ok: true, status: 'VERIFIED' });
-      return;
-    }
     const nowIso = new Date().toISOString();
-    const reason = parsed.data?.reason?.trim() || 'Payment was cancelled or could not be completed.';
-    order.status = 'FAILED';
-    order.enrollmentStatus = 'failed';
-    order.failureReason = reason;
-    order.displayedStatus = 'failed';
-    if (parsed.data?.razorpayPaymentId) {
-      order.razorpayPaymentId = parsed.data.razorpayPaymentId;
-    }
-    order.updatedAt = nowIso;
+    const note = parsed.data?.reason?.trim() || 'Student dismissed or reported an incomplete checkout attempt.';
     order.logs.push({
       id: uid('plog'),
-      action: 'PAYMENT_FAILED',
-      actor: 'Checkout',
-      note: reason,
+      action: 'CHECKOUT_CLIENT_EVENT',
+      actor: 'Checkout Client (Non-Authoritative)',
+      note,
       at: nowIso,
     });
     await store.saveNow();
-    broadcast('payment:updated', { orderId: order.id, status: 'FAILED' });
-    res.json({ ok: true, status: 'FAILED', order });
+    logPaymentSecurityEvent('client_checkout_event_logged', {
+      orderCode: order.orderCode,
+      currentStatus: normalizePaymentStatus(order.status),
+    });
+    res.json({
+      ok: true,
+      status: normalizePaymentStatus(order.status),
+    });
   });
 
   router.post('/payments/orders', async (req, res) => {
@@ -1662,6 +1822,14 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
     if (!order) {
       res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (order.paymentGateway === 'razorpay') {
+      res.status(400).json({ error: 'Razorpay orders cannot be submitted via manual UPI verification.' });
+      return;
+    }
+    if (isRefundOrLockedOrderStatus(order.status)) {
+      res.status(409).json({ error: 'This payment order is closed and cannot be resubmitted.' });
       return;
     }
     if (normalizePaymentStatus(order.status) === 'VERIFIED') {

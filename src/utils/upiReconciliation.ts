@@ -687,8 +687,10 @@ export function reconcileBankTransactions(params: {
   const seenUtrs = new Set<string>([...existingTxUtrs].map(normalizeUtr).filter(Boolean));
   const allocatedOrderIds = new Set<string>();
 
-  // Eligible orders: pending statuses only (NEVER re-verify already VERIFIED / REFUNDED)
-  const eligibleOrders = orders.filter((o) => isPendingPaymentStatus(o.status));
+  // Eligible orders: pending legacy/UPI orders only (NEVER re-verify VERIFIED / REFUNDED / Razorpay orders)
+  const eligibleOrders = orders.filter(
+    (o) => isPendingPaymentStatus(o.status) && o.paymentGateway !== 'razorpay',
+  );
 
   const importedTransactions: UpiBankTransaction[] = [];
   const actions: ReconciliationAction[] = [];

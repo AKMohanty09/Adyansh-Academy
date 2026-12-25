@@ -2475,6 +2475,21 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
 
     // Optional manual linking to an unmatched/review bank credit transaction (allocation dedup enforced!)
     if (targetStatus === 'VERIFIED') {
+      const currentNorm = String(payment.status || '').toUpperCase();
+      if (
+        currentNorm === 'REFUNDED' ||
+        currentNorm === 'REFUND_APPROVED' ||
+        currentNorm === 'REFUND_PROCESSING'
+      ) {
+        res.status(409).json({ error: `Cannot mark a ${currentNorm} order as VERIFIED.` });
+        return;
+      }
+      if (payment.paymentGateway === 'razorpay' && !payment.razorpayPaymentId) {
+        res.status(400).json({
+          error: 'Razorpay orders cannot be manually verified without a captured Razorpay payment ID.',
+        });
+        return;
+      }
       if (parsed.data.bankTransactionId) {
         const btx = (db.bankTransactions || []).find((t) => t.id === parsed.data.bankTransactionId);
         if (!btx) {

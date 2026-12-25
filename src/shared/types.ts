@@ -376,7 +376,7 @@ export interface PaymentOrder {
   couponId?: string;
   couponCode?: string;
   couponUsageRecorded?: boolean;
-  paymentGateway?: 'razorpay' | 'upi_legacy' | 'free';
+  paymentGateway?: 'razorpay' | 'upi_legacy' | 'free' | 'coupon_100';
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   razorpaySignatureVerified?: boolean;
@@ -404,7 +404,8 @@ export interface PaymentOrder {
     | 'amount_datetime_narration'
     | 'manual_review'
     | 'razorpay_signature'
-    | 'razorpay_webhook';
+    | 'razorpay_webhook'
+    | 'razorpay_api';
   reviewReason?: string;
   reviewerNotes: string;
   verifiedBy?: string;

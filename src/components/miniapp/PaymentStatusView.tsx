@@ -47,17 +47,30 @@ export function PaymentStatusView({
   const [error, setError] = useState('');
   const [order, setOrder] = useState<PaymentStatusOrder | null>(null);
   const [enrolled, setEnrolled] = useState(false);
+  const [serverVerified, setServerVerified] = useState(false);
 
   const checkStatus = async (isManual = false) => {
     if (isManual) setChecking(true);
     setError('');
     try {
-      const res = await studentApi.get<{ order: PaymentStatusOrder; enrolled: boolean }>(
-        `/api/student/payments/${encodeURIComponent(orderId)}/status`,
-      );
+      const res = await studentApi.get<{
+        order: PaymentStatusOrder;
+        enrolled: boolean;
+        verified?: boolean;
+      }>(`/api/student/payments/${encodeURIComponent(orderId)}/status`);
       setOrder(res.order);
-      setEnrolled(Boolean(res.enrolled));
-      if (normalizePaymentStatus(res.order.status) === 'VERIFIED') {
+      const isEnrolled = Boolean(res.enrolled);
+      const isAuthVerified = Boolean(
+        res.verified &&
+          isEnrolled &&
+          normalizePaymentStatus(res.order.status) === 'VERIFIED' &&
+          (res.order.paymentGateway !== 'razorpay' ||
+            (typeof res.order.razorpayPaymentId === 'string' &&
+              /^pay_[A-Za-z0-9]+$/.test(res.order.razorpayPaymentId))),
+      );
+      setEnrolled(isEnrolled);
+      setServerVerified(isAuthVerified);
+      if (isAuthVerified) {
         await onVerifiedRefresh();
       }
     } catch (err) {
@@ -101,7 +114,15 @@ export function PaymentStatusView({
   }
 
   const normStatus = normalizePaymentStatus(order.status);
-  const isVerified = normStatus === 'VERIFIED';
+  const isRazorpayOrder = order.paymentGateway === 'razorpay';
+  const hasValidRzpPaymentId =
+    typeof order.razorpayPaymentId === 'string' && /^pay_[A-Za-z0-9]+$/.test(order.razorpayPaymentId);
+  const isVerified =
+    serverVerified &&
+    normStatus === 'VERIFIED' &&
+    enrolled &&
+    (!isRazorpayOrder || hasValidRzpPaymentId);
+  const isFreeOrCoupon = order.paymentGateway === 'free' || order.paymentGateway === 'coupon_100';
   const isFailed = normStatus === 'FAILED';
   const amountPaid = order.finalAmount ?? order.expectedAmount;
   const transactionId = order.razorpayPaymentId || order.utrReference || order.orderCode;
@@ -109,7 +130,7 @@ export function PaymentStatusView({
     order.verificationTimestamp || order.verifiedAt || order.updatedAt || order.createdAt,
   ).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
-  // SUCCESS SCREEN (only when backend confirms VERIFIED)
+  // SUCCESS SCREEN (strictly when backend confirms VERIFIED + active enrollment + captured Razorpay payment ID)
   if (isVerified) {
     return (
       <div className="max-w-xl mx-auto py-6 sm:py-10 animate-surface-enter">
@@ -120,10 +141,12 @@ export function PaymentStatusView({
             </div>
             <div className="space-y-1">
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-on-surface">
-                Payment Successful!
+                {isFreeOrCoupon ? 'Enrollment Confirmed!' : 'Payment Successful!'}
               </h1>
               <p className="text-sm text-slate-600 dark:text-on-surface-variant">
-                Congratulations! Your course has been successfully activated.
+                {isFreeOrCoupon
+                  ? 'Your course access has been activated.'
+                  : 'Your payment has been verified and your course is now active.'}
               </p>
             </div>
           </div>
@@ -149,7 +172,7 @@ export function PaymentStatusView({
                 {order.courseName}
               </p>
               <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                {enrolled ? 'Enrollment Confirmed · Active Now' : 'Enrollment Activated'}
+                Enrollment Confirmed · Active Now
               </p>
             </div>
           </div>
@@ -253,10 +276,12 @@ export function PaymentStatusView({
         </div>
         <div className="space-y-1.5">
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-on-surface">
-            Payment Verification Pending
+            {normStatus === 'REVIEW_REQUIRED' ? 'Verification Under Review' : 'Payment Pending'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-on-surface-variant max-w-md mx-auto">
-            We are awaiting final confirmation from Razorpay for <strong>{order.courseName}</strong>. Your course will be activated automatically as soon as payment capture is confirmed.
+            {normStatus === 'REVIEW_REQUIRED'
+              ? `We could not automatically verify this payment for ${order.courseName}. Your course remains locked while our team reviews the transaction.`
+              : `We are awaiting final capture confirmation from Razorpay for ${order.courseName}. Your course remains locked until payment capture is confirmed.`}
           </p>
           <p className="text-[11px] font-mono text-slate-500 dark:text-outline pt-1">
             Order {order.orderCode} · ₹{formatInr(amountPaid)}
@@ -274,10 +299,10 @@ export function PaymentStatusView({
           </button>
           <button
             type="button"
-            onClick={onBackToAccount}
+            onClick={() => onRetryPayment(order.courseId)}
             className="flex-1 h-11 rounded-[12px] border border-slate-300 dark:border-outline-variant text-sm font-semibold hover:bg-slate-50 dark:hover:bg-surface-high"
           >
-            Purchase History
+            Retry Payment
           </button>
         </div>
       </div>
