@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import QRCode from 'qrcode';
 import { store, uid } from '../store.ts';
 import { verifyToken } from '../security.ts';
 import { computeRemainingSeconds, scoreAttempt } from '../../src/utils/examEngine.ts';
@@ -22,20 +21,11 @@ import {
   isMcqSetResultAccessibleToStudent,
 } from '../mcqLeaderboard.ts';
 import {
-  buildUpiPaymentUri,
   generatePaymentReference,
   normalizePaymentStatus,
-  normalizeUtr,
-  UNDER_VERIFICATION_MESSAGE,
 } from '../../src/utils/upiReconciliation.ts';
 import {
-  detectImageMimeFromMagicBytes,
-  extractReceiptOcr,
-  MAX_RECEIPT_BYTES,
   notifyStudentPaymentEvent,
-  parseDataUrlOrBase64,
-  readPrivateReceipt,
-  savePrivateReceipt,
 } from '../upiPayments.ts';
 import {
   RAZORPAY_ORDER_ID_RE,
@@ -706,50 +696,31 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     res.status(403).json({ error: groupOnlyQuizError });
   });
 
-  // ---- Student Payments & Orders (Custom UPI + QR + OCR + Verification) ----
-  router.get('/payments', async (req, res) => {
+  // ---- Student Payments & Orders (Razorpay Checkout) ----
+  router.get('/payments', (req, res) => {
     const db = store.read();
     const studentId = getStudentId(req);
-    const orders = await Promise.all(
-      db.payments
-        .filter((p) => p.studentId === studentId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map(async (p) => {
-          const courseName = db.courses.find((c) => c.id === p.courseId)?.name || 'Course';
-          const normalizedStatus = normalizePaymentStatus(p.status);
-          const paymentReference = p.paymentReference || p.orderCode;
-          const upiUri =
-            db.settings.upiId &&
-            (normalizedStatus === 'INITIATED' ||
-              normalizedStatus === 'WAITING_FOR_PAYMENT' ||
-              normalizedStatus === 'RECEIPT_RECEIVED')
-              ? buildUpiPaymentUri({
-                  upiId: db.settings.upiId,
-                  merchantName: db.settings.upiMerchantName || db.settings.platformName || 'Adyansh Academy',
-                  amountInr: p.expectedAmount,
-                  paymentReference,
-                  orderCode: p.orderCode,
-                })
-              : '';
-          const qrDataUrl = upiUri ? await QRCode.toDataURL(upiUri, { width: 280, margin: 1 }) : '';
-          return {
-            ...p,
-            status: normalizedStatus,
-            paymentReference,
-            courseName,
-            hasReceiptImage: Boolean(p.receiptStorageKey && !p.receiptDeletedAt),
-            verificationMessage: normalizedStatus === 'UNDER_VERIFICATION' ? UNDER_VERIFICATION_MESSAGE : undefined,
-            upiUri: upiUri || undefined,
-            qrDataUrl: qrDataUrl || undefined,
-          };
-        }),
-    );
+    const orders = db.payments
+      .filter((p) => p.studentId === studentId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((p) => {
+        const courseName = db.courses.find((c) => c.id === p.courseId)?.name || 'Course';
+        const normalizedStatus = normalizePaymentStatus(p.status);
+        const paymentReference = p.paymentReference || p.orderCode;
+        return {
+          ...p,
+          status: normalizedStatus,
+          paymentReference,
+          courseName,
+          verificationMessage:
+            normalizedStatus === 'UNDER_VERIFICATION'
+              ? 'Awaiting final payment capture confirmation from Razorpay.'
+              : undefined,
+        };
+      });
     res.json({
       orders,
       razorpayConfigured: isRazorpayConfigured(),
-      upiId: db.settings.upiId,
-      upiMerchantName: db.settings.upiMerchantName || db.settings.platformName || 'Adyansh Academy',
-      instructions: db.settings.paymentInstructions,
     });
   });
 
@@ -1638,278 +1609,8 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       return;
     }
 
-    if (!db.settings.upiId?.trim()) {
-      res.status(503).json({ error: 'Receiving UPI ID is not configured yet. Please contact the administrator.' });
-      return;
-    }
-
-    const orderCode = `ORD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const paymentReference = generatePaymentReference(orderCode);
-    const nowIso = new Date().toISOString();
-    const order: PaymentOrder = {
-      id: uid('pay'),
-      orderCode,
-      paymentReference,
-      studentId,
-      studentMobile: student?.mobile || '',
-      courseId: course.id,
-      expectedAmount: course.priceInr,
-      status: 'WAITING_FOR_PAYMENT',
-      utrReference: '',
-      screenshotUrl: '',
-      reviewerNotes: '',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      logs: [
-        {
-          id: uid('plog'),
-          action: 'WAITING_FOR_PAYMENT',
-          actor: 'Student',
-          note: `Order created for ${course.name} (INR ${course.priceInr}) · Ref ${paymentReference}`,
-          at: nowIso,
-        },
-      ],
-    };
-    db.payments.unshift(order);
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      db.payments = db.payments.filter((p) => p.id !== order.id);
-      res.status(500).json({ error: saved.error || 'Failed to create payment order in Supabase.' });
-      return;
-    }
-
-    const merchantName = db.settings.upiMerchantName || db.settings.platformName || 'Adyansh Academy';
-    const upiUri = buildUpiPaymentUri({
-      upiId: db.settings.upiId,
-      merchantName,
-      amountInr: course.priceInr,
-      paymentReference,
-      orderCode,
-    });
-    const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 320, margin: 1 });
-
-    res.status(201).json({
-      order: { ...order, courseName: course.name },
-      upiId: db.settings.upiId,
-      upiMerchantName: merchantName,
-      upiUri,
-      qrDataUrl,
-      instructions: db.settings.paymentInstructions,
-    });
-  });
-
-  // Upload payment screenshot privately & extract transaction fields via server-side OCR
-  router.post('/payments/:orderId/ocr-receipt', async (req, res) => {
-    const parsed = z.object({
-      imageDataUrl: z.string().min(20),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Please upload a valid receipt screenshot image.' });
-      return;
-    }
-
-    const db = store.read();
-    const studentId = getStudentId(req);
-    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
-    if (!order) {
-      res.status(404).json({ error: 'Order not found.' });
-      return;
-    }
-
-    const current = normalizePaymentStatus(order.status);
-    if (current === 'VERIFIED') {
-      res.status(409).json({ error: 'This payment order is already verified.' });
-      return;
-    }
-
-    const decoded = parseDataUrlOrBase64(parsed.data.imageDataUrl);
-    if (!decoded || decoded.buffer.length === 0) {
-      res.status(400).json({ error: 'Could not read image file.' });
-      return;
-    }
-    if (decoded.buffer.length > MAX_RECEIPT_BYTES) {
-      res.status(413).json({ error: 'Receipt image must be 5 MB or smaller.' });
-      return;
-    }
-
-    const realMime = detectImageMimeFromMagicBytes(decoded.buffer);
-    if (!realMime) {
-      res.status(400).json({ error: 'Only PNG, JPEG, or WebP screenshot images are allowed.' });
-      return;
-    }
-
-    const savedFile = savePrivateReceipt(order.id, decoded.buffer, realMime);
-    const ocrResult = await extractReceiptOcr(decoded.buffer, realMime);
-    const nowIso = new Date().toISOString();
-
-    order.receiptStorageKey = savedFile.storageKey;
-    order.receiptMimeType = realMime;
-    order.receiptUploadedAt = nowIso;
-    order.receiptDeletedAt = undefined;
-    order.screenshotUrl = 'private://receipt';
-    order.ocrData = ocrResult.data;
-    if (current === 'INITIATED' || current === 'WAITING_FOR_PAYMENT' || current === 'FAILED') {
-      order.status = 'RECEIPT_RECEIVED';
-    }
-    order.updatedAt = nowIso;
-    order.logs.push({
-      id: uid('plog'),
-      action: 'RECEIPT_RECEIVED',
-      actor: 'Student',
-      note: ocrResult.ocrAvailable
-        ? `Receipt uploaded & scanned (confidence: ${ocrResult.data.confidence}${ocrResult.data.utrReference ? `, UTR: ${ocrResult.data.utrReference}` : ''}). Supporting evidence only.`
-        : 'Receipt uploaded privately. Automatic OCR unavailable — student invited to verify manually.',
-      at: nowIso,
-    });
-
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed saving receipt metadata.' });
-      return;
-    }
-
-    broadcast('payment:updated', { paymentId: order.id, status: order.status });
-    res.json({
-      order,
-      ocrAvailable: ocrResult.ocrAvailable,
-      ocrData: ocrResult.data,
-      warning: ocrResult.error,
-      hasReceiptImage: true,
-    });
-  });
-
-  // Ownership-checked private receipt preview for student
-  router.get('/payments/:orderId/receipt-image', (req, res) => {
-    const db = store.read();
-    const studentId = getStudentId(req);
-    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
-    if (!order || !order.receiptStorageKey || order.receiptDeletedAt) {
-      res.status(404).json({ error: 'Receipt image not found.' });
-      return;
-    }
-    const buf = readPrivateReceipt(order.receiptStorageKey);
-    if (!buf) {
-      res.status(404).json({ error: 'Receipt file is no longer available.' });
-      return;
-    }
-    res.setHeader('Content-Type', order.receiptMimeType || 'image/jpeg');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(buf);
-  });
-
-  // Final student submission of reviewed payment details -> strictly UNDER_VERIFICATION (never activates course!)
-  router.post('/payments/:orderId/submit', async (req, res) => {
-    const parsed = z.object({
-      utrReference: z.string().max(40).optional().default(''),
-      studentMobile: z.string().max(20).optional().default(''),
-      paymentMethod: z.enum(['upi', 'qr']).optional().default('qr'),
-      paidDate: z.string().max(30).optional().default(''),
-      paidTime: z.string().max(30).optional().default(''),
-      displayedStatus: z.string().max(60).optional().default(''),
-      payerUpiId: z.string().max(120).optional().default(''),
-      upiAppName: z.string().max(60).optional().default(''),
-      screenshotDataNote: z.string().max(500).optional(),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid payment submission details.' });
-      return;
-    }
-
-    const db = store.read();
-    const studentId = getStudentId(req);
-    const student = db.students.find((s) => s.id === studentId);
-    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
-    if (!order) {
-      res.status(404).json({ error: 'Order not found.' });
-      return;
-    }
-    if (order.paymentGateway === 'razorpay') {
-      res.status(400).json({ error: 'Razorpay orders cannot be submitted via manual UPI verification.' });
-      return;
-    }
-    if (isRefundOrLockedOrderStatus(order.status)) {
-      res.status(409).json({ error: 'This payment order is closed and cannot be resubmitted.' });
-      return;
-    }
-    if (normalizePaymentStatus(order.status) === 'VERIFIED') {
-      res.status(409).json({ error: 'This payment is already verified and active.' });
-      return;
-    }
-
-    const utrClean = normalizeUtr(parsed.data.utrReference);
-    if (!utrClean && !order.receiptStorageKey) {
-      res.status(400).json({ error: 'Please upload a payment screenshot or enter your UTR / RRN transaction ID.' });
-      return;
-    }
-
-    if (utrClean) {
-      const duplicate = db.payments.find(
-        (p) =>
-          p.id !== order.id &&
-          normalizeUtr(p.utrReference) === utrClean &&
-          normalizePaymentStatus(p.status) !== 'FAILED',
-      );
-      if (duplicate) {
-        res.status(409).json({ error: 'This transaction ID / UTR has already been submitted on another order.' });
-        return;
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    if (utrClean) order.utrReference = utrClean;
-    const mobileClean = parsed.data.studentMobile.trim();
-    if (mobileClean) {
-      order.studentMobile = mobileClean;
-      if (student && !student.mobile) student.mobile = mobileClean;
-    }
-    order.paymentMethod = parsed.data.paymentMethod;
-    order.paidDate = parsed.data.paidDate.trim() || order.paidDate || nowIso.slice(0, 10);
-    order.paidTime = parsed.data.paidTime.trim() || order.paidTime || '';
-    order.displayedStatus = parsed.data.displayedStatus.trim() || order.displayedStatus || '';
-    order.payerUpiId = parsed.data.payerUpiId.trim().toLowerCase() || order.payerUpiId || '';
-    order.upiAppName = parsed.data.upiAppName.trim() || order.upiAppName || '';
-    if (!order.screenshotUrl && parsed.data.screenshotDataNote) {
-      order.screenshotUrl = parsed.data.screenshotDataNote;
-    }
-    order.status = 'UNDER_VERIFICATION';
-    order.submittedAt = nowIso;
-    order.updatedAt = nowIso;
-    order.logs.push({
-      id: uid('plog'),
-      action: 'UNDER_VERIFICATION',
-      actor: 'Student',
-      note: `Submitted payment details (${order.paymentMethod.toUpperCase()}${utrClean ? `, UTR: ${utrClean}` : ', no UTR entered yet'}). Awaiting bank statement verification.`,
-      at: nowIso,
-    });
-
-    const course = db.courses.find((c) => c.id === order.courseId);
-    if (student) {
-      await notifyStudentPaymentEvent({
-        studentId: student.id,
-        type: 'payment_submitted',
-        title: `Under Verification · ${course?.name || 'Course'}`,
-        body: UNDER_VERIFICATION_MESSAGE,
-        telegramHtml:
-          `🕒 <b>Payment Under Verification</b>\n\n` +
-          `📚 Course: <b>${escapeTelegramHtml(course?.name || 'Course')}</b>\n` +
-          `🧾 Order ID: <code>${escapeTelegramHtml(order.orderCode)}</code>\n` +
-          `🔖 Reference: <code>${escapeTelegramHtml(order.paymentReference || order.orderCode)}</code>\n` +
-          `💰 Amount: <b>₹${order.expectedAmount}</b>\n` +
-          `${utrClean ? `🔢 UTR: <code>${escapeTelegramHtml(utrClean)}</code>\n` : ''}\n` +
-          escapeTelegramHtml(UNDER_VERIFICATION_MESSAGE),
-      });
-    }
-
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to submit payment details to Supabase.' });
-      return;
-    }
-    broadcast('payment:updated', { paymentId: order.id, status: order.status });
-    res.json({
-      order,
-      message: UNDER_VERIFICATION_MESSAGE,
+    res.status(410).json({
+      error: 'Legacy UPI QR payments have been retired. Please complete checkout via Razorpay.',
     });
   });
 

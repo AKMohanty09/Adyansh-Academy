@@ -1,23 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
+  CreditCard,
   Download,
   Eye,
-  FileSpreadsheet,
   History,
-  Image as ImageIcon,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
-  Upload,
   X,
 } from 'lucide-react';
-import { adminApi, downloadProtectedPdf, getAdminToken } from '../../lib/api';
+import { adminApi, downloadProtectedPdf } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
@@ -26,20 +24,14 @@ import {
   getPaymentStatusMeta,
   normalizePaymentStatus,
 } from '../../utils/upiReconciliation';
-import type {
-  PaymentOrder,
-  UpiBankStatement,
-  UpiBankTransaction,
-} from '../../shared/types';
+import type { PaymentOrder } from '../../shared/types';
 
-type TabKey = 'orders' | 'statements' | 'refunds' | 'audit';
+type TabKey = 'orders' | 'refunds' | 'audit';
 
 interface EnrichedPayment extends PaymentOrder {
   studentName: string;
   studentTelegramId: string;
   courseName: string;
-  hasReceiptImage?: boolean;
-  matchedTransaction?: UpiBankTransaction | null;
 }
 
 interface PaymentOverview {
@@ -51,21 +43,10 @@ interface PaymentOverview {
   totalReceived: number;
 }
 
-interface StatementUploadSummary {
-  duplicateStatement: boolean;
-  message: string;
-  statement: UpiBankStatement;
-  summary: {
-    totalRowsParsed: number;
-    newlyImported: number;
-    skippedDuplicateTransactions: number;
-    skippedDebits?: number;
-    matchedCount: number;
-    reviewRequiredCount: number;
-    unmatchedCount: number;
-    parserUsed?: string;
-    autoActivatedOrders?: string[];
-  };
+interface RazorpayStatusInfo {
+  configured: boolean;
+  mode: 'live' | 'test' | 'unconfigured';
+  webhookSecretPresent: boolean;
 }
 
 interface AuditLogRow {
@@ -82,21 +63,29 @@ interface AuditLogRow {
   at: string;
 }
 
-function statusBadgeClass(status: string): string {
+function statusDotClass(status: string): string {
   const tone = getPaymentStatusMeta(status).tone;
-  if (tone === 'success') {
-    return 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900';
-  }
-  if (tone === 'danger') {
-    return 'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900';
-  }
-  if (tone === 'warning') {
-    return 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900';
-  }
-  if (tone === 'info') {
-    return 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900';
-  }
-  return 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-surface-high border-slate-200 dark:border-outline-variant';
+  if (tone === 'success') return 'bg-emerald-500';
+  if (tone === 'danger') return 'bg-red-500';
+  if (tone === 'warning') return 'bg-amber-500';
+  if (tone === 'info') return 'bg-sky-500';
+  return 'bg-slate-400';
+}
+
+function statusTextClass(status: string): string {
+  const tone = getPaymentStatusMeta(status).tone;
+  if (tone === 'success') return 'text-emerald-700 dark:text-emerald-400';
+  if (tone === 'danger') return 'text-red-700 dark:text-red-400';
+  if (tone === 'warning') return 'text-amber-800 dark:text-amber-300';
+  if (tone === 'info') return 'text-sky-700 dark:text-sky-300';
+  return 'text-slate-600 dark:text-slate-300';
+}
+
+function formatInr(amount: number): string {
+  const num = Number(amount || 0);
+  return Number.isInteger(num)
+    ? num.toLocaleString('en-IN')
+    : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function formatDateTime(iso?: string): string {
@@ -106,11 +95,34 @@ function formatDateTime(iso?: string): string {
   return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+function verificationSourceLabel(order: EnrichedPayment): string {
+  if (order.paymentGateway === 'free') return 'Free Enrollment';
+  if (order.paymentGateway === 'coupon_100') return '100% Coupon';
+  if (order.matchMethod === 'razorpay_webhook') return 'Webhook';
+  if (order.matchMethod === 'razorpay_api') return 'Razorpay API';
+  if (order.matchMethod === 'razorpay_signature' || order.razorpaySignatureVerified) {
+    return 'Signature + API';
+  }
+  if (order.matchMethod === 'manual_review') return 'Manual Review';
+  if (order.paymentGateway === 'razorpay') return 'Razorpay';
+  return 'Legacy';
 }
+
+function gatewayRefText(order: EnrichedPayment): string {
+  if (order.razorpayPaymentId) return order.razorpayPaymentId;
+  if (order.razorpayOrderId) return order.razorpayOrderId;
+  if (order.paymentGateway === 'coupon_100' && order.couponCode) return `COUPON-${order.couponCode}`;
+  if (order.paymentGateway === 'free') return 'FREE-ENROLLMENT';
+  return order.utrReference || '—';
+}
+
+const REFUND_STATUSES = new Set([
+  'REFUND_REQUESTED',
+  'REFUND_APPROVED',
+  'REFUND_PROCESSING',
+  'REFUNDED',
+  'REFUND_REJECTED',
+]);
 
 export function PaymentsView({ refreshSignal }: { refreshSignal: number }) {
   const [tab, setTab] = useState<TabKey>('orders');
@@ -123,174 +135,87 @@ export function PaymentsView({ refreshSignal }: { refreshSignal: number }) {
     refundRequests: 0,
     totalReceived: 0,
   });
-  const [bankTransactions, setBankTransactions] = useState<UpiBankTransaction[]>([]);
-  const [statements, setStatements] = useState<UpiBankStatement[]>([]);
+  const [razorpayStatus, setRazorpayStatus] = useState<RazorpayStatusInfo | null>(null);
+  const [taxRatePercent, setTaxRatePercent] = useState(0);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
-  const [upiConfig, setUpiConfig] = useState<{
-    upiId: string;
-    upiMerchantName: string;
-    upiReceiptRetentionDays: number;
-  }>({ upiId: '', upiMerchantName: '', upiReceiptRetentionDays: 30 });
-
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Filters
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | string>('ALL');
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [txFilter, setTxFilter] = useState<'all' | 'matched' | 'review_required' | 'unmatched'>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
 
-  // Statement upload state
-  const [uploadingStmt, setUploadingStmt] = useState(false);
-  const [lastUploadResult, setLastUploadResult] = useState<StatementUploadSummary | null>(null);
-  const stmtInputRef = useRef<HTMLInputElement>(null);
-  const filterRef = useRef<HTMLDivElement>(null);
-
-  // Manual Review Drawer state
+  // Detail & Decision Drawer
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [decisionReason, setDecisionReason] = useState('');
-  const [selectedBankTxId, setSelectedBankTxId] = useState('');
   const [refundReference, setRefundReference] = useState('');
   const [deciding, setDeciding] = useState(false);
-  const [receiptBlobUrl, setReceiptBlobUrl] = useState<string>('');
-  const [receiptLoading, setReceiptLoading] = useState(false);
-  const [receiptError, setReceiptError] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const selectedOrder = useMemo(
     () => (selectedOrderId ? payments.find((p) => p.id === selectedOrderId) || null : null),
     [selectedOrderId, payments],
   );
 
-  const loadAll = async () => {
-    const [payRes, stmtRes, logRes] = await Promise.all([
-      adminApi.get<{
-        payments: EnrichedPayment[];
-        overview: PaymentOverview;
-        bankTransactions: UpiBankTransaction[];
-        upiConfig: { upiId: string; upiMerchantName: string; upiReceiptRetentionDays: number };
-      }>('/api/admin/payments'),
-      adminApi.get<{ statements: UpiBankStatement[]; transactions: UpiBankTransaction[] }>(
-        '/api/admin/payments/statements',
-      ),
-      adminApi.get<{ logs: AuditLogRow[] }>('/api/admin/payments/audit-logs'),
-    ]);
-    setPayments(payRes.payments);
-    setOverview(payRes.overview);
-    setBankTransactions(stmtRes.transactions || payRes.bankTransactions || []);
-    setStatements(stmtRes.statements || []);
-    setAuditLogs(logRes.logs || []);
-    if (payRes.upiConfig) setUpiConfig(payRes.upiConfig);
+  const loadAll = async (isManual = false) => {
+    if (isManual) setRefreshing(true);
+    try {
+      const [payRes, logRes] = await Promise.all([
+        adminApi.get<{
+          payments: EnrichedPayment[];
+          overview: PaymentOverview;
+          razorpayStatus?: RazorpayStatusInfo;
+          taxRatePercent?: number;
+        }>('/api/admin/payments'),
+        adminApi.get<{ logs: AuditLogRow[] }>('/api/admin/payments/audit-logs'),
+      ]);
+      setPayments(payRes.payments || []);
+      setOverview(
+        payRes.overview || {
+          pending: 0,
+          reviewRequired: 0,
+          verified: 0,
+          failed: 0,
+          refundRequests: 0,
+          totalReceived: 0,
+        },
+      );
+      if (payRes.razorpayStatus) setRazorpayStatus(payRes.razorpayStatus);
+      if (typeof payRes.taxRatePercent === 'number') setTaxRatePercent(payRes.taxRatePercent);
+      setAuditLogs(logRes.logs || []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to load payment records.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
 
   useEffect(() => {
-    loadAll().catch(() => {}).finally(() => setLoading(false));
+    loadAll(false);
   }, [refreshSignal]);
 
-  // Close custom filter dropdown on outside click
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
-        setFilterOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFilterOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [filterOpen]);
-
-  // Load private receipt preview via authenticated Bearer fetch
-  useEffect(() => {
-    let activeUrl = '';
-    const abort = new AbortController();
-
-    if (!selectedOrder || !selectedOrder.hasReceiptImage) {
-      setReceiptBlobUrl('');
-      setReceiptError('');
-      setReceiptLoading(false);
-      return;
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      toast.success('Copied to clipboard.');
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
+    } catch {
+      toast.error('Unable to copy text.');
     }
-
-    setReceiptLoading(true);
-    setReceiptError('');
-    const token = getAdminToken();
-    const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
-    if (token) headers.Authorization = `Bearer ${token}`;
-    fetch(`/api/admin/payments/${selectedOrder.id}/receipt-image`, {
-      credentials: 'same-origin',
-      headers,
-      signal: abort.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(res.status === 404 ? 'Receipt image expired or unavailable.' : 'Could not load receipt preview.');
-        }
-        return res.blob();
-      })
-      .then((blob) => {
-        activeUrl = URL.createObjectURL(blob);
-        setReceiptBlobUrl(activeUrl);
-      })
-      .catch((err) => {
-        if ((err as { name?: string })?.name === 'AbortError') return;
-        setReceiptError(err instanceof Error ? err.message : 'Unable to load receipt preview.');
-        setReceiptBlobUrl('');
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setReceiptLoading(false);
-      });
-
-    return () => {
-      abort.abort();
-      if (activeUrl) URL.revokeObjectURL(activeUrl);
-    };
-  }, [selectedOrder?.id, selectedOrder?.hasReceiptImage]);
-
-  const openOrderDrawer = (p: EnrichedPayment) => {
-    setSelectedOrderId(p.id);
-    setDecisionReason('');
-    setSelectedBankTxId(p.matchedBankTransactionId || '');
-    setRefundReference(p.refundReference || '');
   };
 
-  const handleStatementUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error('Bank statement must be 15 MB or smaller.');
-      return;
-    }
-    setUploadingStmt(true);
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed reading selected file.'));
-        reader.readAsDataURL(file);
-      });
-      const res = await adminApi.post<StatementUploadSummary>('/api/admin/payments/statements/upload', {
-        fileName: file.name,
-        fileDataUrl: dataUrl,
-      });
-      setLastUploadResult(res);
-      if (res.duplicateStatement) {
-        toast.info(res.message);
-      } else if (res.summary.matchedCount > 0) {
-        toast.success(res.message);
-      } else {
-        toast.info(res.message);
-      }
-      await loadAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to upload bank statement.');
-    } finally {
-      setUploadingStmt(false);
-    }
+  const openOrder = (order: EnrichedPayment) => {
+    setSelectedOrderId(order.id);
+    setDecisionReason('');
+    setRefundReference(order.refundReference || '');
+  };
+
+  const closeOrder = () => {
+    setSelectedOrderId(null);
+    setDecisionReason('');
+    setRefundReference('');
   };
 
   const submitDecision = async (
@@ -306,29 +231,41 @@ export function PaymentsView({ refreshSignal }: { refreshSignal: number }) {
     if (!selectedOrder) return;
     const reason = decisionReason.trim();
     if (!reason) {
-      toast.error('Please enter a mandatory decision reason for the audit trail.');
+      toast.error('Please enter a decision reason or audit note.');
       return;
     }
     if (decision === 'REFUNDED' && !refundReference.trim()) {
-      toast.error('Enter the refund transaction reference number before marking REFUNDED.');
+      toast.error('Enter the Razorpay refund ID or reference before marking refunded.');
       return;
     }
     setDeciding(true);
     try {
       await adminApi.post(`/api/admin/payments/${selectedOrder.id}/decision`, {
         decision,
-        reason,
         notes: reason,
-        bankTransactionId: decision === 'VERIFIED' && selectedBankTxId ? selectedBankTxId : undefined,
-        refundReference: decision === 'REFUNDED' ? refundReference.trim() : undefined,
+        reason,
+        refundReference: refundReference.trim() || undefined,
       });
       toast.success(`Order ${selectedOrder.orderCode} updated to ${getPaymentStatusMeta(decision).label}.`);
       setDecisionReason('');
-      await loadAll();
+      await loadAll(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to apply decision.');
+      toast.error(err instanceof Error ? err.message : 'Unable to update order status.');
     } finally {
       setDeciding(false);
+    }
+  };
+
+  const handleDownloadReceipt = async (order: EnrichedPayment) => {
+    try {
+      await downloadProtectedPdf(
+        `/api/admin/payments/${order.id}/receipt`,
+        `${order.orderCode}_Receipt.pdf`,
+        'admin',
+      );
+      toast.success(`Receipt downloaded for ${order.orderCode}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to download receipt.');
     }
   };
 
@@ -336,870 +273,760 @@ export function PaymentsView({ refreshSignal }: { refreshSignal: number }) {
     const q = search.trim().toLowerCase();
     return payments.filter((p) => {
       const norm = normalizePaymentStatus(p.status);
-      if (statusFilter !== 'ALL' && norm !== statusFilter) return false;
+      if (tab === 'refunds' && !REFUND_STATUSES.has(norm)) return false;
+      if (statusFilter !== 'all' && norm !== statusFilter) return false;
       if (!q) return true;
       return (
         p.orderCode.toLowerCase().includes(q) ||
         (p.paymentReference || '').toLowerCase().includes(q) ||
-        (p.utrReference || '').toLowerCase().includes(q) ||
+        (p.razorpayOrderId || '').toLowerCase().includes(q) ||
+        (p.razorpayPaymentId || '').toLowerCase().includes(q) ||
+        (p.couponCode || '').toLowerCase().includes(q) ||
         p.studentName.toLowerCase().includes(q) ||
-        p.courseName.toLowerCase().includes(q) ||
-        (p.studentMobile || '').toLowerCase().includes(q)
+        (p.billingEmail || '').toLowerCase().includes(q) ||
+        (p.billingMobile || p.studentMobile || '').toLowerCase().includes(q) ||
+        p.courseName.toLowerCase().includes(q)
       );
     });
-  }, [payments, search, statusFilter]);
+  }, [payments, tab, statusFilter, search]);
 
-  const refundOrders = useMemo(() => {
+  const filteredAuditLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return payments.filter((p) => {
-      const norm = normalizePaymentStatus(p.status);
-      const isRefundItem =
-        norm === 'REFUND_REQUESTED' ||
-        norm === 'REFUND_APPROVED' ||
-        norm === 'REFUND_PROCESSING' ||
-        norm === 'REFUNDED' ||
-        norm === 'REFUND_REJECTED';
-      if (!isRefundItem) return false;
-      if (!q) return true;
-      return (
-        p.orderCode.toLowerCase().includes(q) ||
-        p.studentName.toLowerCase().includes(q) ||
-        p.courseName.toLowerCase().includes(q) ||
-        (p.refundReference || '').toLowerCase().includes(q)
-      );
-    });
-  }, [payments, search]);
-
-  const visibleTransactions = useMemo(() => {
-    return bankTransactions.filter((t) => txFilter === 'all' || t.matchStatus === txFilter);
-  }, [bankTransactions, txFilter]);
-
-  const availableCreditsForOrder = useMemo(() => {
-    if (!selectedOrder) return [];
-    return bankTransactions.filter(
-      (t) => !t.matchedPaymentOrderId || t.matchedPaymentOrderId === selectedOrder.id,
+    if (!q) return auditLogs;
+    return auditLogs.filter(
+      (l) =>
+        l.orderCode.toLowerCase().includes(q) ||
+        l.studentName.toLowerCase().includes(q) ||
+        l.courseName.toLowerCase().includes(q) ||
+        l.action.toLowerCase().includes(q) ||
+        l.actor.toLowerCase().includes(q) ||
+        (l.note || '').toLowerCase().includes(q),
     );
-  }, [bankTransactions, selectedOrder]);
+  }, [auditLogs, search]);
 
-  const kpiCards = [
-    { label: 'Pending Verification', value: String(overview.pending), tone: 'text-amber-700 dark:text-amber-400', icon: Clock },
-    { label: 'Review Required', value: String(overview.reviewRequired), tone: 'text-orange-700 dark:text-orange-400', icon: AlertTriangle },
-    { label: 'Verified Orders', value: String(overview.verified), tone: 'text-emerald-700 dark:text-emerald-400', icon: CheckCircle2 },
-    { label: 'Failed / Rejected', value: String(overview.failed), tone: 'text-red-700 dark:text-red-400', icon: X },
-    { label: 'Refund Queue', value: String(overview.refundRequests), tone: 'text-sky-700 dark:text-sky-400', icon: RotateCcw },
-    { label: 'Total Received', value: `₹${overview.totalReceived.toLocaleString('en-IN')}`, tone: 'text-slate-900 dark:text-slate-100', icon: ShieldCheck },
-  ];
+  const refundCount = useMemo(
+    () => payments.filter((p) => REFUND_STATUSES.has(normalizePaymentStatus(p.status))).length,
+    [payments],
+  );
 
-  const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
-    { key: 'orders', label: 'Orders', count: payments.length },
-    { key: 'statements', label: 'Bank Statements', count: statements.length },
-    { key: 'refunds', label: 'Refunds', count: overview.refundRequests },
-    { key: 'audit', label: 'Audit Logs', count: auditLogs.length },
-  ];
+  const statusOptions = useMemo(() => {
+    if (tab === 'refunds') {
+      return [
+        { value: 'all', label: 'All Refund Statuses' },
+        ...Array.from(REFUND_STATUSES).map((s) => ({
+          value: s,
+          label: getPaymentStatusMeta(s).label,
+        })),
+      ];
+    }
+    return [
+      { value: 'all', label: 'All Order Statuses' },
+      ...CANONICAL_PAYMENT_STATUSES.map((s) => ({
+        value: s,
+        label: getPaymentStatusMeta(s).label,
+      })),
+    ];
+  }, [tab]);
+
+  const canManuallyVerify = (order: EnrichedPayment): boolean => {
+    const norm = normalizePaymentStatus(order.status);
+    if (
+      norm === 'VERIFIED' ||
+      norm === 'REFUNDED' ||
+      norm === 'REFUND_APPROVED' ||
+      norm === 'REFUND_PROCESSING'
+    ) {
+      return false;
+    }
+    if (order.paymentGateway === 'razorpay' && !order.razorpayPaymentId) {
+      return false;
+    }
+    return true;
+  };
+
+  if (loading) {
+    return (
+      <div className="py-12">
+        <AppPreloader variant="admin_list" fullScreen={false} message="Loading Razorpay orders and audit logs..." />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-5">
-      {/* Top Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-on-surface">
-            UPI Payments &amp; Bank Verification
+    <div className="space-y-6 animate-surface-enter">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-on-surface">
+            Payments &amp; Refunds
           </h2>
-          <p className="text-xs text-slate-600 dark:text-on-surface-variant mt-0.5 truncate">
-            {upiConfig.upiId ? (
-              <>Receiving UPI: <span className="font-mono font-semibold">{upiConfig.upiId}</span> ({upiConfig.upiMerchantName}) · Retention: {upiConfig.upiReceiptRetentionDays}d</>
-            ) : (
-              'Configure your receiving UPI ID in Settings before accepting course payments.'
+          <p className="text-xs text-slate-600 dark:text-outline flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  razorpayStatus?.configured
+                    ? razorpayStatus.mode === 'live'
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-500'
+                    : 'bg-red-500'
+                }`}
+              />
+              {razorpayStatus?.configured
+                ? `Razorpay ${razorpayStatus.mode === 'live' ? 'Live Mode' : 'Test Mode'}`
+                : 'Razorpay Keys Pending'}
+            </span>
+            <span>·</span>
+            <span>
+              Webhook {razorpayStatus?.webhookSecretPresent ? 'Secured' : 'Secret Missing'}
+            </span>
+            {taxRatePercent > 0 && (
+              <>
+                <span>·</span>
+                <span>Checkout Tax {taxRatePercent}%</span>
+              </>
             )}
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <input
-            ref={stmtInputRef}
-            type="file"
-            accept=".csv,.xlsx,.pdf,text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            onChange={handleStatementUpload}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={uploadingStmt}
-            onClick={() => stmtInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-55 text-[var(--brand-on-primary)] text-xs font-semibold transition-colors"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            {uploadingStmt ? 'Processing Statement...' : 'Upload Bank Statement'}
-          </button>
-          <button
-            type="button"
-            onClick={() => loadAll().then(() => toast.success('Payments refreshed.')).catch(() => toast.error('Refresh failed.'))}
-            aria-label="Refresh payments"
-            className="inline-flex items-center justify-center h-9 w-9 rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container hover:bg-slate-50 dark:hover:bg-surface-high text-slate-700 dark:text-on-surface"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* 6 KPI Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        {kpiCards.map((kpi) => {
-          const Icon = kpi.icon;
-          return (
-            <div
-              key={kpi.label}
-              className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500 dark:text-outline">
-                <span className="truncate">{kpi.label}</span>
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-              </div>
-              <p className={`font-mono text-xl font-bold tabular-nums ${kpi.tone}`}>{kpi.value}</p>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Latest Bank Statement Upload Result Summary */}
-      {lastUploadResult && (
-        <div
-          className={`p-4 rounded-[14px] border text-xs space-y-2 ${
-            lastUploadResult.duplicateStatement
-              ? 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/25 text-amber-900 dark:text-amber-200'
-              : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-900 dark:text-emerald-200'
-          }`}
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={() => loadAll(true)}
+          className="self-start sm:self-auto h-10 px-4 rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-xs font-semibold text-slate-700 dark:text-on-surface inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-surface-high disabled:opacity-60 cursor-pointer"
         >
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="font-semibold">
-                {lastUploadResult.duplicateStatement ? 'Duplicate Statement Skipped' : 'Bank Statement Processed'}
-                {' · '}
-                <span className="font-mono">{lastUploadResult.statement.fileName}</span>
-              </p>
-              <p className="opacity-90">{lastUploadResult.message}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLastUploadResult(null)}
-              aria-label="Dismiss summary"
-              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          {!lastUploadResult.duplicateStatement && (
-            <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] pt-1">
-              <span>Parsed: {lastUploadResult.summary.totalRowsParsed}</span>
-              <span>Imported: {lastUploadResult.summary.newlyImported}</span>
-              <span>Dupes Skipped: {lastUploadResult.summary.skippedDuplicateTransactions}</span>
-              <span>Auto-Verified: {lastUploadResult.summary.matchedCount}</span>
-              <span>Review Required: {lastUploadResult.summary.reviewRequiredCount}</span>
-              <span>Unmatched: {lastUploadResult.summary.unmatchedCount}</span>
-            </div>
-          )}
-        </div>
-      )}
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
+        </button>
+      </div>
 
-      {/* Tabs + Search & Filter */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-100/80 dark:bg-surface-low">
-          {tabs.map((t) => {
-            const active = tab === t.key;
+      {/* KPI Summary Grid */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
+        <KpiCard label="Pending" value={overview.pending} icon={Clock} tone="default" />
+        <KpiCard label="Review Required" value={overview.reviewRequired} icon={AlertTriangle} tone="warning" />
+        <KpiCard label="Verified Orders" value={overview.verified} icon={CheckCircle2} tone="success" />
+        <KpiCard label="Failed" value={overview.failed} icon={X} tone="danger" />
+        <KpiCard label="Refund Queue" value={overview.refundRequests} icon={RotateCcw} tone="info" />
+        <KpiCard
+          label="Total Collected"
+          value={`₹${formatInr(overview.totalReceived)}`}
+          icon={CreditCard}
+          tone="brand"
+          mono
+        />
+      </div>
+
+      {/* Tabs + Search/Filter Toolbar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 dark:border-outline-variant pb-3">
+        <div className="flex items-center gap-5 overflow-x-auto">
+          {(
+            [
+              { key: 'orders', label: 'Orders', count: payments.length },
+              { key: 'refunds', label: 'Refunds', count: refundCount },
+              { key: 'audit', label: 'Audit Logs', count: auditLogs.length },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.key;
             return (
               <button
-                key={t.key}
+                key={item.key}
                 type="button"
-                onClick={() => setTab(t.key)}
-                className={`h-8 px-3 rounded-[9px] text-xs font-semibold transition-colors whitespace-nowrap ${
+                onClick={() => {
+                  setTab(item.key);
+                  setStatusFilter('all');
+                }}
+                className={`relative pb-2.5 -mb-3.5 text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface border border-slate-200 dark:border-outline-variant'
-                    : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'
+                    ? 'text-[var(--brand-text)] border-b-2 border-[var(--brand-primary)]'
+                    : 'text-slate-500 dark:text-outline hover:text-slate-900 dark:hover:text-on-surface border-b-2 border-transparent'
                 }`}
               >
-                {t.label}
-                {typeof t.count === 'number' && (
-                  <span className="ml-1.5 font-mono text-[10px] opacity-70">{t.count}</span>
-                )}
+                <span>{item.label}</span>
+                <span className="ml-1.5 font-mono text-[11px] opacity-75 tabular-nums">{item.count}</span>
               </button>
             );
           })}
         </div>
 
-        {(tab === 'orders' || tab === 'refunds') && (
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 sm:w-72">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search order, UTR, ref, student..."
-                className="w-full h-9 pl-9 pr-3 text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface"
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                tab === 'audit'
+                  ? 'Search order, student, action...'
+                  : 'Search order, pay_id, student, coupon...'
+              }
+              className="w-full sm:w-64 h-9 pl-8.5 pr-3 text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface placeholder:text-slate-400"
+            />
+          </div>
+          {tab !== 'audit' && (
+            <div className="sm:w-52">
+              <CustomSelect
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={statusOptions}
+                ariaLabel="Filter by payment status"
               />
             </div>
+          )}
+        </div>
+      </div>
 
-            {tab === 'orders' && (
-              <div ref={filterRef} className="relative shrink-0">
+      {/* Main Content Area */}
+      {(tab === 'orders' || tab === 'refunds') && (
+        <div className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[860px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <th className="py-3 px-4">Order &amp; Date</th>
+                  <th className="py-3 px-4">Student</th>
+                  <th className="py-3 px-4">Course &amp; Coupon</th>
+                  <th className="py-3 px-4 text-right">Amount</th>
+                  <th className="py-3 px-4">Razorpay Ref</th>
+                  <th className="py-3 px-4">Verification</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-outline-variant text-xs">
+                {filteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 px-4 text-center text-slate-500 dark:text-outline">
+                      {tab === 'refunds'
+                        ? 'No refund requests match your current filter.'
+                        : 'No Razorpay orders match your current search or filter.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredOrders.map((p) => {
+                    const norm = normalizePaymentStatus(p.status);
+                    const finalAmt = Number(p.finalAmount ?? p.expectedAmount ?? 0);
+                    const origAmt = Number(p.originalAmount ?? p.expectedAmount ?? finalAmt);
+                    const hasDiscount = Number(p.discountAmount ?? 0) > 0 && origAmt > finalAmt;
+                    return (
+                      <tr
+                        key={p.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-surface-high/40 transition-colors"
+                      >
+                        <td className="py-3.5 px-4 align-top">
+                          <p className="font-mono font-semibold text-slate-900 dark:text-on-surface">
+                            {p.orderCode}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5 tabular-nums">
+                            {formatDateTime(p.createdAt)}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <p className="font-semibold text-slate-900 dark:text-on-surface">
+                            {p.studentName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5 truncate max-w-[180px]">
+                            {p.billingEmail || p.billingMobile || p.studentMobile || p.studentTelegramId || '—'}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <p className="font-medium text-slate-800 dark:text-on-surface max-w-[200px] truncate">
+                            {p.courseName}
+                          </p>
+                          {p.couponCode && (
+                            <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                              {p.couponCode} · -₹{formatInr(p.discountAmount || 0)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                          <p className="font-mono font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                            ₹{formatInr(finalAmt)}
+                          </p>
+                          {hasDiscount && (
+                            <p className="font-mono text-[10px] text-slate-400 line-through tabular-nums">
+                              ₹{formatInr(origAmt)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <p className="font-mono text-[11px] text-slate-800 dark:text-on-surface break-all max-w-[175px]">
+                            {gatewayRefText(p)}
+                          </p>
+                          {p.paymentMethod && (
+                            <p className="text-[11px] text-slate-500 dark:text-outline capitalize mt-0.5">
+                              {p.paymentMethod}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top text-slate-600 dark:text-on-surface-variant whitespace-nowrap">
+                          {verificationSourceLabel(p)}
+                        </td>
+                        <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1.5 font-semibold ${statusTextClass(norm)}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass(norm)}`} />
+                            <span>{getPaymentStatusMeta(norm).label}</span>
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openOrder(p)}
+                            className="h-8 px-3 rounded-[9px] border border-slate-200 dark:border-outline-variant text-xs font-semibold text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'audit' && (
+        <div className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[760px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <th className="py-3 px-4">Timestamp</th>
+                  <th className="py-3 px-4">Order</th>
+                  <th className="py-3 px-4">Student &amp; Course</th>
+                  <th className="py-3 px-4">Action</th>
+                  <th className="py-3 px-4">Actor</th>
+                  <th className="py-3 px-4">Note / Reason</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-outline-variant text-xs">
+                {filteredAuditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 px-4 text-center text-slate-500 dark:text-outline">
+                      No audit log entries recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAuditLogs.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-high/30">
+                      <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-slate-500 dark:text-outline tabular-nums">
+                        {formatDateTime(row.at)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap font-mono font-semibold text-slate-900 dark:text-on-surface">
+                        {row.orderCode}
+                      </td>
+                      <td className="py-3 px-4">
+                        <p className="font-medium text-slate-800 dark:text-on-surface">{row.studentName}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-outline truncate max-w-[180px]">
+                          {row.courseName}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] font-semibold text-[var(--brand-text)]">
+                        {row.action}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-on-surface-variant">
+                        {row.actor}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 dark:text-on-surface-variant max-w-[280px]">
+                        {row.reason || row.note || '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Order Detail & Decision Slide-Over Drawer */}
+      {selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
+          onClick={closeOrder}
+        >
+          <div
+            className="w-full max-w-xl h-full bg-white dark:bg-surface-container border-l border-slate-200 dark:border-outline-variant shadow-2xl overflow-y-auto p-6 space-y-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-outline-variant pb-4">
+              <div className="space-y-1 min-w-0">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-outline">
+                  Order Record
+                </p>
+                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-on-surface flex flex-wrap items-center gap-2.5">
+                  <span className="font-mono">{selectedOrder.orderCode}</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${statusTextClass(
+                      selectedOrder.status,
+                    )}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass(selectedOrder.status)}`} />
+                    <span>{getPaymentStatusMeta(selectedOrder.status).label}</span>
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-outline">
+                  Created {formatDateTime(selectedOrder.createdAt)} · {verificationSourceLabel(selectedOrder)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeOrder}
+                className="w-9 h-9 rounded-[10px] border border-slate-200 dark:border-outline-variant flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+                aria-label="Close order details"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Student Billing Details */}
+            <section className="space-y-2">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-outline">
+                Student Billing Details
+              </h4>
+              <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <p className="text-slate-500 dark:text-outline">Full Name</p>
+                  <p className="font-semibold text-slate-900 dark:text-on-surface mt-0.5">
+                    {selectedOrder.studentName}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500 dark:text-outline">Email</p>
+                  <p className="font-medium text-slate-900 dark:text-on-surface mt-0.5 break-all">
+                    {selectedOrder.billingEmail || '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500 dark:text-outline">Mobile</p>
+                  <p className="font-mono text-slate-900 dark:text-on-surface mt-0.5">
+                    {selectedOrder.billingMobile || selectedOrder.studentMobile || '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500 dark:text-outline">Telegram ID</p>
+                  <p className="font-mono text-slate-900 dark:text-on-surface mt-0.5">
+                    {selectedOrder.studentTelegramId || '—'}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Course & Bill Breakdown */}
+            <section className="space-y-2">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-outline">
+                Course &amp; Bill Breakdown
+              </h4>
+              <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant divide-y divide-slate-100 dark:divide-outline-variant text-xs">
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-outline">Course</span>
+                  <span className="font-semibold text-slate-900 dark:text-on-surface text-right">
+                    {selectedOrder.courseName}
+                  </span>
+                </div>
+                <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-outline">Original Price</span>
+                  <span className="font-mono tabular-nums text-slate-800 dark:text-on-surface">
+                    ₹{formatInr(selectedOrder.originalAmount ?? selectedOrder.expectedAmount)}
+                  </span>
+                </div>
+                {Number(selectedOrder.discountAmount ?? 0) > 0 && (
+                  <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400">
+                    <span>
+                      Coupon Discount {selectedOrder.couponCode ? `(${selectedOrder.couponCode})` : ''}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      -₹{formatInr(selectedOrder.discountAmount || 0)}
+                    </span>
+                  </div>
+                )}
+                {Number(selectedOrder.taxAmount ?? 0) > 0 && (
+                  <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-outline">
+                      Tax ({selectedOrder.taxRatePercent ?? 0}%)
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-800 dark:text-on-surface">
+                      ₹{formatInr(selectedOrder.taxAmount || 0)}
+                    </span>
+                  </div>
+                )}
+                <div className="px-4 py-3 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-surface-low/60">
+                  <span className="font-bold text-slate-900 dark:text-on-surface">Final Amount</span>
+                  <span className="font-mono text-sm font-bold text-[var(--brand-text)] tabular-nums">
+                    ₹{formatInr(selectedOrder.finalAmount ?? selectedOrder.expectedAmount)}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            {/* Razorpay Verification Details */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  Razorpay Verification
+                </h4>
                 <button
                   type="button"
-                  onClick={() => setFilterOpen((o) => !o)}
-                  className={`h-9 px-3 rounded-[10px] border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
-                    statusFilter !== 'ALL'
-                      ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)]'
-                      : 'border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface'
-                  }`}
+                  onClick={() => handleDownloadReceipt(selectedOrder)}
+                  className="text-xs font-semibold text-[var(--brand-text)] hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>{statusFilter === 'ALL' ? 'All Statuses' : getPaymentStatusMeta(statusFilter).label}</span>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PDF Receipt</span>
                 </button>
-                {filterOpen && (
-                  <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-60 max-h-80 overflow-y-auto rounded-[12px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low p-1.5 shadow-xl">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStatusFilter('ALL');
-                        setFilterOpen(false);
-                      }}
-                      className={`w-full h-8 px-2.5 rounded-[8px] text-xs font-medium flex items-center justify-between ${
-                        statusFilter === 'ALL'
-                          ? 'bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold'
-                          : 'hover:bg-slate-100 dark:hover:bg-surface-high'
-                      }`}
-                    >
-                      <span>All Statuses</span>
-                      {statusFilter === 'ALL' && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                    {CANONICAL_PAYMENT_STATUSES.map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          setStatusFilter(st);
-                          setFilterOpen(false);
-                        }}
-                        className={`w-full h-8 px-2.5 rounded-[8px] text-xs font-medium flex items-center justify-between ${
-                          statusFilter === st
-                            ? 'bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold'
-                            : 'hover:bg-slate-100 dark:hover:bg-surface-high'
-                        }`}
-                      >
-                        <span>{getPaymentStatusMeta(st).label}</span>
-                        {statusFilter === st && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                    ))}
+              </div>
+              <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low p-4 space-y-2.5 text-xs">
+                <CopyFieldRow
+                  label="Razorpay Order ID"
+                  value={selectedOrder.razorpayOrderId}
+                  copied={copiedKey === 'rzp_order'}
+                  onCopy={() => selectedOrder.razorpayOrderId && handleCopy('rzp_order', selectedOrder.razorpayOrderId)}
+                />
+                <CopyFieldRow
+                  label="Razorpay Payment ID"
+                  value={selectedOrder.razorpayPaymentId}
+                  copied={copiedKey === 'rzp_pay'}
+                  onCopy={() => selectedOrder.razorpayPaymentId && handleCopy('rzp_pay', selectedOrder.razorpayPaymentId)}
+                />
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-outline-variant">
+                  <span className="text-slate-500 dark:text-outline">HMAC Signature Verified</span>
+                  <span
+                    className={`font-semibold inline-flex items-center gap-1 ${
+                      selectedOrder.razorpaySignatureVerified
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-500 dark:text-outline'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {selectedOrder.razorpaySignatureVerified ? 'Yes (Verified)' : 'Not Recorded'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-outline">Payment Method</span>
+                  <span className="font-medium capitalize text-slate-900 dark:text-on-surface">
+                    {selectedOrder.paymentMethod || selectedOrder.paymentGateway || '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-outline">Verified At</span>
+                  <span className="font-mono text-slate-700 dark:text-on-surface-variant tabular-nums">
+                    {formatDateTime(selectedOrder.verificationTimestamp || selectedOrder.verifiedAt)}
+                  </span>
+                </div>
+                {selectedOrder.failureReason && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-outline-variant text-red-700 dark:text-red-400">
+                    <span className="font-semibold">Failure / Review Note:</span> {selectedOrder.failureReason}
                   </div>
                 )}
               </div>
-            )}
-          </div>
-        )}
-      </div>
+            </section>
 
-      {loading && payments.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading payments and bank statements..." />
-      ) : (
-        <>
-          {/* ORDERS TAB */}
-          {tab === 'orders' && (
-            <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 dark:bg-surface-low text-slate-500 dark:text-outline border-b border-slate-200 dark:border-outline-variant">
-                    <tr>
-                      <th className="text-left font-semibold px-4 py-3">Order &amp; Reference</th>
-                      <th className="text-left font-semibold px-3 py-3">Student</th>
-                      <th className="text-left font-semibold px-3 py-3">Course</th>
-                      <th className="text-right font-semibold px-3 py-3">Amount</th>
-                      <th className="text-left font-semibold px-3 py-3">UTR / Evidence</th>
-                      <th className="text-left font-semibold px-3 py-3">Status</th>
-                      <th className="text-right font-semibold px-4 py-3">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
-                    {filteredOrders.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-outline">
-                          No payment orders match the current filter.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredOrders.map((p) => {
-                        const norm = normalizePaymentStatus(p.status);
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-surface-low/60">
-                            <td className="px-4 py-3">
-                              <p className="font-mono font-semibold text-slate-900 dark:text-on-surface">{p.orderCode}</p>
-                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">
-                                {p.razorpayOrderId || p.paymentReference || p.orderCode}
-                              </p>
-                              {p.paymentGateway === 'razorpay' && (
-                                <span className="inline-block mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-                                  Razorpay
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3">
-                              <p className="font-medium text-slate-900 dark:text-on-surface">{p.billingName || p.studentName}</p>
-                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">
-                                {p.billingEmail || p.billingMobile || p.studentMobile || p.studentTelegramId || '—'}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3 text-slate-700 dark:text-on-surface-variant">
-                              <p>{p.courseName}</p>
-                              {p.couponCode && (
-                                <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
-                                  Coupon {p.couponCode} (-₹{p.discountAmount || 0})
-                                </p>
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">
-                              <p>₹{p.finalAmount ?? p.expectedAmount}</p>
-                              {typeof p.taxAmount === 'number' && p.taxAmount > 0 && (
-                                <p className="text-[10px] font-normal text-slate-500 dark:text-outline">
-                                  incl. ₹{p.taxAmount} tax
-                                </p>
-                              )}
-                            </td>
-                            <td className="px-3 py-3">
-                              <p className="font-mono text-slate-800 dark:text-on-surface">
-                                {p.razorpayPaymentId || p.utrReference || 'Not submitted'}
-                              </p>
-                              <p className="text-[11px] text-slate-500 dark:text-outline inline-flex items-center gap-1">
-                                {p.hasReceiptImage && <><ImageIcon className="w-3 h-3" /> Receipt uploaded</>}
-                                {p.matchMethod ? ` · ${p.matchMethod.replace(/_/g, ' ')}` : ''}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3">
-                              <span className={`inline-block px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap ${statusBadgeClass(norm)}`}>
-                                {getPaymentStatusMeta(norm).label}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openOrderDrawer(p)}
-                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] border border-slate-300 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high text-[11px] font-semibold"
-                                >
-                                  <Eye className="w-3 h-3" /> Review
-                                </button>
-                                {norm === 'VERIFIED' && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Download receipt ${p.orderCode}`}
-                                    onClick={() =>
-                                      downloadProtectedPdf(`/api/admin/payments/${p.id}/receipt`, `${p.orderCode}_Receipt.pdf`, 'admin')
-                                        .catch((err) => toast.error(err instanceof Error ? err.message : 'Receipt download failed.'))
-                                    }
-                                    className="inline-flex items-center gap-1 h-7 px-2 rounded-[8px] border border-[var(--brand-border)] text-[var(--brand-text)] hover:bg-[var(--brand-soft)] text-[11px] font-semibold"
-                                  >
-                                    <Download className="w-3 h-3" /> PDF
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+            {/* Review & Refund Actions */}
+            <section className="space-y-3 pt-2 border-t border-slate-200 dark:border-outline-variant">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-outline">
+                Review &amp; Refund Controls
+              </h4>
+
+              {selectedOrder.paymentGateway === 'razorpay' && !selectedOrder.razorpayPaymentId && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-[10px] p-3">
+                  This Razorpay order has no captured payment ID, so manual verification is blocked for payment integrity.
+                </p>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-on-surface-variant mb-1">
+                  Decision Reason / Audit Note (Required)
+                </label>
+                <textarea
+                  rows={2}
+                  value={decisionReason}
+                  onChange={(e) => setDecisionReason(e.target.value)}
+                  placeholder="Explain the review or refund action for the audit log..."
+                  className="w-full px-3 py-2 text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                />
               </div>
-            </div>
-          )}
 
-          {/* BANK STATEMENTS TAB */}
-          {tab === 'statements' && (
-            <div className="space-y-5">
-              {/* Anytime Upload Drop Panel */}
-              <div className="p-5 rounded-[14px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-[10px] bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                    <FileSpreadsheet className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
-                      Upload Bank Statement Anytime (CSV, XLSX, or PDF)
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-outline mt-0.5">
-                      No fixed schedule required. Processes incoming UPI credits immediately with 3-level duplicate protection (file hash, transaction fingerprint/UTR, and single-order allocation).
-                    </p>
-                  </div>
-                </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-on-surface-variant mb-1">
+                  Razorpay Refund Reference (Required only to mark Refunded)
+                </label>
+                <input
+                  value={refundReference}
+                  onChange={(e) => setRefundReference(e.target.value)}
+                  placeholder="rfnd_..."
+                  className="w-full h-9 px-3 font-mono text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {canManuallyVerify(selectedOrder) && (
+                  <button
+                    type="button"
+                    disabled={deciding}
+                    onClick={() => submitDecision('VERIFIED')}
+                    className="h-9 px-3.5 rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-55 cursor-pointer"
+                  >
+                    Mark Verified
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={uploadingStmt}
-                  onClick={() => stmtInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-55 text-[var(--brand-on-primary)] text-xs font-semibold shrink-0"
+                  disabled={deciding}
+                  onClick={() => submitDecision('REVIEW_REQUIRED')}
+                  className="h-9 px-3.5 rounded-[10px] border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-55 cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  {uploadingStmt ? 'Processing...' : 'Select File'}
+                  Flag Review
+                </button>
+                <button
+                  type="button"
+                  disabled={deciding}
+                  onClick={() => submitDecision('FAILED')}
+                  className="h-9 px-3.5 rounded-[10px] border border-red-300 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-55 cursor-pointer"
+                >
+                  Mark Failed
+                </button>
+                <button
+                  type="button"
+                  disabled={deciding}
+                  onClick={() => submitDecision('REFUND_APPROVED')}
+                  className="h-9 px-3.5 rounded-[10px] border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-semibold hover:bg-sky-50 dark:hover:bg-sky-950/30 disabled:opacity-55 cursor-pointer"
+                >
+                  Approve Refund
+                </button>
+                <button
+                  type="button"
+                  disabled={deciding}
+                  onClick={() => submitDecision('REFUND_PROCESSING')}
+                  className="h-9 px-3.5 rounded-[10px] border border-slate-300 dark:border-outline-variant text-slate-700 dark:text-on-surface text-xs font-semibold hover:bg-slate-50 dark:hover:bg-surface-high disabled:opacity-55 cursor-pointer"
+                >
+                  Refund Processing
+                </button>
+                <button
+                  type="button"
+                  disabled={deciding}
+                  onClick={() => submitDecision('REFUNDED')}
+                  className="h-9 px-3.5 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold disabled:opacity-55 cursor-pointer"
+                >
+                  Mark Refunded
+                </button>
+                <button
+                  type="button"
+                  disabled={deciding}
+                  onClick={() => submitDecision('REFUND_REJECTED')}
+                  className="h-9 px-3.5 rounded-[10px] border border-slate-300 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant text-xs font-semibold hover:bg-slate-50 dark:hover:bg-surface-high disabled:opacity-55 cursor-pointer"
+                >
+                  Reject Refund
                 </button>
               </div>
+            </section>
 
-              {/* Statement Upload History */}
-              <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-outline-variant flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold">Statement Import History</h3>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-outline">{statements.length} file(s)</span>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 dark:bg-surface-low text-slate-500 dark:text-outline">
-                      <tr>
-                        <th className="text-left font-semibold px-4 py-2.5">File</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Uploaded</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Parsed</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Imported</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Dupes Skipped</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Matched</th>
-                        <th className="text-right font-semibold px-4 py-2.5">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
-                      {statements.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="px-4 py-6 text-center text-slate-500 dark:text-outline">
-                            No bank statements uploaded yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        statements.map((s) => (
-                          <tr key={s.id}>
-                            <td className="px-4 py-2.5">
-                              <p className="font-medium text-slate-900 dark:text-on-surface truncate max-w-[260px]">{s.fileName}</p>
-                              <p className="font-mono text-[10px] text-slate-500 dark:text-outline uppercase">
-                                {s.fileType} · {formatBytes(s.fileSizeBytes)} · {s.fileHash.slice(0, 10)}
-                              </p>
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600 dark:text-on-surface-variant whitespace-nowrap">
-                              {formatDateTime(s.uploadedAt)}
-                              <span className="block text-[10px] text-slate-500">{s.uploadedBy}</span>
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums">{s.totalRowsParsed}</td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums">{s.newlyImportedCount}</td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">{s.skippedDuplicateCount}</td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{s.matchedCount}</td>
-                            <td className="px-4 py-2.5 text-right capitalize font-medium text-slate-700 dark:text-on-surface-variant">
-                              {s.processingStatus.replace(/_/g, ' ')}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Imported Bank Credits Table */}
-              <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-outline-variant flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-display text-sm font-semibold">Imported Bank Credit Transactions</h3>
-                  <div className="flex items-center gap-1 text-[11px]">
-                    {(['all', 'matched', 'review_required', 'unmatched'] as const).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setTxFilter(k)}
-                        className={`h-7 px-2.5 rounded-[7px] font-semibold capitalize ${
-                          txFilter === k
-                            ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)]'
-                            : 'border border-slate-200 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high'
-                        }`}
-                      >
-                        {k.replace(/_/g, ' ')}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 dark:bg-surface-low text-slate-500 dark:text-outline">
-                      <tr>
-                        <th className="text-left font-semibold px-4 py-2.5">Date</th>
-                        <th className="text-left font-semibold px-3 py-2.5">UTR / Ref</th>
-                        <th className="text-right font-semibold px-3 py-2.5">Credit</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Narration</th>
-                        <th className="text-left font-semibold px-4 py-2.5">Match Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
-                      {visibleTransactions.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-6 text-center text-slate-500 dark:text-outline">
-                            No imported credit transactions in this view.
-                          </td>
-                        </tr>
-                      ) : (
-                        visibleTransactions.map((tx) => (
-                          <tr key={tx.id}>
-                            <td className="px-4 py-2.5 font-mono whitespace-nowrap">
-                              {tx.creditDate}{tx.creditTime ? ` ${tx.creditTime}` : ''}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono">
-                              <p>{tx.utrReference || '—'}</p>
-                              {tx.paymentReference && <p className="text-[10px] text-slate-500">{tx.paymentReference}</p>}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                              ₹{tx.amount}
-                            </td>
-                            <td className="px-3 py-2.5 max-w-[320px] truncate text-slate-600 dark:text-on-surface-variant" title={tx.narration}>
-                              {tx.narration || '—'}
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap">
-                              <span className="font-semibold capitalize">{tx.matchStatus.replace(/_/g, ' ')}</span>
-                              {tx.matchMethod && (
-                                <span className="block text-[10px] text-slate-500">{tx.matchMethod.replace(/_/g, ' ')}</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* REFUNDS TAB */}
-          {tab === 'refunds' && (
-            <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 dark:bg-surface-low text-slate-500 dark:text-outline border-b border-slate-200 dark:border-outline-variant">
-                    <tr>
-                      <th className="text-left font-semibold px-4 py-3">Order</th>
-                      <th className="text-left font-semibold px-3 py-3">Student &amp; Course</th>
-                      <th className="text-right font-semibold px-3 py-3">Amount</th>
-                      <th className="text-left font-semibold px-3 py-3">Reason / Refund Ref</th>
-                      <th className="text-left font-semibold px-3 py-3">Status</th>
-                      <th className="text-right font-semibold px-4 py-3">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
-                    {refundOrders.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-slate-500 dark:text-outline">
-                          No refund requests in the queue.
-                        </td>
-                      </tr>
-                    ) : (
-                      refundOrders.map((p) => {
-                        const norm = normalizePaymentStatus(p.status);
-                        return (
-                          <tr key={p.id}>
-                            <td className="px-4 py-3 font-mono font-semibold">{p.orderCode}</td>
-                            <td className="px-3 py-3">
-                              <p className="font-medium">{p.studentName}</p>
-                              <p className="text-[11px] text-slate-500">{p.courseName}</p>
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">₹{p.expectedAmount}</td>
-                            <td className="px-3 py-3 max-w-[300px]">
-                              <p className="truncate text-slate-700 dark:text-on-surface-variant">{p.refundReason || p.refundRejectedReason || '—'}</p>
-                              {p.refundReference && <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">Ref: {p.refundReference}</p>}
-                            </td>
-                            <td className="px-3 py-3">
-                              <span className={`inline-block px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap ${statusBadgeClass(norm)}`}>
-                                {getPaymentStatusMeta(norm).label}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => openOrderDrawer(p)}
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] border border-slate-300 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high text-[11px] font-semibold"
-                              >
-                                Manage Refund
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* AUDIT LOGS TAB */}
-          {tab === 'audit' && (
-            <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-outline-variant flex items-center gap-2">
-                <History className="w-4 h-4 text-[var(--brand-text)]" />
-                <h3 className="font-display text-sm font-semibold">Payment Verification &amp; Refund Audit Trail</h3>
-              </div>
-              <div className="divide-y divide-slate-100 dark:divide-outline-variant max-h-[540px] overflow-y-auto text-xs">
-                {auditLogs.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-slate-500 dark:text-outline">No audit entries yet.</p>
+            {/* Audit Timeline */}
+            <section className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-outline-variant">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-outline flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5" />
+                <span>Order Audit Timeline ({(selectedOrder.logs || []).length})</span>
+              </h4>
+              <div className="space-y-2">
+                {(selectedOrder.logs || []).length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-outline">No events recorded yet.</p>
                 ) : (
-                  auditLogs.map((l) => (
-                    <div key={l.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="font-medium text-slate-900 dark:text-on-surface">
-                          <span className="font-mono text-[11px] mr-1.5 text-[var(--brand-text)]">{l.orderCode}</span>
-                          {l.action}
-                        </p>
-                        <p className="text-slate-600 dark:text-on-surface-variant break-words">{l.reason || l.note}</p>
+                  [...(selectedOrder.logs || [])].reverse().map((log, idx) => (
+                    <div
+                      key={log.id || idx}
+                      className="rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50/50 dark:bg-surface-low/60 px-3.5 py-2.5 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[var(--brand-text)]">{log.action}</span>
+                        <span className="font-mono text-[10px] text-slate-500 dark:text-outline tabular-nums">
+                          {formatDateTime(log.at)}
+                        </span>
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-outline whitespace-nowrap shrink-0">
-                        {l.actor} · {formatDateTime(l.at)}
-                      </div>
+                      <p className="text-slate-700 dark:text-on-surface-variant">{log.reason || log.note}</p>
+                      <p className="text-[10px] text-slate-400">Actor: {log.actor}</p>
                     </div>
                   ))
                 )}
               </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* MANUAL REVIEW & REFUND SLIDE-OVER DRAWER */}
-      {selectedOrder && (() => {
-        const normStatus = normalizePaymentStatus(selectedOrder.status);
-        const isRefundStage =
-          normStatus === 'REFUND_REQUESTED' ||
-          normStatus === 'REFUND_APPROVED' ||
-          normStatus === 'REFUND_PROCESSING' ||
-          normStatus === 'REFUNDED' ||
-          normStatus === 'REFUND_REJECTED';
-
-        return (
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/55 backdrop-blur-xs">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Review order ${selectedOrder.orderCode}`}
-              className="w-full max-w-xl h-full bg-white dark:bg-surface-container border-l border-slate-200 dark:border-outline-variant flex flex-col shadow-2xl"
-            >
-              {/* Drawer Header */}
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-outline-variant flex items-start justify-between gap-3 shrink-0">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-slate-900 dark:text-on-surface">{selectedOrder.orderCode}</span>
-                    <span className={`px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold ${statusBadgeClass(normStatus)}`}>
-                      {getPaymentStatusMeta(normStatus).label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-outline truncate">
-                    {selectedOrder.studentName} · {selectedOrder.courseName} · ₹{selectedOrder.expectedAmount}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrderId(null)}
-                  aria-label="Close review drawer"
-                  className="w-8 h-8 rounded-[8px] border border-slate-200 dark:border-outline-variant inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-on-surface shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Drawer Body */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-                {/* Order Summary Grid */}
-                <div className="grid grid-cols-2 gap-3 p-3.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Payment Reference</p>
-                    <p className="font-mono font-semibold mt-0.5 break-all">{selectedOrder.paymentReference || selectedOrder.orderCode}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Submitted UTR / RRN</p>
-                    <p className="font-mono font-semibold mt-0.5 break-all">{selectedOrder.utrReference || 'Not submitted'}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Student Mobile</p>
-                    <p className="font-mono mt-0.5">{selectedOrder.studentMobile || '—'}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Payment Date / Time</p>
-                    <p className="font-mono mt-0.5">{selectedOrder.paidDate || '—'} {selectedOrder.paidTime || ''}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">Payer UPI ID</p>
-                    <p className="font-mono mt-0.5 break-all">{selectedOrder.payerUpiId || selectedOrder.ocrData?.payerUpiId || '—'}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">UPI App / Status</p>
-                    <p className="mt-0.5">{selectedOrder.upiAppName || selectedOrder.ocrData?.upiAppName || '—'} {selectedOrder.displayedStatus ? `(${selectedOrder.displayedStatus})` : ''}</p>
-                  </div>
-                </div>
-
-                {/* Private Receipt Preview */}
-                <div className="space-y-2">
-                  <p className="font-semibold text-slate-900 dark:text-on-surface">Payment Screenshot Evidence</p>
-                  {!selectedOrder.hasReceiptImage ? (
-                    <div className="p-4 rounded-[12px] border border-dashed border-slate-300 dark:border-outline-variant text-slate-500 dark:text-outline text-center">
-                      No screenshot uploaded (or expired per retention policy).
-                    </div>
-                  ) : receiptLoading ? (
-                    <div className="p-6 rounded-[12px] border border-slate-200 dark:border-outline-variant text-center text-slate-500">
-                      Loading private receipt image...
-                    </div>
-                  ) : receiptError ? (
-                    <div className="p-4 rounded-[12px] border border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300">
-                      {receiptError}
-                    </div>
-                  ) : receiptBlobUrl ? (
-                    <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant overflow-hidden bg-slate-100 dark:bg-surface-low">
-                      <img src={receiptBlobUrl} alt={`Receipt for ${selectedOrder.orderCode}`} className="w-full max-h-80 object-contain" />
-                    </div>
-                  ) : null}
-                  {selectedOrder.ocrData && (
-                    <p className="text-[11px] text-slate-500 dark:text-outline font-mono">
-                      OCR confidence: {selectedOrder.ocrData.confidence}
-                      {selectedOrder.ocrData.amount != null ? ` · Detected ₹${selectedOrder.ocrData.amount}` : ''}
-                      {selectedOrder.ocrData.rawSummary ? ` · ${selectedOrder.ocrData.rawSummary}` : ''}
-                    </p>
-                  )}
-                </div>
-
-                {/* Match to Imported Bank Credit (Optional for Manual Verify) */}
-                {!isRefundStage && normStatus !== 'VERIFIED' && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="manual-btx-select" className="block font-semibold text-slate-900 dark:text-on-surface">
-                      Link to Unmatched Bank Credit (Recommended)
-                    </label>
-                    <CustomSelect
-                      id="manual-btx-select"
-                      size="sm"
-                      value={selectedBankTxId}
-                      onChange={setSelectedBankTxId}
-                      options={[
-                        { value: '', label: 'No bank credit linked', sublabel: 'Manual override with reason' },
-                        ...availableCreditsForOrder.map((t) => ({
-                          value: t.id,
-                          label: `₹${t.amount} · ${t.creditDate} · UTR: ${t.utrReference || 'none'}`,
-                          sublabel: t.narration.slice(0, 56),
-                        })),
-                      ]}
-                      searchable={availableCreditsForOrder.length >= 6}
-                      searchPlaceholder="Search UTR or amount..."
-                      ariaLabel="Link to unmatched bank credit"
-                    />
-                  </div>
-                )}
-
-                {/* Refund Reference Input (for completing refunds) */}
-                {isRefundStage && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="refund-ref-input" className="block font-semibold text-slate-900 dark:text-on-surface">
-                      Refund Transaction Reference (required to mark REFUNDED)
-                    </label>
-                    <input
-                      id="refund-ref-input"
-                      value={refundReference}
-                      onChange={(e) => setRefundReference(e.target.value)}
-                      placeholder="e.g. RFD-UTR-1234567890"
-                      className="w-full h-9 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low font-mono text-xs"
-                    />
-                  </div>
-                )}
-
-                {/* Mandatory Decision Reason */}
-                <div className="space-y-1.5">
-                  <label htmlFor="decision-reason-input" className="block font-semibold text-slate-900 dark:text-on-surface">
-                    Decision Reason / Audit Note (Required)
-                  </label>
-                  <textarea
-                    id="decision-reason-input"
-                    rows={2}
-                    value={decisionReason}
-                    onChange={(e) => setDecisionReason(e.target.value)}
-                    placeholder="Document evidence checked or reason for status change..."
-                    className="w-full p-2.5 rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-xs"
-                  />
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex flex-wrap gap-2">
-                  {!isRefundStage ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={deciding || normStatus === 'VERIFIED'}
-                        onClick={() => submitDecision('VERIFIED')}
-                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 text-white font-semibold"
-                      >
-                        <Check className="w-3.5 h-3.5" /> Verify &amp; Activate
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deciding || normStatus === 'VERIFIED'}
-                        onClick={() => submitDecision('REVIEW_REQUIRED')}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-semibold disabled:opacity-45"
-                      >
-                        Flag Review
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deciding || normStatus === 'VERIFIED'}
-                        onClick={() => submitDecision('FAILED')}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-red-300 dark:border-red-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold disabled:opacity-45"
-                      >
-                        <X className="w-3.5 h-3.5" /> Mark Failed
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={deciding}
-                        onClick={() => submitDecision('REFUND_APPROVED')}
-                        className="h-9 px-3 rounded-[10px] border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold disabled:opacity-45"
-                      >
-                        Approve Refund
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deciding}
-                        onClick={() => submitDecision('REFUND_PROCESSING')}
-                        className="h-9 px-3 rounded-[10px] border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 font-semibold disabled:opacity-45"
-                      >
-                        Mark Processing
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deciding}
-                        onClick={() => submitDecision('REFUNDED')}
-                        className="h-9 px-3.5 rounded-[10px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold disabled:opacity-45"
-                      >
-                        Complete Refund
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deciding}
-                        onClick={() => submitDecision('REFUND_REJECTED')}
-                        className="h-9 px-3 rounded-[10px] border border-red-300 dark:border-red-900 text-red-700 dark:text-red-400 font-semibold disabled:opacity-45"
-                      >
-                        Reject Refund
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* Per-Order Audit Trail */}
-                <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-outline-variant">
-                  <p className="font-semibold text-slate-900 dark:text-on-surface">Order Audit Trail</p>
-                  <div className="space-y-2">
-                    {(selectedOrder.logs || []).slice().reverse().map((l, idx) => (
-                      <div key={l.id || idx} className="p-2.5 rounded-[10px] bg-slate-50 dark:bg-surface-low border border-slate-200/80 dark:border-outline-variant space-y-0.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-semibold text-[11px]">{l.action}</span>
-                          <span className="font-mono text-[10px] text-slate-500">{formatDateTime(l.at)}</span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-on-surface-variant">{l.reason || l.note}</p>
-                        <p className="text-[10px] text-slate-400">By {l.actor}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+            </section>
           </div>
-        );
-      })()}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KpiCard({
+  label,
+  value,
+  icon: Icon,
+  tone,
+  mono,
+}: {
+  label: string;
+  value: string | number;
+  icon: typeof Clock;
+  tone: 'default' | 'warning' | 'success' | 'danger' | 'info' | 'brand';
+  mono?: boolean;
+}) {
+  const toneIconClass =
+    tone === 'success'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : tone === 'danger'
+        ? 'text-red-600 dark:text-red-400'
+        : tone === 'warning'
+          ? 'text-amber-700 dark:text-amber-300'
+          : tone === 'info'
+            ? 'text-sky-600 dark:text-sky-300'
+            : tone === 'brand'
+              ? 'text-[var(--brand-text)]'
+              : 'text-slate-500 dark:text-outline';
+
+  return (
+    <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-4 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-slate-500 dark:text-outline">{label}</span>
+        <Icon className={`w-4 h-4 shrink-0 ${toneIconClass}`} />
+      </div>
+      <p
+        className={`text-xl font-bold tracking-tight text-slate-900 dark:text-on-surface tabular-nums ${
+          mono ? 'font-mono' : 'font-display'
+        }`}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function CopyFieldRow({
+  label,
+  value,
+  copied,
+  onCopy,
+}: {
+  label: string;
+  value?: string;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-slate-500 dark:text-outline shrink-0">{label}</span>
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-mono font-semibold text-slate-900 dark:text-on-surface truncate">
+          {value || '—'}
+        </span>
+        {value && (
+          <button
+            type="button"
+            onClick={onCopy}
+            className="shrink-0 text-slate-400 hover:text-[var(--brand-text)] cursor-pointer"
+            aria-label={`Copy ${label}`}
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

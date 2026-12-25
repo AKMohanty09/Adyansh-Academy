@@ -973,7 +973,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                               {p.courseName}
                             </p>
                             <p className="text-[11px] font-mono text-slate-500 dark:text-outline truncate">
-                              {p.orderCode} {p.utrReference ? `· UTR ${p.utrReference}` : ''} ·{' '}
+                              {p.orderCode} {p.utrReference ? `· Ref ${p.utrReference}` : ''} ·{' '}
                               {new Date(p.createdAt).toLocaleDateString('en-IN')}
                             </p>
                           </div>

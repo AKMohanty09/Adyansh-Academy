@@ -14,7 +14,6 @@ import {
   verifyAvatarSignature,
   verifyTelegramInitData,
   verifyToken,
-  verifyWebhookSignature,
 } from './server/security.ts';
 import {
   DEFAULT_ADMIN_AVATAR_URL,
@@ -41,7 +40,6 @@ import { normalizeTelegramSupportUrl, startGroupMessageScheduler } from './serve
 import { startAnnouncementScheduler } from './server/announcementScheduler.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
-import { activateVerifiedPaymentOrder, purgeExpiredReceiptFiles } from './server/upiPayments.ts';
 import {
   RAZORPAY_ORDER_ID_RE,
   RAZORPAY_PAYMENT_ID_RE,
@@ -60,10 +58,9 @@ import { registerRealtimeBroadcaster } from './server/realtime.ts';
 
 async function bootstrap() {
   await store.init();
-  // Hourly sweep to expire overdue course enrollments, delete expired scores, and purge expired temporary receipt files
+  // Hourly sweep to expire overdue course enrollments
   const expirySweep = setInterval(() => {
     store.purgeExpiredEnrollments();
-    purgeExpiredReceiptFiles();
     broadcast('student:updated', { reason: 'expiry_sweep' });
     broadcast('course:updated', { reason: 'expiry_sweep' });
   }, 60 * 60 * 1000);
@@ -119,12 +116,7 @@ async function bootstrap() {
   };
   registerRealtimeBroadcaster(broadcast);
 
-  // Route-scoped higher limit strictly for base64 UPI receipt screenshots & bank statements
-  const uploadJson = express.json({ limit: '25mb' });
-  app.use('/api/student/payments/:orderId/ocr-receipt', uploadJson);
-  app.use('/api/admin/payments/statements/upload', uploadJson);
-
-  // Capture exact raw body bytes for webhook HMAC signature verification (global strict 2 MB limit)
+  // Capture exact raw body bytes for Razorpay webhook HMAC signature verification (global strict 2 MB limit)
   app.use(
     express.json({
       limit: '2mb',
@@ -697,77 +689,6 @@ async function bootstrap() {
     await store.saveNow();
     logPaymentSecurityEvent('webhook_ignored_event', { eventName });
     res.json({ ok: true, ignoredEvent: eventName });
-  });
-
-  // ---- Signed Payment Verification Webhook (Legacy UPI, Idempotent) ----
-  app.post('/api/payments/webhook', async (req, res) => {
-    const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
-    if (!secret) {
-      res.status(503).json({ error: 'PAYMENT_WEBHOOK_SECRET is not configured on server.' });
-      return;
-    }
-    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || '';
-    const sig = req.headers['x-webhook-signature'];
-    if (typeof sig !== 'string' || !verifyWebhookSignature(rawBody, sig, secret)) {
-      res.status(401).json({ error: 'Invalid webhook signature.' });
-      return;
-    }
-    const parsed = z.object({
-      providerEventId: z.string().min(1),
-      orderCode: z.string().min(1),
-      amount: z.number().positive(),
-      utrReference: z.string().min(6),
-      status: z.enum(['verified', 'failed', 'VERIFIED', 'FAILED']),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid webhook payload.' });
-      return;
-    }
-    const db = store.read();
-    if (db.processedWebhookEvents.includes(parsed.data.providerEventId)) {
-      res.json({ ok: true, duplicate: true });
-      return;
-    }
-    const order = db.payments.find((p) => p.orderCode === parsed.data.orderCode);
-    if (order && order.paymentGateway === 'razorpay') {
-      res.status(400).json({ error: 'Razorpay orders cannot be verified through the legacy UPI webhook.' });
-      return;
-    }
-    if (order && isRefundOrLockedOrderStatus(order.status)) {
-      recordProcessedWebhookEvent(db, parsed.data.providerEventId);
-      await store.saveNow();
-      res.json({ ok: true, ignored: true });
-      return;
-    }
-    const canonical = parsed.data.status.toUpperCase() === 'VERIFIED' ? 'VERIFIED' : 'FAILED';
-    const expectedPaise = order ? toPaise(order.finalAmount ?? order.expectedAmount) : 0;
-    const receivedPaise = toPaise(parsed.data.amount);
-    if (order && expectedPaise > 0 && expectedPaise === receivedPaise) {
-      order.utrReference = parsed.data.utrReference.trim().toUpperCase();
-      order.updatedAt = new Date().toISOString();
-      if (canonical === 'VERIFIED') {
-        await activateVerifiedPaymentOrder({
-          order,
-          actorName: 'Payment Webhook',
-          matchMethod: 'exact_reference_amount',
-          note: `Webhook event ${parsed.data.providerEventId} verified exact amount & order code.`,
-          broadcast,
-        });
-      } else if (order.status !== 'VERIFIED') {
-        order.status = 'FAILED';
-        order.logs.push({
-          action: 'FAILED',
-          actor: 'Payment Provider',
-          note: `Event ${parsed.data.providerEventId} -> FAILED`,
-          at: new Date().toISOString(),
-        });
-        broadcast('payment:updated', { paymentId: order.id, status: order.status });
-        broadcast('notification:updated', { studentId: order.studentId });
-      }
-    }
-    recordProcessedWebhookEvent(db, parsed.data.providerEventId);
-    await store.saveNow();
-    res.json({ ok: true });
   });
 
   // Guarantee every successful mutation emits a targeted real-time event across all connected clients

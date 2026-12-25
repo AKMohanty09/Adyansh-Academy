@@ -6,10 +6,13 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Landmark,
   Loader2,
   Lock,
   ShieldCheck,
+  Smartphone,
   Tag,
+  Wallet,
   X,
 } from 'lucide-react';
 import { studentApi } from '../../lib/api';
@@ -90,6 +93,14 @@ function formatInr(amount: number): string {
     : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function resolveHttpsLogoUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  // Relative or data URLs can stall or leave a blank white header inside Razorpay's cross-origin iframe.
+  if (trimmed.startsWith('https://')) return trimmed;
+  return undefined;
+}
+
 export function CheckoutPage({
   brand,
   courseId,
@@ -117,6 +128,7 @@ export function CheckoutPage({
 
   // Payment processing state
   const [payBusy, setPayBusy] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const submitLockRef = useRef(false);
@@ -262,6 +274,7 @@ export function CheckoutPage({
       }
 
       let handlerSettled = false;
+      const safeLogoUrl = resolveHttpsLogoUrl(brand.logoUrl);
 
       const rzp = new window.Razorpay({
         key: created.razorpay.keyId,
@@ -269,18 +282,27 @@ export function CheckoutPage({
         currency: created.razorpay.currency,
         name: created.razorpay.name || brand.platformName,
         description: created.razorpay.description,
-        image: brand.logoUrl || undefined,
+        ...(safeLogoUrl ? { image: safeLogoUrl } : {}),
         order_id: created.razorpay.orderId,
         prefill: created.razorpay.prefill,
         notes: {
           orderCode: created.order.orderCode,
           courseId: course.id,
         },
+        retry: {
+          enabled: true,
+          max_count: 3,
+        },
         theme: {
           color: brand.brandColor || '#F5A623',
+          backdrop_color: 'rgba(2, 16, 26, 0.80)',
         },
         modal: {
+          confirm_close: true,
+          escape: true,
+          backdropclose: false,
           ondismiss: () => {
+            setModalOpen(false);
             if (handlerSettled) return;
             submitLockRef.current = false;
             setPayBusy(false);
@@ -298,9 +320,12 @@ export function CheckoutPage({
           razorpay_signature?: string;
         }) => {
           handlerSettled = true;
+          setModalOpen(false);
           // Never trust frontend checkout callback directly — verify HMAC & capture status on backend
           if (!response.razorpay_order_id || !response.razorpay_payment_id || !response.razorpay_signature) {
-            setCheckoutError('Payment could not be verified because gateway confirmation details were incomplete. Your course remains locked.');
+            setCheckoutError(
+              'Payment could not be verified because gateway confirmation details were incomplete. Your course remains locked.',
+            );
             setPayBusy(false);
             submitLockRef.current = false;
             return;
@@ -350,6 +375,7 @@ export function CheckoutPage({
 
       rzp.on('payment.failed', (failureResp: Record<string, any>) => {
         handlerSettled = true;
+        setModalOpen(false);
         const reason =
           failureResp?.error?.description ||
           failureResp?.error?.reason ||
@@ -366,8 +392,10 @@ export function CheckoutPage({
         onPaymentResolved(created.order.id, 'failed');
       });
 
+      setModalOpen(true);
       rzp.open();
     } catch (err) {
+      setModalOpen(false);
       setCheckoutError(err instanceof Error ? err.message : 'Unable to start payment. Please retry.');
       submitLockRef.current = false;
       setPayBusy(false);
@@ -393,7 +421,7 @@ export function CheckoutPage({
           <button
             type="button"
             onClick={() => onBackToCourse(courseId)}
-            className="h-10 px-4 rounded-[12px] border border-slate-300 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5"
+            className="h-10 px-4 rounded-[12px] border border-slate-300 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" /> Go Back
           </button>
@@ -420,7 +448,7 @@ export function CheckoutPage({
           <button
             type="button"
             onClick={() => onGoToCourse(course.id)}
-            className="w-full h-11 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-sm font-semibold inline-flex items-center justify-center gap-2"
+            className="w-full h-11 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             Go to Course
           </button>
@@ -430,24 +458,42 @@ export function CheckoutPage({
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 animate-surface-enter pb-10">
+    <div className="max-w-5xl mx-auto space-y-6 animate-surface-enter pb-12">
       {/* Top heading row */}
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-on-surface">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-slate-200 dark:border-outline-variant">
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => onBackToCourse(course.id)}
+            className="text-xs font-medium text-slate-500 dark:text-outline hover:text-[var(--brand-text)] inline-flex items-center gap-1.5 transition-colors cursor-pointer mb-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Course</span>
+          </button>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-on-surface">
             Checkout
           </h1>
-          <p className="text-xs text-slate-500 dark:text-outline mt-0.5 inline-flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Encrypted Razorpay Checkout · Instant course activation on confirmation</span>
+          <p className="text-xs text-slate-500 dark:text-outline inline-flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Secured by Razorpay · Instant course activation once payment is confirmed</span>
           </p>
         </div>
+        <p className="text-[11px] font-mono text-slate-500 dark:text-outline">
+          INR · Encrypted TLS
+        </p>
       </div>
 
-      {verifying && (
+      {modalOpen && (
         <div className="p-4 rounded-[14px] border border-[var(--brand-border)] bg-[var(--brand-soft)] flex items-center gap-3 text-sm font-medium text-[var(--brand-text)]">
           <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-          <span>Confirming payment signature &amp; activating your course securely...</span>
+          <span>Razorpay payment window is open. Complete your payment there and keep this page open.</span>
+        </div>
+      )}
+
+      {verifying && (
+        <div className="p-4 rounded-[14px] border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 flex items-center gap-3 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+          <span>Verifying payment capture directly with Razorpay and activating your course...</span>
         </div>
       )}
 
@@ -464,22 +510,28 @@ export function CheckoutPage({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Billing Details & Coupon */}
+        {/* Left Column: 01 Billing, 02 Coupon, 03 Payment Methods */}
         <div className="lg:col-span-7 space-y-5">
-          {/* A. Student Billing Details */}
-          <section className="p-5 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
-                1. Student Billing Details
-              </h2>
+          {/* 01. Student Billing Details */}
+          <section className="p-5 sm:p-6 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-mono text-xs font-bold text-[var(--brand-text)]">01</span>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                  Student Billing Details
+                </h2>
+              </div>
               <span className="text-[11px] font-mono text-slate-500 dark:text-outline">
-                Required for receipt
+                Used on receipt
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label htmlFor="billing-name" className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant">
+                <label
+                  htmlFor="billing-name"
+                  className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant"
+                >
                   Full Name *
                 </label>
                 <input
@@ -489,12 +541,15 @@ export function CheckoutPage({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Enter your full name"
-                  className="w-full h-10 px-3.5 text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                  className="w-full h-11 px-3.5 text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="billing-email" className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant">
+                <label
+                  htmlFor="billing-email"
+                  className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant"
+                >
                   Email Address *
                 </label>
                 <input
@@ -504,12 +559,15 @@ export function CheckoutPage({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full h-10 px-3.5 text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                  className="w-full h-11 px-3.5 text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="billing-mobile" className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant">
+                <label
+                  htmlFor="billing-mobile"
+                  className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant"
+                >
                   Mobile Number *
                 </label>
                 <input
@@ -519,19 +577,24 @@ export function CheckoutPage({
                   value={mobile}
                   onChange={(e) => setMobile(e.target.value)}
                   placeholder="+91 98765 43210"
-                  className="w-full h-10 px-3.5 font-mono text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                  className="w-full h-11 px-3.5 font-mono text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
               </div>
             </div>
           </section>
 
-          {/* C. Coupon Section */}
-          <section className="p-5 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
-            <div className="flex items-center gap-2">
-              <Tag className="w-4 h-4 text-[var(--brand-text)]" />
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
-                2. Apply Coupon
-              </h2>
+          {/* 02. Discount Coupon */}
+          <section className="p-5 sm:p-6 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-mono text-xs font-bold text-[var(--brand-text)]">02</span>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                  Discount Coupon
+                </h2>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-outline inline-flex items-center gap-1">
+                <Tag className="w-3 h-3" /> Optional
+              </span>
             </div>
 
             {appliedCode && bill.appliedCoupon ? (
@@ -550,7 +613,7 @@ export function CheckoutPage({
                   type="button"
                   disabled={couponBusy}
                   onClick={handleRemoveCoupon}
-                  className="shrink-0 h-8 px-2.5 rounded-[8px] border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-950"
+                  className="shrink-0 h-8 px-2.5 rounded-[8px] border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-950 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" /> Remove
                 </button>
@@ -564,12 +627,12 @@ export function CheckoutPage({
                     if (couponError) setCouponError('');
                   }}
                   placeholder="Enter coupon code"
-                  className="flex-1 h-10 px-3.5 font-mono uppercase text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
+                  className="flex-1 h-11 px-3.5 font-mono uppercase text-sm rounded-[11px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
                 <button
                   type="submit"
                   disabled={couponBusy || !couponInput.trim()}
-                  className="h-10 px-5 rounded-[11px] border border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)] text-xs font-bold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                  className="h-11 px-5 rounded-[11px] border border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)] text-xs font-bold hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
                   {couponBusy ? 'Checking...' : 'Apply Coupon'}
                 </button>
@@ -580,12 +643,43 @@ export function CheckoutPage({
               <p className="text-xs font-medium text-red-600 dark:text-red-400">{couponError}</p>
             )}
           </section>
+
+          {/* 03. Accepted Payment Methods */}
+          <section className="p-5 sm:p-6 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+            <div className="flex items-baseline gap-2.5">
+              <span className="font-mono text-xs font-bold text-[var(--brand-text)]">03</span>
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                Payment Method via Razorpay
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {[
+                { icon: Smartphone, label: 'UPI & QR' },
+                { icon: CreditCard, label: 'Cards' },
+                { icon: Landmark, label: 'Net Banking' },
+                { icon: Wallet, label: 'Wallets' },
+              ].map(({ icon: Icon, label }) => (
+                <div
+                  key={label}
+                  className="rounded-[11px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low px-3 py-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-on-surface-variant"
+                >
+                  <Icon className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
+                  <span className="truncate">{label}</span>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-outline leading-relaxed">
+              Clicking Pay opens Razorpay&apos;s secure checkout window where you can pick UPI (GPay, PhonePe, Paytm), debit/credit cards, net banking, or wallets. Your course unlocks automatically as soon as payment capture is verified by the server.
+            </p>
+          </section>
         </div>
 
-        {/* Right Column: B. Course Summary, D. Final Bill, E. Final Payment Button */}
+        {/* Right Column: Course Summary, Bill Breakdown, Pay Button */}
         <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-20">
-          {/* B. Course Summary */}
-          <section className="p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+          {/* Course Summary */}
+          <section className="p-5 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
               Course Summary
             </h2>
@@ -611,7 +705,9 @@ export function CheckoutPage({
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-outline inline-flex items-center gap-1">
                   <Clock className="w-3 h-3 shrink-0" />
-                  <span>{course.validityDays} {course.validityDays === 1 ? 'Day' : 'Days'} validity</span>
+                  <span>
+                    {course.validityDays} {course.validityDays === 1 ? 'Day' : 'Days'} validity
+                  </span>
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-outline">
                   {course.subjectCount} Subjects · {course.chapterCount} Chapters · {course.mcqSetCount} Test Sets
@@ -626,8 +722,8 @@ export function CheckoutPage({
             )}
           </section>
 
-          {/* D. Final Bill + E. Final Payment Button */}
-          <section className="p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+          {/* Order Bill Summary */}
+          <section className="p-5 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
               Order Bill Summary
             </h2>
@@ -657,11 +753,11 @@ export function CheckoutPage({
                 </div>
               )}
 
-              <div className="pt-3 border-t border-slate-200 dark:border-outline-variant flex items-center justify-between">
+              <div className="pt-3.5 border-t border-slate-200 dark:border-outline-variant flex items-center justify-between">
                 <span className="font-display font-bold text-slate-900 dark:text-on-surface">
                   Final Payable Amount
                 </span>
-                <span className="font-mono text-lg font-bold text-[var(--brand-text)] tabular-nums">
+                <span className="font-mono text-xl font-bold text-[var(--brand-text)] tabular-nums">
                   ₹{formatInr(bill.finalAmount)}
                 </span>
               </div>
@@ -683,7 +779,13 @@ export function CheckoutPage({
               {payBusy || verifying ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{verifying ? 'Verifying Payment...' : 'Opening Razorpay...'}</span>
+                  <span>
+                    {verifying
+                      ? 'Verifying Payment...'
+                      : modalOpen
+                        ? 'Awaiting Payment...'
+                        : 'Opening Razorpay...'}
+                  </span>
                 </>
               ) : bill.finalAmountPaise === 0 ? (
                 <>
@@ -698,9 +800,9 @@ export function CheckoutPage({
               )}
             </button>
 
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-outline">
+            <div className="pt-1 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-outline">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>UPI / QR · Cards · Net Banking · Wallets via Razorpay</span>
+              <span>Server-verified HMAC signature · No course unlock without capture</span>
             </div>
           </section>
         </div>

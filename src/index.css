@@ -164,6 +164,18 @@ h4,
   outline-offset: 2px;
 }
 
+/* Isolate Razorpay Standard Checkout iframe from app dark-mode color-scheme inheritance */
+.razorpay-container {
+  color-scheme: light !important;
+  z-index: 2147483000 !important;
+}
+
+.razorpay-container > iframe.razorpay-checkout-frame {
+  color-scheme: light !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
 @keyframes podiumRise {
   0% {
     opacity: 0;

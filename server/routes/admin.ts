@@ -66,18 +66,10 @@ import {
   isRefundPaymentStatus,
   isVerifiedPaymentStatus,
   normalizePaymentStatus,
-  reconcileBankTransactions,
 } from '../../src/utils/upiReconciliation.ts';
 import {
   activateVerifiedPaymentOrder,
-  detectStatementType,
-  MAX_STATEMENT_BYTES,
   notifyStudentPaymentEvent,
-  parseBankStatementFile,
-  parseDataUrlOrBase64,
-  readPrivateReceipt,
-  savePrivateStatement,
-  sha256Hex,
 } from '../upiPayments.ts';
 import type {
   Announcement,
@@ -2090,7 +2082,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ ok: true, sentToTelegram: sentLive });
   });
 
-  // ---- Payments Management (UPI Verification, Bank Statements, Manual Review, Refunds & Audit) ----
+  // ---- Payments Management (Razorpay Verification, Manual Review, Refunds & Audit) ----
   router.get('/payments', (_req, res) => {
     const db = store.read();
     const payments = [...db.payments]
@@ -2106,10 +2098,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
           studentMobile: p.studentMobile || stu?.mobile || '',
           studentTelegramId: stu?.telegramId || '',
           courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course',
-          hasReceiptImage: Boolean(p.receiptStorageKey && !p.receiptDeletedAt),
-          matchedTransaction: p.matchedBankTransactionId
-            ? (db.bankTransactions || []).find((t) => t.id === p.matchedBankTransactionId) || null
-            : null,
         };
       });
 
@@ -2126,266 +2114,14 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       ).length,
       totalReceived: payments
         .filter((p) => p.status === 'VERIFIED')
-        .reduce((acc, p) => acc + Number(p.expectedAmount || 0), 0),
+        .reduce((acc, p) => acc + Number(p.finalAmount ?? p.expectedAmount ?? 0), 0),
     };
-
-    const bankTransactions = [...(db.bankTransactions || [])]
-      .sort((a, b) => String(b.importedAt).localeCompare(String(a.importedAt)));
 
     res.json({
       payments,
       overview,
-      bankTransactions,
-      upiConfig: {
-        upiId: db.settings.upiId || '',
-        upiMerchantName: db.settings.upiMerchantName || '',
-        upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
-      },
       razorpayStatus: getRazorpayConfigStatus(),
       taxRatePercent: Number(db.settings.taxRatePercent ?? 0),
-    });
-  });
-
-  // Protected private receipt image stream (admin only)
-  router.get('/payments/:id/receipt-image', (req, res) => {
-    const db = store.read();
-    const payment = db.payments.find((p) => p.id === req.params.id);
-    if (!payment || !payment.receiptStorageKey || payment.receiptDeletedAt) {
-      res.status(404).json({ error: 'Receipt image not found or expired.' });
-      return;
-    }
-    const buf = readPrivateReceipt(payment.receiptStorageKey);
-    if (!buf) {
-      res.status(404).json({ error: 'Receipt file is unavailable.' });
-      return;
-    }
-    res.setHeader('Content-Type', payment.receiptMimeType || 'image/jpeg');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(buf);
-  });
-
-  // Bank statement upload history & imported transactions
-  router.get('/payments/statements', (_req, res) => {
-    const db = store.read();
-    const statements = [...(db.bankStatements || [])].sort((a, b) =>
-      String(b.uploadedAt).localeCompare(String(a.uploadedAt)),
-    );
-    const transactions = [...(db.bankTransactions || [])].sort((a, b) =>
-      String(b.importedAt).localeCompare(String(a.importedAt)),
-    );
-    res.json({ statements, transactions });
-  });
-
-  // Admin bank statement upload — allowed ANY TIME with 3-level duplicate protection
-  router.post('/payments/statements/upload', async (req, res) => {
-    const parsed = z.object({
-      fileName: z.string().min(1).max(200),
-      fileDataUrl: z.string().min(10),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Please select a valid CSV, XLSX, or PDF bank statement file.' });
-      return;
-    }
-
-    const decoded = parseDataUrlOrBase64(parsed.data.fileDataUrl);
-    if (!decoded || decoded.buffer.length === 0) {
-      res.status(400).json({ error: 'Unable to decode uploaded bank statement.' });
-      return;
-    }
-    if (decoded.buffer.length > MAX_STATEMENT_BYTES) {
-      res.status(413).json({ error: 'Bank statement file must be 15 MB or smaller.' });
-      return;
-    }
-
-    const fileType = detectStatementType(decoded.buffer, parsed.data.fileName, decoded.declaredMime);
-    if (!fileType) {
-      res.status(400).json({ error: 'Unsupported file type. Upload a valid CSV, XLSX, or PDF bank statement.' });
-      return;
-    }
-
-    const db = store.read();
-    db.bankStatements = db.bankStatements || [];
-    db.bankTransactions = db.bankTransactions || [];
-
-    const fileHash = sha256Hex(decoded.buffer);
-    const nowIso = new Date().toISOString();
-    const statementId = uid('stmt');
-    const uploader = actor(req);
-
-    // Level 1: Statement-level SHA-256 deduplication
-    if (db.bankStatements.some((s) => s.fileHash === fileHash)) {
-      const dupRecord: UpiBankStatement = {
-        id: statementId,
-        fileName: parsed.data.fileName,
-        fileType,
-        fileHash: `${fileHash}_dup_${Date.now()}`,
-        fileSizeBytes: decoded.buffer.length,
-        uploadedBy: uploader,
-        uploadedAt: nowIso,
-        processingStatus: 'duplicate_skipped',
-        totalRowsParsed: 0,
-        newlyImportedCount: 0,
-        skippedDuplicateCount: 0,
-        matchedCount: 0,
-        reviewRequiredCount: 0,
-        unmatchedCount: 0,
-        errorDetail: 'Identical statement file was already uploaded earlier. Zero duplicate transactions processed.',
-      };
-      // Return existing match summary without inserting duplicate hash record
-      res.json({
-        duplicateStatement: true,
-        statement: dupRecord,
-        summary: {
-          totalRowsParsed: 0,
-          newlyImported: 0,
-          skippedDuplicateTransactions: 0,
-          skippedDebits: 0,
-          matchedCount: 0,
-          reviewRequiredCount: 0,
-          unmatchedCount: 0,
-          autoActivatedOrders: [],
-        },
-        message: 'This exact bank statement has already been processed. Already imported transactions were skipped safely.',
-      });
-      return;
-    }
-
-    let parsedRowsResult;
-    try {
-      parsedRowsResult = await parseBankStatementFile({
-        buffer: decoded.buffer,
-        fileType,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed parsing bank statement file.';
-      res.status(400).json({ error: `Could not parse statement: ${message}` });
-      return;
-    }
-
-    const storedStmt = savePrivateStatement(fileType, fileHash, decoded.buffer);
-    const existingStatementHashes = new Set(db.bankStatements.map((s) => s.fileHash));
-    const existingTxFingerprints = new Set(db.bankTransactions.map((t) => t.transactionFingerprint));
-    const existingTxUtrs = new Set(db.bankTransactions.map((t) => t.utrReference).filter(Boolean));
-
-    const recon = reconcileBankTransactions({
-      statementId,
-      statementHash: fileHash,
-      incomingRows: parsedRowsResult.rows,
-      existingStatementHashes,
-      existingTxFingerprints,
-      existingTxUtrs,
-      orders: db.payments,
-      makeId: () => uid('btx'),
-      nowIso,
-    });
-
-    // Save newly imported non-duplicate credit transactions (Level 2 enforced)
-    for (const tx of recon.importedTransactions) {
-      db.bankTransactions.unshift(tx);
-    }
-
-    const autoActivatedOrders: string[] = [];
-    for (const act of recon.actions) {
-      if (act.action === 'matched' && act.orderId) {
-        const order = db.payments.find((p) => p.id === act.orderId);
-        if (!order || isVerifiedPaymentStatus(order.status)) continue;
-        if (act.bankTransaction.utrReference && !order.utrReference) {
-          order.utrReference = act.bankTransaction.utrReference;
-        }
-        const activated = await activateVerifiedPaymentOrder({
-          order,
-          actorName: `Bank Statement (${uploader})`,
-          matchMethod: act.matchMethod,
-          bankTransactionId: act.bankTransaction.id,
-          note: act.reason,
-          broadcast,
-        });
-        if (!activated.alreadyVerified) {
-          autoActivatedOrders.push(order.orderCode);
-        }
-      } else if (act.action === 'review_required' && act.orderId) {
-        const order = db.payments.find((p) => p.id === act.orderId);
-        if (!order || isVerifiedPaymentStatus(order.status)) continue;
-        order.status = 'REVIEW_REQUIRED';
-        order.reviewReason = act.reason || 'Ambiguous bank credit requires manual admin review.';
-        order.updatedAt = nowIso;
-        order.logs.push({
-          id: uid('plog'),
-          action: 'REVIEW_REQUIRED',
-          actor: `Bank Statement (${uploader})`,
-          note: order.reviewReason,
-          reason: order.reviewReason,
-          metadata: { bankTransactionId: act.bankTransaction.id },
-          at: nowIso,
-        });
-        const course = db.courses.find((c) => c.id === order.courseId);
-        await notifyStudentPaymentEvent({
-          studentId: order.studentId,
-          type: 'payment_review_required',
-          title: `Payment Under Manual Review · ${course?.name || 'Course'}`,
-          body: `Order ${order.orderCode} is under manual verification with our accounts team. No further payment is needed.`,
-          telegramHtml:
-            `🔎 <b>Payment Under Manual Review</b>\n` +
-            `Order: <code>${escapeTelegramHtml(order.orderCode)}</code>\n` +
-            `Our team is reviewing your bank transaction manually. Please do not make another payment.`,
-        });
-      }
-    }
-
-    const statement: UpiBankStatement = {
-      id: statementId,
-      fileName: parsed.data.fileName,
-      fileType,
-      fileHash,
-      fileSizeBytes: decoded.buffer.length,
-      storageKey: storedStmt.storageKey,
-      uploadedBy: uploader,
-      uploadedAt: nowIso,
-      processingStatus:
-        parsedRowsResult.rows.length === 0
-          ? 'partial'
-          : recon.summary.reviewRequiredCount > 0
-            ? 'partial'
-            : 'completed',
-      totalRowsParsed: recon.summary.totalRowsParsed,
-      newlyImportedCount: recon.summary.newlyImported,
-      skippedDuplicateCount: recon.summary.skippedDuplicateTransactions,
-      matchedCount: recon.summary.matchedCount,
-      reviewRequiredCount: recon.summary.reviewRequiredCount,
-      unmatchedCount: recon.summary.unmatchedCount,
-      errorDetail:
-        parsedRowsResult.rows.length === 0
-          ? 'No incoming credit transactions were detected in this statement.'
-          : undefined,
-    };
-    db.bankStatements.unshift(statement);
-
-    store.addAudit(
-      uploader,
-      'Bank Statement Processed',
-      'bank_statement',
-      statement.id,
-      `${statement.fileName}: ${statement.newlyImportedCount} imported, ${statement.skippedDuplicateCount} duplicates skipped, ${statement.matchedCount} auto-verified, ${statement.reviewRequiredCount} review required, ${statement.unmatchedCount} unmatched.`,
-    );
-
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed saving bank statement results.' });
-      return;
-    }
-
-    broadcast('payment:updated', { statementId: statement.id, matchedCount: statement.matchedCount });
-    res.json({
-      duplicateStatement: false,
-      statement,
-      summary: {
-        ...recon.summary,
-        skippedDebits: parsedRowsResult.skippedDebits,
-        parserUsed: parsedRowsResult.parserUsed,
-        autoActivatedOrders,
-      },
-      message: `Processed ${statement.fileName}: ${statement.matchedCount} matched & activated, ${statement.skippedDuplicateCount} duplicates skipped.`,
     });
   });
 
@@ -2430,7 +2166,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       ]),
       notes: z.string().max(600).default(''),
       reason: z.string().max(600).optional(),
-      bankTransactionId: z.string().optional(),
       refundReference: z.string().max(100).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
@@ -2473,7 +2208,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const nowIso = new Date().toISOString();
     const course = db.courses.find((c) => c.id === payment.courseId);
 
-    // Optional manual linking to an unmatched/review bank credit transaction (allocation dedup enforced!)
+    // Manual decision verification (Razorpay orders still require a captured payment ID)
     if (targetStatus === 'VERIFIED') {
       const currentNorm = String(payment.status || '').toUpperCase();
       if (
@@ -2490,31 +2225,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         });
         return;
       }
-      if (parsed.data.bankTransactionId) {
-        const btx = (db.bankTransactions || []).find((t) => t.id === parsed.data.bankTransactionId);
-        if (!btx) {
-          res.status(404).json({ error: 'Selected bank transaction not found.' });
-          return;
-        }
-        if (btx.matchedPaymentOrderId && btx.matchedPaymentOrderId !== payment.id) {
-          res.status(409).json({ error: 'This bank credit is already allocated to another order.' });
-          return;
-        }
-        btx.matchStatus = 'matched';
-        btx.matchedPaymentOrderId = payment.id;
-        btx.matchMethod = 'manual_review';
-        btx.reviewReason = decisionReason;
-        if (btx.utrReference && !payment.utrReference) {
-          payment.utrReference = btx.utrReference;
-        }
-      }
 
       payment.reviewerNotes = decisionReason;
       const out = await activateVerifiedPaymentOrder({
         order: payment,
         actorName: adminName,
         matchMethod: 'manual_review',
-        bankTransactionId: parsed.data.bankTransactionId,
         note: decisionReason,
         broadcast,
       });
@@ -2637,8 +2353,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       telegramId: student.telegramId,
       courseName: course.name,
       enrollmentSource: 'payment',
-      amountPaidInr: payment.expectedAmount,
-      utrReference: payment.utrReference || undefined,
+      amountPaidInr: payment.finalAmount ?? payment.expectedAmount,
+      utrReference: payment.razorpayPaymentId || payment.utrReference || undefined,
       paymentStatus: payment.status.replace('_', ' '),
       grantedAtIso: enr?.grantedAt || payment.createdAt,
       expiresAtIso: enr?.expiresAt || new Date(Date.now() + course.validityDays * 86_400_000).toISOString(),
@@ -2679,8 +2395,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       telegramId: student.telegramId,
       courseName: course.name,
       enrollmentSource: enr.source,
-      amountPaidInr: payment?.expectedAmount ?? (enr.source === 'payment' ? course.priceInr : 0),
-      utrReference: payment?.utrReference || undefined,
+      amountPaidInr: payment?.finalAmount ?? payment?.expectedAmount ?? (enr.source === 'payment' ? course.priceInr : 0),
+      utrReference: payment?.razorpayPaymentId || payment?.utrReference || undefined,
       paymentStatus: enr.status === 'active' ? 'Active' : enr.status,
       grantedAtIso: enr.grantedAt,
       expiresAtIso: enr.expiresAt,

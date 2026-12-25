@@ -1621,8 +1621,20 @@ export function SettingsView({
               />
               <p className="text-[11px] text-slate-500 mt-1">Applied automatically on discounted course subtotal during checkout. Leave 0 if tax is not charged.</p>
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1 flex flex-col justify-center">
-              <p>Webhook endpoint: <span className="font-mono text-slate-900 dark:text-slate-200">/api/payments/razorpay/webhook</span></p>
+            <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1.5 flex flex-col justify-center">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Webhook endpoint:</span>
+                <span className="font-mono text-slate-900 dark:text-slate-200 break-all">
+                  {effectiveBaseUrl}/api/payments/razorpay/webhook
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyValue('rzp_webhook', `${effectiveBaseUrl}/api/payments/razorpay/webhook`)}
+                  className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline cursor-pointer"
+                >
+                  {copiedKey === 'rzp_webhook' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
               <p>Webhook secret: <span className="font-semibold">{razorpayStatus?.webhookSecretPresent ? 'Configured' : 'Not set'}</span></p>
             </div>
           </div>
@@ -1630,24 +1642,6 @@ export function SettingsView({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2"><label className="block text-xs font-medium mb-1">Customer Support Bot (Telegram Link or @username)</label><input value={settings.supportBotUrl || ''} onChange={(e) => setSettings({ ...settings, supportBotUrl: e.target.value })} placeholder="https://t.me/your_support_bot or @your_support_bot" className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
-          <div><label className="block text-xs font-medium mb-1">Legacy UPI ID (optional fallback)</label><input value={settings.upiId} onChange={(e) => setSettings({ ...settings, upiId: e.target.value })} placeholder="yourupi@bank" className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
-          <div><label className="block text-xs font-medium mb-1">Merchant Display Name</label><input value={settings.upiMerchantName} onChange={(e) => setSettings({ ...settings, upiMerchantName: e.target.value })} className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Payment Instructions</label>
-            <input value={settings.paymentInstructions} onChange={(e) => setSettings({ ...settings, paymentInstructions: e.target.value })} className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Receipt Image Retention (Days)</label>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={settings.upiReceiptRetentionDays ?? 30}
-              onChange={(e) => setSettings({ ...settings, upiReceiptRetentionDays: Math.min(365, Math.max(1, Number(e.target.value) || 30)) })}
-              className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
-            />
-            <p className="text-[11px] text-slate-500 mt-1">Uploaded receipt images are automatically purged from private storage after this window.</p>
-          </div>
           <div className="md:col-span-2 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-medium">Default MCQ Publish Telegram Alert Template</label>

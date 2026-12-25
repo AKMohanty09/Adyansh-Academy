@@ -35,7 +35,6 @@ import { McqLeaderboardView } from '../McqLeaderboardView';
 import { PracticeRoom } from './PracticeRoom';
 import { AutoMarqueeTitle } from './AutoMarqueeTitle';
 import { StoreCourseCard } from './StoreCourseCard';
-import { UpiCheckoutModal, type UpiCheckoutData } from './UpiCheckoutModal';
 import { StudentBottomNav } from './StudentBottomNav';
 import { CheckoutPage } from './CheckoutPage';
 import { PaymentStatusView } from './PaymentStatusView';
@@ -47,7 +46,6 @@ import { buildMiniAppPath, parseAppRoute } from '../../utils/appRoutes';
 import {
   getPaymentStatusMeta,
   normalizePaymentStatus,
-  UNDER_VERIFICATION_MESSAGE,
 } from '../../utils/upiReconciliation';
 import type { Chapter, Course, McqSet, PaymentOrder, PublicBrandInfo, Student, Subject } from '../../shared/types';
 
@@ -269,13 +267,7 @@ export function StudentMiniApp({
   const headerTitleTextRef = useRef<HTMLSpanElement | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
 
-  // Payment checkout & refund state
-  const [checkout, setCheckout] = useState<UpiCheckoutData | null>(null);
-  const [paymentMeta, setPaymentMeta] = useState<{
-    upiId: string;
-    upiMerchantName: string;
-    instructions: string;
-  }>({ upiId: '', upiMerchantName: '', instructions: '' });
+  // Refund state
   const [refundOrder, setRefundOrder] = useState<OrderRecord | null>(null);
   const [refundReason, setRefundReason] = useState('');
   const [refundBusy, setRefundBusy] = useState(false);
@@ -311,12 +303,7 @@ export function StudentMiniApp({
       const [d, c, p] = await Promise.all([
         studentApi.get<typeof dashboard>('/api/student/dashboard'),
         studentApi.get<{ courses: CatalogCourse[] }>('/api/student/courses'),
-        studentApi.get<{
-          orders: OrderRecord[];
-          upiId?: string;
-          upiMerchantName?: string;
-          instructions?: string;
-        }>('/api/student/payments'),
+        studentApi.get<{ orders: OrderRecord[] }>('/api/student/payments'),
       ]);
       setDashboard(d);
       if (d?.avatarProxyUrl) {
@@ -324,11 +311,6 @@ export function StudentMiniApp({
       }
       setCatalog(c.courses);
       setOrders(p.orders);
-      setPaymentMeta({
-        upiId: p.upiId || '',
-        upiMerchantName: p.upiMerchantName || brand.platformName,
-        instructions: p.instructions || '',
-      });
     } finally {
       setCatalogLoading(false);
     }
@@ -405,7 +387,7 @@ export function StudentMiniApp({
     studentLoggedIn: Boolean(student),
     practiceActive: Boolean(activePracticeSetId),
     hasRefundModal: Boolean(refundOrder),
-    hasCheckoutModal: Boolean(checkout),
+    hasCheckoutModal: false,
     hasLeaderboard: Boolean(activeLeaderboardSetId),
     hasContentBack: hasMiniAppContentBack,
     tab,
@@ -584,41 +566,6 @@ export function StudentMiniApp({
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const openExistingOrderCheckout = (o: OrderRecord) => {
-    setCheckout({
-      order: {
-        id: o.id,
-        orderCode: o.orderCode,
-        paymentReference: o.paymentReference || o.orderCode,
-        studentId: student.id,
-        studentMobile: o.studentMobile || student.mobile || '',
-        courseId: o.courseId,
-        expectedAmount: o.expectedAmount,
-        status: normalizePaymentStatus(o.status),
-        utrReference: o.utrReference || '',
-        screenshotUrl: o.screenshotUrl || '',
-        reviewerNotes: o.reviewerNotes || '',
-        createdAt: o.createdAt,
-        updatedAt: o.updatedAt || o.createdAt,
-        logs: o.logs || [],
-        paymentMethod: o.paymentMethod,
-        ocrData: o.ocrData,
-        paidDate: o.paidDate,
-        paidTime: o.paidTime,
-        displayedStatus: o.displayedStatus,
-        payerUpiId: o.payerUpiId,
-        upiAppName: o.upiAppName,
-      },
-      courseName: o.courseName,
-      upiId: paymentMeta.upiId,
-      upiMerchantName: paymentMeta.upiMerchantName || brand.platformName,
-      upiUri: o.upiUri || '',
-      qrDataUrl: o.qrDataUrl || '',
-      instructions: paymentMeta.instructions,
-      defaultMobile: student.mobile || '',
-    });
-  };
-
   const submitRefundRequest = async (e: FormEvent) => {
     e.preventDefault();
     if (!refundOrder) return;
@@ -707,8 +654,6 @@ export function StudentMiniApp({
   miniAppBackCallbackRef.current = () => {
     if (miniAppBackAction === 'close_refund') {
       setRefundOrder(null);
-    } else if (miniAppBackAction === 'close_checkout') {
-      setCheckout(null);
     } else if (miniAppBackAction === 'close_leaderboard') {
       exitLeaderboard();
     } else if (miniAppBackAction === 'content_back') {
@@ -1512,10 +1457,6 @@ export function StudentMiniApp({
                     const isSent = Boolean(sentReceiptIds[o.id]);
                     const normStatus = normalizePaymentStatus(o.status);
                     const meta = getPaymentStatusMeta(normStatus);
-                    const canResume =
-                      normStatus === 'INITIATED' ||
-                      normStatus === 'WAITING_FOR_PAYMENT' ||
-                      normStatus === 'RECEIPT_RECEIVED';
                     const isVerified = normStatus === 'VERIFIED';
                     const isUnderVerification = normStatus === 'UNDER_VERIFICATION';
                     const toneClass =
@@ -1538,10 +1479,12 @@ export function StudentMiniApp({
                               <span className="font-mono text-xs text-slate-500 dark:text-outline">· {o.orderCode}</span>
                             </p>
                             <p className="text-slate-500 dark:text-outline font-mono break-all">
-                              {o.paymentGateway === 'razorpay'
-                                ? `Razorpay · ${o.razorpayPaymentId || o.razorpayOrderId || 'Pending confirmation'}`
-                                : `Ref: ${o.paymentReference || o.orderCode}${o.utrReference ? ` · UTR: ${o.utrReference}` : ' · UTR pending'}`}
-                              {o.couponCode ? ` · Coupon ${o.couponCode}` : ''}
+                              {o.paymentGateway === 'free'
+                                ? 'Free Enrollment'
+                                : o.paymentGateway === 'coupon_100'
+                                  ? `100% Discount${o.couponCode ? ` · ${o.couponCode}` : ''}`
+                                  : `Razorpay · ${o.razorpayPaymentId || o.razorpayOrderId || 'Pending confirmation'}`}
+                              {o.couponCode && o.paymentGateway !== 'coupon_100' ? ` · Coupon ${o.couponCode}` : ''}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-outline font-mono">
                               {o.paidDate ? `${o.paidDate}${o.paidTime ? ` ${o.paidTime}` : ''}` : o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
@@ -1572,15 +1515,6 @@ export function StudentMiniApp({
                                 {normStatus === 'FAILED' ? 'Retry Payment' : 'Check Status'}
                               </button>
                             )}
-                            {o.paymentGateway !== 'razorpay' && canResume && (
-                              <button
-                                type="button"
-                                onClick={() => openExistingOrderCheckout(o)}
-                                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] font-semibold transition-colors"
-                              >
-                                {normStatus === 'RECEIPT_RECEIVED' ? 'Review & Submit' : 'Resume / Upload Receipt'}
-                              </button>
-                            )}
                             {isVerified && (
                               <>
                                 <button
@@ -1609,7 +1543,7 @@ export function StudentMiniApp({
 
                         {isUnderVerification && (
                           <div className="p-3 rounded-[10px] border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/25 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
-                            {o.verificationMessage || UNDER_VERIFICATION_MESSAGE}
+                            {o.verificationMessage || 'Payment confirmation is pending from Razorpay. Your course will unlock automatically once capture is verified.'}
                           </div>
                         )}
                         {normStatus === 'REVIEW_REQUIRED' && o.reviewReason && (
@@ -1632,18 +1566,6 @@ export function StudentMiniApp({
           )
         )}
       </main>
-      )}
-
-      {/* UPI Checkout Modal (Pay Through UPI + Dynamic QR + Screenshot OCR + Under Verification) */}
-      {checkout && (
-        <UpiCheckoutModal
-          brand={brand}
-          checkout={checkout}
-          onClose={() => setCheckout(null)}
-          onSubmitted={async () => {
-            await loadAll();
-          }}
-        />
       )}
 
       {/* Refund Request Modal */}
