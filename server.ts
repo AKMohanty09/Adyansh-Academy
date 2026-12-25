@@ -23,6 +23,7 @@ import { appCache, invalidateCacheForAdminPath } from './server/cache.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
 import { backgroundQueue } from './server/jobQueue.ts';
 import { razorpayCircuitBreaker, telegramCircuitBreaker } from './server/resilience.ts';
+import { getImageFromDatabase, isValidMediaId } from './server/mediaStore.ts';
 import {
   DEFAULT_ADMIN_AVATAR_URL,
   buildAdminSessionCookie,
@@ -131,6 +132,9 @@ async function bootstrap() {
   app.use(securityHeadersMiddleware);
   app.use(requestTracingMiddleware);
   app.use(compressionMiddleware);
+
+  // Allow slightly larger base64 payload strictly on authenticated image upload route
+  app.use('/api/admin/media/upload', express.json({ limit: '3mb' }));
 
   // Capture exact raw body bytes for Razorpay webhook HMAC signature verification (global strict 2 MB limit)
   app.use(
@@ -507,6 +511,32 @@ async function bootstrap() {
   });
 
   // ---- Health Check (verify live URL reachability before registering webhooks) ----
+  // Public binary image endpoint backed exclusively by PostgreSQL `media_assets` table
+  app.get('/api/media/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    if (!isValidMediaId(id)) {
+      res.status(400).json({ error: 'Invalid image ID.' });
+      return;
+    }
+    const record = await getImageFromDatabase(id);
+    if (!record) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+    const etag = `"${record.sha256}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('Content-Type', record.mimeType);
+    res.setHeader('Content-Length', String(record.buffer.length));
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', etag);
+    res.end(record.buffer);
+  });
+
   app.get('/api/health', (req, res) => {
     const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
     const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';

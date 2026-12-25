@@ -13,7 +13,9 @@ export type AdminPermission =
   | 'announcements:write'
   | 'support:write'
   | 'settings:write'
-  | 'metrics:read';
+  | 'metrics:read'
+  | 'media:read'
+  | 'media:write';
 
 const ALL_PERMISSIONS: readonly AdminPermission[] = [
   'dashboard:read',
@@ -29,6 +31,8 @@ const ALL_PERMISSIONS: readonly AdminPermission[] = [
   'support:write',
   'settings:write',
   'metrics:read',
+  'media:read',
+  'media:write',
 ];
 
 const ROLE_PERMISSION_MAP: Record<string, readonly AdminPermission[]> = {
@@ -42,6 +46,8 @@ const ROLE_PERMISSION_MAP: Record<string, readonly AdminPermission[]> = {
     'communities:write',
     'announcements:write',
     'students:read',
+    'media:read',
+    'media:write',
   ],
   'finance viewer': [
     'dashboard:read',
@@ -49,6 +55,7 @@ const ROLE_PERMISSION_MAP: Record<string, readonly AdminPermission[]> = {
     'students:read',
     'courses:read',
     'metrics:read',
+    'media:read',
   ],
   'finance manager': [
     'dashboard:read',
@@ -58,6 +65,7 @@ const ROLE_PERMISSION_MAP: Record<string, readonly AdminPermission[]> = {
     'students:read',
     'courses:read',
     'metrics:read',
+    'media:read',
   ],
   'support agent': [
     'dashboard:read',
@@ -66,6 +74,8 @@ const ROLE_PERMISSION_MAP: Record<string, readonly AdminPermission[]> = {
     'payments:read',
     'courses:read',
     'announcements:write',
+    'media:read',
+    'media:write',
   ],
 };
 
@@ -83,6 +93,7 @@ export function inferAdminPermission(method: string, path: string): AdminPermiss
   const m = method.toUpperCase();
   const isRead = m === 'GET' || m === 'HEAD';
   if (path.startsWith('/metrics') || path.startsWith('/system')) return 'metrics:read';
+  if (path.startsWith('/media')) return isRead ? 'media:read' : 'media:write';
   if (path.startsWith('/dashboard') || path.startsWith('/analytics')) return 'dashboard:read';
   if (path.startsWith('/payments')) return isRead ? 'payments:read' : 'payments:decide';
   if (path.startsWith('/coupons')) return isRead ? 'payments:read' : 'coupons:write';

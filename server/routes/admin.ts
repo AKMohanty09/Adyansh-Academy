@@ -10,6 +10,13 @@ import { metricsCollector } from '../observability.ts';
 import { backgroundQueue } from '../jobQueue.ts';
 import { razorpayCircuitBreaker, telegramCircuitBreaker } from '../resilience.ts';
 import {
+  deleteImageFromDatabase,
+  isMediaApiUrl,
+  listMediaAssets,
+  persistDataUrlIfNeeded,
+  saveImageToDatabase,
+} from '../mediaStore.ts';
+import {
   applyTelegramCommunityConfig,
   buildStartTestReplyMarkup,
   createSingleUseInviteLink,
@@ -696,9 +703,10 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   const isSafeThumbnailUrl = (val?: string): boolean => {
     if (!val || !val.trim()) return true;
     const t = val.trim();
-    if (t.length > 500_000) return false;
+    if (isMediaApiUrl(t)) return true;
+    if (t.length > 2_500_000) return false;
     if (/^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(t)) return true;
-    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(t)) return true;
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(t)) return true;
     try {
       const parsed = new URL(t);
       return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -706,6 +714,75 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return false;
     }
   };
+
+  // ---- Database-Only Image Storage Endpoints (PostgreSQL media_assets) ----
+  router.post('/media/upload', async (req, res) => {
+    const schema = z.object({
+      dataUrl: z.string().min(32).max(2_400_000),
+      category: z
+        .enum([
+          'course_thumbnail',
+          'group_photo',
+          'group_message',
+          'announcement',
+          'brand_logo',
+          'avatar',
+          'general',
+        ])
+        .optional()
+        .default('general'),
+      filename: z.string().max(160).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid image upload payload.' });
+      return;
+    }
+    const result = await saveImageToDatabase({
+      dataUrl: parsed.data.dataUrl,
+      category: parsed.data.category,
+      originalFilename: parsed.data.filename,
+      uploadedBy: actor(req),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    if (!result.asset.deduplicated) {
+      store.addAudit(
+        actor(req),
+        'Image Uploaded',
+        'media',
+        result.asset.id,
+        `${result.asset.category} • ${result.asset.mimeType} • ${Math.round(result.asset.sizeBytes / 1024)} KB`,
+      );
+      store.save();
+    }
+    res.status(201).json({ ok: true, asset: result.asset, url: result.asset.url });
+  });
+
+  router.get('/media', async (req, res) => {
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : undefined;
+    const limitRaw = Number(req.query.limit);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 100;
+    const result = await listMediaAssets(category, limit);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ assets: result.assets });
+  });
+
+  router.delete('/media/:id', async (req, res) => {
+    const result = await deleteImageFromDatabase(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error || 'Unable to delete image.' });
+      return;
+    }
+    store.addAudit(actor(req), 'Image Deleted', 'media', req.params.id, 'Removed from database media_assets.');
+    store.save();
+    res.json({ ok: true });
+  });
 
   router.post('/courses', async (req, res) => {
     const schema = z.object({
@@ -745,6 +822,20 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Group profile image must be a valid https:// URL or PNG/JPEG/WebP upload.' });
       return;
     }
+    const persistedThumb = await persistDataUrlIfNeeded(parsed.data.thumbnailUrl, 'course_thumbnail', actor(req));
+    if (!persistedThumb.ok) {
+      res.status(persistedThumb.status).json({ error: persistedThumb.error });
+      return;
+    }
+    let persistedGroupPhoto = '';
+    if (parsed.data.groupSetup?.photoUrl) {
+      const gRes = await persistDataUrlIfNeeded(parsed.data.groupSetup.photoUrl, 'group_photo', actor(req));
+      if (!gRes.ok) {
+        res.status(gRes.status).json({ error: gRes.error });
+        return;
+      }
+      persistedGroupPhoto = gRes.url;
+    }
     const sellingPrice = parsed.data.isFree ? 0 : parsed.data.priceInr;
     const rawOriginalPrice =
       typeof parsed.data.originalPriceInr === 'number' && parsed.data.originalPriceInr > sellingPrice && !parsed.data.isFree
@@ -755,7 +846,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       id: uid('crs'),
       name: parsed.data.name,
       description: sanitizeCourseHtml(parsed.data.description),
-      thumbnailUrl: parsed.data.thumbnailUrl?.trim() || '',
+      thumbnailUrl: persistedThumb.url,
       isFree: parsed.data.isFree,
       priceInr: sellingPrice,
       originalPriceInr: rawOriginalPrice,
@@ -778,7 +869,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         groupName: (parsed.data.groupSetup.groupName || `${course.name} Official Group`).trim().slice(0, 128),
         telegramGroupId: '',
         description: (parsed.data.groupSetup.description || course.description || '').trim().slice(0, 255),
-        photoUrl: parsed.data.groupSetup.photoUrl?.trim() || undefined,
+        photoUrl: persistedGroupPhoto || undefined,
         welcomeMessage: parsed.data.groupSetup.welcomeMessage?.trim() || undefined,
         strictEnrollmentGuard: parsed.data.groupSetup.strictEnrollmentGuard,
         chatLocked: parsed.data.groupSetup.chatLocked,
@@ -845,6 +936,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Thumbnail must be a valid https:// URL or PNG/JPEG/WebP image.' });
       return;
     }
+    let nextCourseThumb: string | undefined;
+    if (parsed.data.thumbnailUrl !== undefined) {
+      const persistedThumb = await persistDataUrlIfNeeded(parsed.data.thumbnailUrl, 'course_thumbnail', actor(req));
+      if (!persistedThumb.ok) {
+        res.status(persistedThumb.status).json({ error: persistedThumb.error });
+        return;
+      }
+      nextCourseThumb = persistedThumb.url;
+    }
     const backup = { ...course };
     const {
       description: rawDesc,
@@ -856,7 +956,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     Object.assign(course, rest, { updatedAt: new Date().toISOString() });
     if (rawDesc !== undefined) course.description = sanitizeCourseHtml(rawDesc);
     if (parsed.data.startDate !== undefined) course.startDate = parsed.data.startDate.trim() || undefined;
-    if (parsed.data.thumbnailUrl !== undefined) course.thumbnailUrl = parsed.data.thumbnailUrl.trim();
+    if (nextCourseThumb !== undefined) course.thumbnailUrl = nextCourseThumb;
     if (rawHeading !== undefined) course.offerBannerHeading = rawHeading?.trim() || undefined;
     if (rawSubheading !== undefined) course.offerBannerSubheading = rawSubheading?.trim() || undefined;
     if (course.isFree) {
@@ -2627,10 +2727,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       createdAt: new Date().toISOString(),
     };
 
+    const persistedGroupPhoto = await persistDataUrlIfNeeded(parsed.data.photoUrl, 'group_photo', actor(req));
+    if (!persistedGroupPhoto.ok) {
+      res.status(persistedGroupPhoto.status).json({ error: persistedGroupPhoto.error });
+      return;
+    }
     comm.groupName = parsed.data.groupName.trim();
     comm.telegramGroupId = cleanGroupId;
     comm.description = parsed.data.description.trim();
-    comm.photoUrl = parsed.data.photoUrl?.trim() || undefined;
+    comm.photoUrl = persistedGroupPhoto.url || undefined;
     comm.inviteUrl = cleanInvite;
     comm.welcomeMessage = parsed.data.welcomeMessage?.trim() || undefined;
     comm.chatLocked = parsed.data.chatLocked;
@@ -2716,12 +2821,21 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(404).json({ error: 'Telegram group not found.' });
       return;
     }
-    const photoChanged = parsed.data.photoUrl !== undefined && parsed.data.photoUrl !== comm.photoUrl;
+    let nextCommPhoto: string | undefined;
+    if (parsed.data.photoUrl !== undefined && !parsed.data.removePhoto) {
+      const persistedGroupPhoto = await persistDataUrlIfNeeded(parsed.data.photoUrl, 'group_photo', actor(req));
+      if (!persistedGroupPhoto.ok) {
+        res.status(persistedGroupPhoto.status).json({ error: persistedGroupPhoto.error });
+        return;
+      }
+      nextCommPhoto = persistedGroupPhoto.url;
+    }
+    const photoChanged = nextCommPhoto !== undefined && nextCommPhoto !== comm.photoUrl;
     if (parsed.data.groupName !== undefined) comm.groupName = parsed.data.groupName.trim();
     if (parsed.data.telegramGroupId !== undefined) comm.telegramGroupId = parsed.data.telegramGroupId.trim();
     if (parsed.data.description !== undefined) comm.description = parsed.data.description.trim();
     if (parsed.data.removePhoto) comm.photoUrl = undefined;
-    else if (parsed.data.photoUrl !== undefined) comm.photoUrl = parsed.data.photoUrl.trim() || undefined;
+    else if (nextCommPhoto !== undefined) comm.photoUrl = nextCommPhoto || undefined;
     if (parsed.data.inviteUrl !== undefined) comm.inviteUrl = parsed.data.inviteUrl.trim() || undefined;
     if (parsed.data.welcomeMessage !== undefined) comm.welcomeMessage = parsed.data.welcomeMessage.trim() || undefined;
     if (parsed.data.chatLocked !== undefined) comm.chatLocked = parsed.data.chatLocked;
@@ -2903,6 +3017,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Image must be a valid https:// URL or PNG/JPEG/WebP upload.' });
       return;
     }
+    const persistedMsgImg = await persistDataUrlIfNeeded(cleanImage, 'group_message', actor(req));
+    if (!persistedMsgImg.ok) {
+      res.status(persistedMsgImg.status).json({ error: persistedMsgImg.error });
+      return;
+    }
+    const storedMsgImage = persistedMsgImg.url;
     const db = store.read();
     const comm = db.communities.find((c) => c.id === req.params.id);
     if (!comm || !comm.telegramGroupId?.trim()) {
@@ -2910,8 +3030,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     const useProtect = Boolean(parsed.data.protectContent || comm.protectContent);
-    const result = cleanImage
-      ? await sendTelegramPhoto(comm.telegramGroupId, cleanImage, cleanText || undefined, { protectContent: useProtect })
+    const result = storedMsgImage
+      ? await sendTelegramPhoto(comm.telegramGroupId, storedMsgImage, cleanText || undefined, { protectContent: useProtect })
       : await sendTelegramMessageWithId(comm.telegramGroupId, cleanText, undefined, { protectContent: useProtect })
           .then((r) => ({ ok: r.sent, messageId: r.messageId, detail: r.detail }));
 
@@ -2931,7 +3051,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       chatId: comm.telegramGroupId,
       chatTitle: comm.groupName,
       messageText: cleanText,
-      imageUrl: cleanImage || undefined,
+      imageUrl: storedMsgImage || undefined,
       protectContent: useProtect,
       pinMessage: parsed.data.pinMessage,
       scheduledAt: new Date().toISOString(),
@@ -3201,6 +3321,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Announcement image must be a valid https:// URL or PNG/JPEG/WebP upload.' });
       return;
     }
+    const persistedAnnImg = await persistDataUrlIfNeeded(cleanImage, 'announcement', actor(req));
+    if (!persistedAnnImg.ok) {
+      res.status(persistedAnnImg.status).json({ error: persistedAnnImg.error });
+      return;
+    }
 
     const db = store.read();
     const scope =
@@ -3250,7 +3375,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       id: uid('ann'),
       title: parsed.data.title.trim(),
       body: parsed.data.body.trim(),
-      imageUrl: cleanImage || undefined,
+      imageUrl: persistedAnnImg.url || undefined,
       targetType: 'bot_broadcast',
       recipientScope: scope,
       courseId: scope === 'course_students' ? parsed.data.courseId : undefined,
@@ -3827,13 +3952,19 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       const cleanedLogo = patchData.logoUrl.trim();
       if (
         cleanedLogo &&
+        !isMediaApiUrl(cleanedLogo) &&
         !/^https:\/\//i.test(cleanedLogo) &&
-        !/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(cleanedLogo)
+        !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cleanedLogo)
       ) {
-        res.status(400).json({ error: 'Logo must be a valid https:// image URL or uploaded PNG/JPG image.' });
+        res.status(400).json({ error: 'Logo must be a valid https:// image URL or uploaded PNG/JPG/WebP image.' });
         return;
       }
-      patchData.logoUrl = cleanedLogo;
+      const persistedLogo = await persistDataUrlIfNeeded(cleanedLogo, 'brand_logo', actor(req));
+      if (!persistedLogo.ok) {
+        res.status(persistedLogo.status).json({ error: persistedLogo.error });
+        return;
+      }
+      patchData.logoUrl = persistedLogo.url;
     }
     if (typeof patchData.miniAppUrl === 'string') {
       const cleaned = patchData.miniAppUrl.trim();
@@ -3920,6 +4051,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Image must be a valid https:// URL or PNG/JPEG/WebP upload.' });
       return;
     }
+    const persistedSchedImg = await persistDataUrlIfNeeded(cleanImage, 'group_message', actor(req));
+    if (!persistedSchedImg.ok) {
+      res.status(persistedSchedImg.status).json({ error: persistedSchedImg.error });
+      return;
+    }
     const scheduledMs = new Date(parsed.data.scheduledAt).getTime();
     if (!Number.isFinite(scheduledMs)) {
       res.status(400).json({ error: 'Please choose a valid schedule date and time.' });
@@ -3936,7 +4072,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       chatId: parsed.data.chatId.trim(),
       chatTitle: parsed.data.chatTitle?.trim() || matchedComm?.groupName || parsed.data.chatId.trim(),
       messageText: cleanText,
-      imageUrl: cleanImage || undefined,
+      imageUrl: persistedSchedImg.url || undefined,
       protectContent: Boolean(parsed.data.protectContent ?? matchedComm?.protectContent),
       pinMessage: Boolean(parsed.data.pinMessage),
       scheduledAt: new Date(scheduledMs).toISOString(),

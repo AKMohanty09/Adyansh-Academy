@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
+import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
 import { SUBJECT_ICONS, SubjectIcon } from '../SubjectIcon';
 import { McqLeaderboardView } from '../McqLeaderboardView';
@@ -55,31 +56,6 @@ const THUMBNAIL_PRESETS = [
 
 const THEME_INPUT_CLS =
   'w-full px-3 text-sm rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]';
-
-function resizeImageToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file.'));
-      img.onload = () => {
-        const maxW = 800;
-        const maxH = 600;
-        const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * ratio);
-        canvas.height = Math.round(img.height * ratio);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas unavailable.'));
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export function CoursesView({
   onOpenSetQuestions,
@@ -403,12 +379,19 @@ export function CoursesView({
 
   const handleThumbUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await resizeImageToDataUrl(file);
-      setCourseForm((f) => ({ ...f, thumbnailUrl: dataUrl }));
+      const uploaded = await uploadImageFileToDatabase(file, {
+        category: 'course_thumbnail',
+        maxWidth: 960,
+        maxHeight: 720,
+        quality: 0.82,
+      });
+      setCourseForm((f) => ({ ...f, thumbnailUrl: uploaded.url }));
+      toast.success('Course thumbnail saved to database.');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to load image.');
+      toast.error(err instanceof Error ? err.message : 'Unable to upload image to database.');
     }
   };
 
@@ -1046,10 +1029,16 @@ export function CoursesView({
                               e.target.value = '';
                               if (!file) return;
                               try {
-                                const url = await resizeImageToDataUrl(file);
-                                setCourseForm((f) => ({ ...f, groupPhotoUrl: url }));
+                                const uploaded = await uploadImageFileToDatabase(file, {
+                                  category: 'group_photo',
+                                  maxWidth: 512,
+                                  maxHeight: 512,
+                                  quality: 0.82,
+                                });
+                                setCourseForm((f) => ({ ...f, groupPhotoUrl: uploaded.url }));
+                                toast.success('Group photo saved to database.');
                               } catch (err) {
-                                toast.error(err instanceof Error ? err.message : 'Unable to load group image.');
+                                toast.error(err instanceof Error ? err.message : 'Unable to upload group image.');
                               }
                             }}
                           />

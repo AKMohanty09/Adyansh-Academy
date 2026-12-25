@@ -108,6 +108,10 @@ function getClient(): SupabaseClient | null {
   });
 }
 
+export function getSupabaseServiceClient(): SupabaseClient | null {
+  return getClient();
+}
+
 async function selectAll<T>(client: SupabaseClient, table: string): Promise<T[]> {
   const PAGE_SIZE = 1000;
   const rows: T[] = [];

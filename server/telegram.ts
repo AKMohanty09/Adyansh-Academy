@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { store, uid } from './store.ts';
 import { emitRealtimeEvent } from './realtime.ts';
+import { extractMediaIdFromUrl, getImageFromDatabase } from './mediaStore.ts';
 import {
   buildMainMenuKeyboard,
   buildSubmenuKeyboard,
@@ -213,12 +214,20 @@ export async function sendTelegramPhoto(
 
   try {
     const dataUrlMatch = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
+    const mediaId = !dataUrlMatch ? extractMediaIdFromUrl(trimmed) : null;
     let res: Response;
     if (dataUrlMatch) {
       const mimeType = dataUrlMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataUrlMatch[1].toLowerCase();
       const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
       const bytes = Buffer.from(dataUrlMatch[2], 'base64');
       res = await uploadMultipartPhoto(bytes, mimeType, `post.${ext}`);
+    } else if (mediaId) {
+      const stored = await getImageFromDatabase(mediaId);
+      if (!stored) {
+        return { ok: false, detail: 'Database image asset could not be found.' };
+      }
+      const ext = stored.mimeType === 'image/png' ? 'png' : stored.mimeType === 'image/webp' ? 'webp' : 'jpg';
+      res = await uploadMultipartPhoto(stored.buffer, stored.mimeType, `post.${ext}`);
     } else {
       const isRemoteHttp = /^https?:\/\//i.test(trimmed);
       const localAsset = !isRemoteHttp ? resolveLocalPhotoAsset(trimmed) : null;
@@ -611,10 +620,17 @@ export async function setTelegramChatPhoto(
     let mimeType = 'image/jpeg';
     let ext = 'jpg';
     const dataUrlMatch = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
+    const mediaId = !dataUrlMatch ? extractMediaIdFromUrl(trimmed) : null;
     if (dataUrlMatch) {
       mimeType = dataUrlMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataUrlMatch[1].toLowerCase();
       ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
       bytes = Buffer.from(dataUrlMatch[2], 'base64');
+    } else if (mediaId) {
+      const stored = await getImageFromDatabase(mediaId);
+      if (!stored) return { ok: false, detail: 'Group image was not found in the database.' };
+      bytes = stored.buffer;
+      mimeType = stored.mimeType;
+      ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
     } else if (/^https:\/\//i.test(trimmed)) {
       const imgRes = await fetch(trimmed);
       if (!imgRes.ok) return { ok: false, detail: 'Could not download group image URL.' };

@@ -863,6 +863,34 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_student_status
 CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created
   ON admin_audit_logs (created_at DESC);
 
+-- ============================================================
+-- DATABASE-ONLY IMAGE STORAGE (media_assets)
+-- Stores all uploaded images directly in PostgreSQL (PNG/JPEG/WebP only).
+-- Safe to run repeatedly; never drops tables or deletes data.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS media_assets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  category TEXT NOT NULL CHECK (category IN (
+    'course_thumbnail', 'group_photo', 'group_message', 'announcement', 'brand_logo', 'avatar', 'general'
+  )),
+  mime_type TEXT NOT NULL CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/webp')),
+  original_filename TEXT,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 2000000),
+  data_base64 TEXT NOT NULL,
+  sha256 TEXT,
+  uploaded_by TEXT NOT NULL DEFAULT 'Admin',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_assets_category_created
+  ON media_assets (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_assets_sha256
+  ON media_assets (sha256)
+  WHERE sha256 IS NOT NULL;
+
+ALTER TABLE media_assets ENABLE ROW LEVEL SECURITY;
+GRANT ALL PRIVILEGES ON TABLE media_assets TO service_role;
+
 -- Immediately refresh Supabase PostgREST API schema cache
 NOTIFY pgrst, 'reload schema';
 

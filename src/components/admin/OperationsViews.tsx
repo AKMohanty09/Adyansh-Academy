@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
+import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import type {
   AdminAuditLog,
   Announcement,
@@ -49,37 +50,6 @@ interface AdminStudentRow extends Student {
 function toLocalDatetimeValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function resizeAnnouncementImageToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image format. Please choose PNG, JPG, or WebP.'));
-      img.onload = () => {
-        const maxSide = 1024;
-        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round((img.width || 800) * scale));
-        canvas.height = Math.max(1, Math.round((img.height || 600) * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas unavailable in this browser.'));
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        let output = canvas.toDataURL('image/jpeg', 0.82);
-        if (output.length > 450_000) {
-          output = canvas.toDataURL('image/jpeg', 0.62);
-        }
-        if (output.length > 480_000) {
-          return reject(new Error('Image is still too large after compression. Choose a smaller image.'));
-        }
-        resolve(output);
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 // ---- Announcements & Bot Notifications ----
@@ -149,11 +119,16 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
       return;
     }
     try {
-      const resized = await resizeAnnouncementImageToDataUrl(file);
-      setImageUrl(resized);
-      toast.success('Image attached to announcement.');
+      const uploaded = await uploadImageFileToDatabase(file, {
+        category: 'announcement',
+        maxWidth: 1024,
+        maxHeight: 1024,
+        quality: 0.82,
+      });
+      setImageUrl(uploaded.url);
+      toast.success('Image saved to database & attached to announcement.');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to process image.');
+      toast.error(err instanceof Error ? err.message : 'Unable to upload image to database.');
     }
   };
 
@@ -969,47 +944,26 @@ export function SettingsView({
     });
   };
 
-  const handleLogoFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !settings) return;
     if (!file.type.startsWith('image/')) {
-      toast.error('Please select a PNG, JPG, SVG, or WebP image file for your logo.');
+      toast.error('Please select a PNG, JPG, or WebP image file for your logo.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 256;
-        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round((img.width || 128) * scale));
-        const h = Math.max(1, Math.round((img.height || 128) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          toast.error('Unable to process logo image in this browser.');
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        const pngDataUrl = canvas.toDataURL('image/png');
-        if (pngDataUrl.length > 440000) {
-          toast.error('Compressed logo is still too large. Please use a simpler square logo image.');
-          return;
-        }
-        setSettings((prev) => (prev ? { ...prev, logoUrl: pngDataUrl } : prev));
-        toast.info('Logo loaded — click "Save Platform Settings" below to apply everywhere.');
-      };
-      img.onerror = () => {
-        toast.error('Could not read the selected image file.');
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
+    try {
+      const uploaded = await uploadImageFileToDatabase(file, {
+        category: 'brand_logo',
+        maxWidth: 256,
+        maxHeight: 256,
+        outputMime: 'image/png', // keeps transparency and ensures crisp PDF logo embedding
+      });
+      setSettings((prev) => (prev ? { ...prev, logoUrl: uploaded.url } : prev));
+      toast.success('Logo saved to database — click "Save Platform Settings" below to apply everywhere.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to upload logo to database.');
+    }
   };
 
   const rotatePassword = async (e: FormEvent) => {
@@ -1303,9 +1257,15 @@ export function SettingsView({
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">Or paste HTTPS Image URL</label>
                 <input
-                  value={settings.logoUrl.startsWith('data:') ? '' : settings.logoUrl}
+                  value={settings.logoUrl.startsWith('data:') || settings.logoUrl.startsWith('/api/media/') ? '' : settings.logoUrl}
                   onChange={(e) => setSettings({ ...settings, logoUrl: e.target.value })}
-                  placeholder={settings.logoUrl.startsWith('data:') ? 'Uploaded image active (paste URL to replace)' : 'https://example.com/logo.png'}
+                  placeholder={
+                    settings.logoUrl.startsWith('/api/media/')
+                      ? 'Stored in database (paste URL to replace)'
+                      : settings.logoUrl.startsWith('data:')
+                        ? 'Uploaded image active (paste URL to replace)'
+                        : 'https://example.com/logo.png'
+                  }
                   className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                 />
               </div>

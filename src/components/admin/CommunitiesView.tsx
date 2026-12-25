@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
+import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
 import { GroupLiveQuizzesPage } from './GroupLiveQuizzesPage';
@@ -99,29 +100,6 @@ const EXPIRY_OPTIONS = [
   { value: 72, label: '3 days' },
   { value: 168, label: '7 days' },
 ] as const;
-
-function resizeImageToDataUrl(file: File, maxDim = 960, quality = 0.82): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file.'));
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas unavailable.'));
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function toDefaultLocalDatetime(): string {
   const dt = new Date(Date.now() + 15 * 60 * 1000);
@@ -443,13 +421,19 @@ export function CommunitiesView({
       return;
     }
     try {
-      const dataUrl = await resizeImageToDataUrl(file, target === 'message' ? 1024 : 512, 0.82);
-      if (target === 'setup') setSetupForm((p) => ({ ...p, photoUrl: dataUrl }));
-      else if (target === 'edit') setEditForm((p) => ({ ...p, photoUrl: dataUrl, removePhoto: false }));
-      else setMsgImage(dataUrl);
-      toast.info(target === 'message' ? 'Image attached.' : 'Group photo ready — save to apply on Telegram.');
+      const isMessage = target === 'message';
+      const uploaded = await uploadImageFileToDatabase(file, {
+        category: isMessage ? 'group_message' : 'group_photo',
+        maxWidth: isMessage ? 1024 : 512,
+        maxHeight: isMessage ? 1024 : 512,
+        quality: 0.82,
+      });
+      if (target === 'setup') setSetupForm((p) => ({ ...p, photoUrl: uploaded.url }));
+      else if (target === 'edit') setEditForm((p) => ({ ...p, photoUrl: uploaded.url, removePhoto: false }));
+      else setMsgImage(uploaded.url);
+      toast.success(isMessage ? 'Image saved to database & attached.' : 'Group photo saved to database — save to apply on Telegram.');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to process image.');
+      toast.error(err instanceof Error ? err.message : 'Unable to upload image to database.');
     }
   };
 

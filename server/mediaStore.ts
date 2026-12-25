@@ -1,0 +1,497 @@
+import crypto from 'node:crypto';
+import { getSupabaseServiceClient, isSupabaseConfigured } from './supabase.ts';
+
+export type MediaCategory =
+  | 'course_thumbnail'
+  | 'group_photo'
+  | 'group_message'
+  | 'announcement'
+  | 'brand_logo'
+  | 'avatar'
+  | 'general';
+
+export const ALLOWED_MEDIA_CATEGORIES: readonly MediaCategory[] = [
+  'course_thumbnail',
+  'group_photo',
+  'group_message',
+  'announcement',
+  'brand_logo',
+  'avatar',
+  'general',
+];
+
+export type AllowedImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export const MAX_IMAGE_BYTES = 1_500_000; // 1.5 MB decoded binary cap
+export const MEDIA_URL_PREFIX = '/api/media/';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MEDIA_PATH_RE = /^\/api\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+export interface StoredMediaMeta {
+  id: string;
+  url: string;
+  category: MediaCategory;
+  mimeType: AllowedImageMime;
+  originalFilename?: string;
+  sizeBytes: number;
+  sha256: string;
+  uploadedBy: string;
+  createdAt: string;
+  deduplicated?: boolean;
+}
+
+export interface StoredMediaRecord {
+  id: string;
+  mimeType: AllowedImageMime;
+  buffer: Buffer;
+  sizeBytes: number;
+  sha256: string;
+}
+
+// Bounded read cache so repeated <img> loads stay fast while PostgreSQL remains the sole source of truth.
+const MAX_CACHE_ENTRIES = 80;
+const CACHE_TTL_MS = 5 * 60_000;
+const mediaReadCache = new Map<string, { record: StoredMediaRecord; expiresAt: number }>();
+
+function cacheMedia(record: StoredMediaRecord): void {
+  if (mediaReadCache.has(record.id)) {
+    mediaReadCache.delete(record.id);
+  } else if (mediaReadCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = mediaReadCache.keys().next().value;
+    if (oldest !== undefined) mediaReadCache.delete(oldest);
+  }
+  mediaReadCache.set(record.id, { record, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+function getCachedMedia(id: string): StoredMediaRecord | null {
+  const entry = mediaReadCache.get(id);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    mediaReadCache.delete(id);
+    return null;
+  }
+  mediaReadCache.delete(id);
+  mediaReadCache.set(id, entry);
+  return entry.record;
+}
+
+export function clearMediaCache(id?: string): void {
+  if (id) mediaReadCache.delete(id.toLowerCase());
+  else mediaReadCache.clear();
+}
+
+export function isValidMediaId(id?: string | null): id is string {
+  return Boolean(id && UUID_RE.test(id.trim()));
+}
+
+export function isMediaApiUrl(url?: string | null): boolean {
+  return Boolean(url && MEDIA_PATH_RE.test(url.trim()));
+}
+
+export function extractMediaIdFromUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const direct = trimmed.match(MEDIA_PATH_RE);
+  if (direct) return direct[1].toLowerCase();
+  try {
+    const parsed = new URL(trimmed);
+    const match = parsed.pathname.match(MEDIA_PATH_RE);
+    return match ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeFilename(name?: string): string | undefined {
+  if (!name) return undefined;
+  const cleaned = name
+    .replace(/[\r\n\0\\\/]+/g, '_')
+    .replace(/\.{2,}/g, '_')
+    .replace(/[^a-zA-Z0-9._ -]/g, '')
+    .trim()
+    .slice(0, 120);
+  return cleaned || undefined;
+}
+
+export function normalizeMediaCategory(raw?: string): MediaCategory {
+  const c = (raw || 'general').trim().toLowerCase();
+  return (ALLOWED_MEDIA_CATEGORIES as readonly string[]).includes(c) ? (c as MediaCategory) : 'general';
+}
+
+/**
+ * Inspects binary magic bytes to prevent disguised non-image uploads (e.g. HTML/SVG/scripts).
+ */
+export function detectImageMimeFromMagicBytes(buf: Buffer): AllowedImageMime | null {
+  if (!buf || buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function parseImageDataUrl(dataUrl: string): {
+  ok: true;
+  buffer: Buffer;
+  mimeType: AllowedImageMime;
+  sha256: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  const trimmed = (dataUrl || '').trim();
+  const match = trimmed.match(DATA_IMAGE_RE);
+  if (!match) {
+    return {
+      ok: false,
+      error: 'Only PNG, JPEG, or WebP images are supported for database storage.',
+    };
+  }
+  const declaredMime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const base64Body = match[2].replace(/\s+/g, '');
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(base64Body, 'base64');
+  } catch {
+    return { ok: false, error: 'Invalid base64 image payload.' };
+  }
+  if (buffer.length === 0) {
+    return { ok: false, error: 'Uploaded image file is empty.' };
+  }
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    return { ok: false, error: `Image must be ${(MAX_IMAGE_BYTES / 1_000_000).toFixed(1)} MB or smaller.` };
+  }
+  const detectedMime = detectImageMimeFromMagicBytes(buffer);
+  if (!detectedMime) {
+    return {
+      ok: false,
+      error: 'Image file header could not be verified as a valid PNG, JPEG, or WebP image.',
+    };
+  }
+  if (detectedMime !== declaredMime) {
+    // Trust verified magic bytes over the client-declared MIME type
+    return {
+      ok: true,
+      buffer,
+      mimeType: detectedMime,
+      sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+    };
+  }
+  return {
+    ok: true,
+    buffer,
+    mimeType: detectedMime,
+    sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+  };
+}
+
+function isMissingMediaTableError(message: string): boolean {
+  return /media_assets/i.test(message) && /(does not exist|schema cache|could not find|42P01)/i.test(message);
+}
+
+/**
+ * Stores an image strictly inside the PostgreSQL `media_assets` table (deduplicated by SHA-256).
+ * Never writes images to disk or external storage services.
+ */
+export async function saveImageToDatabase(input: {
+  dataUrl: string;
+  category?: string;
+  originalFilename?: string;
+  uploadedBy?: string;
+}): Promise<{ ok: true; asset: StoredMediaMeta } | { ok: false; status: number; error: string }> {
+  const parsed = parseImageDataUrl(input.dataUrl);
+  if (!parsed.ok) {
+    return { ok: false, status: 400, error: parsed.error };
+  }
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Database image storage requires Supabase PostgreSQL to be configured.',
+    };
+  }
+  const client = getSupabaseServiceClient();
+  if (!client) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Supabase PostgreSQL client is unavailable.',
+    };
+  }
+
+  const category = normalizeMediaCategory(input.category);
+  const originalFilename = sanitizeFilename(input.originalFilename);
+  const uploadedBy = (input.uploadedBy || 'Admin').trim().slice(0, 80) || 'Admin';
+
+  try {
+    // Deduplicate identical images inside the database by SHA-256 hash
+    const { data: existing, error: lookupErr } = await client
+      .from('media_assets')
+      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
+      .eq('sha256', parsed.sha256)
+      .limit(1)
+      .maybeSingle();
+
+    if (lookupErr) {
+      if (isMissingMediaTableError(lookupErr.message)) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, status: 500, error: `Database lookup failed: ${lookupErr.message}` };
+    }
+
+    if (existing?.id) {
+      const id = String(existing.id).toLowerCase();
+      cacheMedia({
+        id,
+        mimeType: parsed.mimeType,
+        buffer: parsed.buffer,
+        sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
+        sha256: parsed.sha256,
+      });
+      return {
+        ok: true,
+        asset: {
+          id,
+          url: `${MEDIA_URL_PREFIX}${id}`,
+          category: normalizeMediaCategory(existing.category),
+          mimeType: (existing.mime_type || parsed.mimeType) as AllowedImageMime,
+          originalFilename: existing.original_filename || originalFilename,
+          sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
+          sha256: String(existing.sha256 || parsed.sha256),
+          uploadedBy: String(existing.uploaded_by || uploadedBy),
+          createdAt: String(existing.created_at || new Date().toISOString()),
+          deduplicated: true,
+        },
+      };
+    }
+
+    const id = crypto.randomUUID();
+    const nowIso = new Date().toISOString();
+    const { data: inserted, error: insertErr } = await client
+      .from('media_assets')
+      .insert({
+        id,
+        category,
+        mime_type: parsed.mimeType,
+        original_filename: originalFilename || null,
+        size_bytes: parsed.buffer.length,
+        data_base64: parsed.buffer.toString('base64'),
+        sha256: parsed.sha256,
+        uploaded_by: uploadedBy,
+        created_at: nowIso,
+      })
+      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
+      .single();
+
+    if (insertErr) {
+      if (isMissingMediaTableError(insertErr.message)) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, status: 500, error: `Failed to store image in database: ${insertErr.message}` };
+    }
+
+    const savedId = String(inserted?.id || id).toLowerCase();
+    cacheMedia({
+      id: savedId,
+      mimeType: parsed.mimeType,
+      buffer: parsed.buffer,
+      sizeBytes: parsed.buffer.length,
+      sha256: parsed.sha256,
+    });
+
+    return {
+      ok: true,
+      asset: {
+        id: savedId,
+        url: `${MEDIA_URL_PREFIX}${savedId}`,
+        category,
+        mimeType: parsed.mimeType,
+        originalFilename,
+        sizeBytes: parsed.buffer.length,
+        sha256: parsed.sha256,
+        uploadedBy,
+        createdAt: String(inserted?.created_at || nowIso),
+        deduplicated: false,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: err instanceof Error ? err.message : 'Unexpected database error storing image.',
+    };
+  }
+}
+
+export async function getImageFromDatabase(id: string): Promise<StoredMediaRecord | null> {
+  if (!isValidMediaId(id)) return null;
+  const normalizedId = id.trim().toLowerCase();
+  const cached = getCachedMedia(normalizedId);
+  if (cached) return cached;
+
+  if (!isSupabaseConfigured()) return null;
+  const client = getSupabaseServiceClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('media_assets')
+      .select('id, mime_type, data_base64, size_bytes, sha256')
+      .eq('id', normalizedId)
+      .maybeSingle();
+
+    if (error || !data || typeof data.data_base64 !== 'string') return null;
+
+    const buffer = Buffer.from(data.data_base64, 'base64');
+    const verifiedMime = detectImageMimeFromMagicBytes(buffer);
+    if (!verifiedMime || buffer.length === 0) return null;
+
+    const record: StoredMediaRecord = {
+      id: normalizedId,
+      mimeType: verifiedMime,
+      buffer,
+      sizeBytes: Number(data.size_bytes || buffer.length),
+      sha256: String(data.sha256 || crypto.createHash('sha256').update(buffer).digest('hex')),
+    };
+    cacheMedia(record);
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+export async function listMediaAssets(category?: string, limit = 100): Promise<{
+  ok: true;
+  assets: StoredMediaMeta[];
+} | { ok: false; status: number; error: string }> {
+  if (!isSupabaseConfigured()) {
+    return { ok: true, assets: [] };
+  }
+  const client = getSupabaseServiceClient();
+  if (!client) return { ok: false, status: 503, error: 'Supabase PostgreSQL client unavailable.' };
+
+  try {
+    let query = client
+      .from('media_assets')
+      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
+      .order('created_at', { ascending: false })
+      .limit(Math.max(1, Math.min(200, limit)));
+
+    if (category && (ALLOWED_MEDIA_CATEGORIES as readonly string[]).includes(category)) {
+      query = query.eq('category', category);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingMediaTableError(error.message)) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, status: 500, error: error.message };
+    }
+
+    const assets: StoredMediaMeta[] = (data || []).map((row) => ({
+      id: String(row.id).toLowerCase(),
+      url: `${MEDIA_URL_PREFIX}${String(row.id).toLowerCase()}`,
+      category: normalizeMediaCategory(row.category),
+      mimeType: row.mime_type as AllowedImageMime,
+      originalFilename: row.original_filename || undefined,
+      sizeBytes: Number(row.size_bytes || 0),
+      sha256: String(row.sha256 || ''),
+      uploadedBy: String(row.uploaded_by || 'Admin'),
+      createdAt: String(row.created_at || ''),
+    }));
+    return { ok: true, assets };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: err instanceof Error ? err.message : 'Failed to list database images.',
+    };
+  }
+}
+
+export async function deleteImageFromDatabase(id: string): Promise<{ ok: boolean; status: number; error?: string }> {
+  if (!isValidMediaId(id)) {
+    return { ok: false, status: 400, error: 'Invalid media ID.' };
+  }
+  const normalizedId = id.trim().toLowerCase();
+  if (!isSupabaseConfigured()) {
+    return { ok: false, status: 503, error: 'Supabase PostgreSQL is not configured.' };
+  }
+  const client = getSupabaseServiceClient();
+  if (!client) return { ok: false, status: 503, error: 'Supabase client unavailable.' };
+
+  try {
+    const { error } = await client.from('media_assets').delete().eq('id', normalizedId);
+    if (error) {
+      if (isMissingMediaTableError(error.message)) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, status: 500, error: error.message };
+    }
+    clearMediaCache(normalizedId);
+    return { ok: true, status: 200 };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: err instanceof Error ? err.message : 'Failed to delete image from database.',
+    };
+  }
+}
+
+/**
+ * Convenience helper for route handlers: if a caller submits a `data:image/...` URL directly,
+ * persist it strictly into PostgreSQL `media_assets` and return its `/api/media/<uuid>` URL.
+ * Non-data URLs (already `/api/media/...`, `/src/assets/...`, or `https://...`) pass through unchanged.
+ */
+export async function persistDataUrlIfNeeded(
+  rawUrl: string | undefined,
+  category: MediaCategory,
+  uploadedBy: string,
+): Promise<{ ok: true; url: string } | { ok: false; status: number; error: string }> {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return { ok: true, url: '' };
+  if (!/^data:/i.test(trimmed)) return { ok: true, url: trimmed };
+  const stored = await saveImageToDatabase({ dataUrl: trimmed, category, uploadedBy });
+  if (!stored.ok) return stored;
+  return { ok: true, url: stored.asset.url };
+}

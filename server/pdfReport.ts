@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { formatDurationClock } from '../src/utils/examEngine.ts';
 import type { CourseEnrollment, PaymentOrder, PlatformSettings } from '../src/shared/types.ts';
+import { extractMediaIdFromUrl, getImageFromDatabase } from './mediaStore.ts';
 
 export interface StudentPdfQuestionItem {
   order: number;
@@ -444,6 +445,13 @@ export function buildCourseActivationCaption(
 async function resolveLogoBuffer(logoUrl?: string): Promise<Buffer | null> {
   const raw = logoUrl?.trim();
   if (!raw) return null;
+  const mediaId = extractMediaIdFromUrl(raw);
+  if (mediaId) {
+    const stored = await getImageFromDatabase(mediaId);
+    if (!stored) return null;
+    if (stored.mimeType !== 'image/png' && stored.mimeType !== 'image/jpeg') return null;
+    return stored.buffer.length > 0 && stored.buffer.length <= 2 * 1024 * 1024 ? stored.buffer : null;
+  }
   const dataMatch = raw.match(/^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/i);
   if (dataMatch) {
     try {
