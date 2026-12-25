@@ -37,6 +37,7 @@ import { SlideToBuyButton } from './SlideToBuyButton';
 import { AutoMarqueeTitle } from './AutoMarqueeTitle';
 import { StoreCourseCard } from './StoreCourseCard';
 import { UpiCheckoutModal, type UpiCheckoutData } from './UpiCheckoutModal';
+import { StudentBottomNav } from './StudentBottomNav';
 import { computeExpiryVisuals } from '../../utils/expiry';
 import { resolveMiniAppBackAction, useHardwareBackNavigation } from '../../utils/backNavigation';
 import { toast } from '../../utils/toastStore';
@@ -661,7 +662,7 @@ export function StudentMiniApp({
   };
 
   return (
-    <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-20 md:pb-8'}`}>
+    <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
       {!activeLeaderboardSetId && (
         <header className="sticky top-0 z-30 h-16 px-4 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1597,25 +1598,13 @@ export function StudentMiniApp({
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar (hidden inside courses, course detail, MCQ exams, and leaderboard) */}
+      {/* Floating Mobile Bottom Dock (hidden inside courses, course detail, MCQ exams, and leaderboard) */}
       {!hideBottomNav && (
-        <nav aria-label="Student navigation" className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant grid grid-cols-3">
-          {navItems.map((n) => {
-            const Icon = n.icon;
-            const active = tab === n.id;
-            return (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => switchTab(n.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${active ? 'text-[var(--brand-text)]' : 'text-slate-500 dark:text-on-surface-variant'}`}
-              >
-                <Icon className="w-5 h-5" />
-                <span>{n.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <StudentBottomNav
+          activeTab={tab}
+          onSelect={switchTab}
+          enrolledCount={catalog.filter((c) => c.hasAccess).length}
+        />
       )}
     </div>
   );
