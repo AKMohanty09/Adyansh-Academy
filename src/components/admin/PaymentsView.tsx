@@ -629,16 +629,41 @@ export function PaymentsView({ refreshSignal }: { refreshSignal: number }) {
                           <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-surface-low/60">
                             <td className="px-4 py-3">
                               <p className="font-mono font-semibold text-slate-900 dark:text-on-surface">{p.orderCode}</p>
-                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">{p.paymentReference || p.orderCode}</p>
+                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">
+                                {p.razorpayOrderId || p.paymentReference || p.orderCode}
+                              </p>
+                              {p.paymentGateway === 'razorpay' && (
+                                <span className="inline-block mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                                  Razorpay
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-3">
-                              <p className="font-medium text-slate-900 dark:text-on-surface">{p.studentName}</p>
-                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">{p.studentMobile || p.studentTelegramId || '—'}</p>
+                              <p className="font-medium text-slate-900 dark:text-on-surface">{p.billingName || p.studentName}</p>
+                              <p className="font-mono text-[11px] text-slate-500 dark:text-outline">
+                                {p.billingEmail || p.billingMobile || p.studentMobile || p.studentTelegramId || '—'}
+                              </p>
                             </td>
-                            <td className="px-3 py-3 text-slate-700 dark:text-on-surface-variant">{p.courseName}</td>
-                            <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">₹{p.expectedAmount}</td>
+                            <td className="px-3 py-3 text-slate-700 dark:text-on-surface-variant">
+                              <p>{p.courseName}</p>
+                              {p.couponCode && (
+                                <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                                  Coupon {p.couponCode} (-₹{p.discountAmount || 0})
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">
+                              <p>₹{p.finalAmount ?? p.expectedAmount}</p>
+                              {typeof p.taxAmount === 'number' && p.taxAmount > 0 && (
+                                <p className="text-[10px] font-normal text-slate-500 dark:text-outline">
+                                  incl. ₹{p.taxAmount} tax
+                                </p>
+                              )}
+                            </td>
                             <td className="px-3 py-3">
-                              <p className="font-mono text-slate-800 dark:text-on-surface">{p.utrReference || 'Not submitted'}</p>
+                              <p className="font-mono text-slate-800 dark:text-on-surface">
+                                {p.razorpayPaymentId || p.utrReference || 'Not submitted'}
+                              </p>
                               <p className="text-[11px] text-slate-500 dark:text-outline inline-flex items-center gap-1">
                                 {p.hasReceiptImage && <><ImageIcon className="w-3 h-3" /> Receipt uploaded</>}
                                 {p.matchMethod ? ` · ${p.matchMethod.replace(/_/g, ' ')}` : ''}

@@ -4,6 +4,7 @@ import {
   Users,
   BookOpen,
   CreditCard,
+  Tag,
   MessageSquare,
   Megaphone,
   BarChart3,
@@ -32,6 +33,7 @@ export type AdminSection =
   | 'students'
   | 'courses'
   | 'payments'
+  | 'coupons'
   | 'communities'
   | 'announcements'
   | 'results'
@@ -45,6 +47,7 @@ export const ADMIN_NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: typ
   { id: 'students', label: 'Student Management', icon: Users },
   { id: 'courses', label: 'Course Management', icon: BookOpen },
   { id: 'payments', label: 'Payment Management', icon: CreditCard },
+  { id: 'coupons', label: 'Coupons & Discounts', icon: Tag },
   { id: 'communities', label: 'Telegram Groups', icon: MessageSquare },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
   { id: 'results', label: 'Results & Analytics', icon: BarChart3 },

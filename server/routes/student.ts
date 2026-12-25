@@ -37,7 +37,23 @@ import {
   readPrivateReceipt,
   savePrivateReceipt,
 } from '../upiPayments.ts';
-import type { PaletteStatus, PaymentOrder, TelegramCommunity } from '../../src/shared/types.ts';
+import {
+  activateRazorpayVerifiedOrder,
+  createRazorpayOrder,
+  fetchRazorpayOrderPayments,
+  fetchRazorpayPayment,
+  getPublicRazorpayKeyId,
+  isRazorpayConfigured,
+  verifyRazorpayCheckoutSignature,
+  verifyRazorpayPaymentMatchesOrder,
+} from '../razorpay.ts';
+import {
+  computeCheckoutBill,
+  normalizeCouponCode,
+  toPaise,
+  validateCouponForCourse,
+} from '../../src/utils/checkoutPricing.ts';
+import type { CourseEnrollment, PaletteStatus, PaymentOrder, TelegramCommunity } from '../../src/shared/types.ts';
 
 export function createStudentRouter(broadcast: (event: string, payload: unknown) => void) {
   const router = Router();
@@ -164,6 +180,15 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         courseId: p.courseId,
         courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course',
         expectedAmount: p.expectedAmount,
+        originalAmount: p.originalAmount,
+        discountAmount: p.discountAmount,
+        taxAmount: p.taxAmount,
+        couponCode: p.couponCode,
+        paymentGateway: p.paymentGateway,
+        razorpayOrderId: p.razorpayOrderId,
+        razorpayPaymentId: p.razorpayPaymentId,
+        enrollmentStatus: p.enrollmentStatus,
+        failureReason: p.failureReason,
         status: p.status,
         utrReference: p.utrReference,
         createdAt: p.createdAt,
@@ -713,10 +738,639 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     );
     res.json({
       orders,
+      razorpayConfigured: isRazorpayConfigured(),
       upiId: db.settings.upiId,
       upiMerchantName: db.settings.upiMerchantName || db.settings.platformName || 'Adyansh Academy',
       instructions: db.settings.paymentInstructions,
     });
+  });
+
+  // ---- Single-Page Razorpay Checkout & Coupon APIs ----
+  router.get('/checkout/:courseId', (req, res) => {
+    const studentId = getStudentId(req);
+    store.purgeExpiredEnrollments(studentId);
+    const db = store.read();
+    const student = db.students.find((s) => s.id === studentId)!;
+    const course = db.courses.find((c) => c.id === req.params.courseId && c.status === 'published');
+    if (!course) {
+      res.status(404).json({ error: 'Course not found or no longer available.' });
+      return;
+    }
+    const alreadyEnrolled = store.hasActiveEnrollment(studentId, course.id);
+    const courseSubjects = db.subjects.filter((s) => s.courseId === course.id);
+    const subjectIds = new Set(courseSubjects.map((s) => s.id));
+    const chapterCount = db.chapters.filter((ch) => subjectIds.has(ch.subjectId) && ch.isPublished).length;
+    const chapterIds = new Set(
+      db.chapters.filter((ch) => subjectIds.has(ch.subjectId) && ch.isPublished).map((ch) => ch.id),
+    );
+    const mcqSetCount = db.mcqSets.filter((m) => chapterIds.has(m.chapterId) && m.status === 'published').length;
+    const comm = db.communities.find((cm) => cm.courseId === course.id && cm.isEnabled);
+
+    const taxRatePercent = Number(db.settings.taxRatePercent || 0);
+    const bill = computeCheckoutBill({
+      coursePriceInr: course.isFree ? 0 : course.priceInr,
+      taxRatePercent,
+    });
+
+    res.json({
+      course: {
+        ...course,
+        subjectCount: courseSubjects.length,
+        chapterCount,
+        mcqSetCount,
+        hasCommunity: Boolean(comm),
+        communityName: comm?.groupName,
+      },
+      alreadyEnrolled,
+      billingPrefill: {
+        fullName: student.name || '',
+        email: student.email || '',
+        mobile: student.mobile || '',
+      },
+      bill,
+      gateway: {
+        razorpayConfigured: isRazorpayConfigured(),
+        keyId: isRazorpayConfigured() ? getPublicRazorpayKeyId() : '',
+        currency: 'INR',
+      },
+    });
+  });
+
+  router.post('/checkout/:courseId/quote', (req, res) => {
+    const parsed = z.object({ couponCode: z.string().optional().default('') }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid coupon request.' });
+      return;
+    }
+    const studentId = getStudentId(req);
+    const db = store.read();
+    const course = db.courses.find((c) => c.id === req.params.courseId && c.status === 'published');
+    if (!course) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    const taxRatePercent = Number(db.settings.taxRatePercent || 0);
+    const trimmed = normalizeCouponCode(parsed.data.couponCode);
+    if (!trimmed) {
+      res.json({
+        valid: true,
+        bill: computeCheckoutBill({ coursePriceInr: course.isFree ? 0 : course.priceInr, taxRatePercent }),
+      });
+      return;
+    }
+    const check = validateCouponForCourse({
+      code: trimmed,
+      course,
+      coupons: db.coupons || [],
+      studentId,
+      payments: db.payments,
+    });
+    if (!check.valid || !check.coupon) {
+      res.status(400).json({
+        valid: false,
+        error: check.error || 'Coupon is not valid for this order.',
+        bill: computeCheckoutBill({ coursePriceInr: course.isFree ? 0 : course.priceInr, taxRatePercent }),
+      });
+      return;
+    }
+    const bill = computeCheckoutBill({
+      coursePriceInr: course.isFree ? 0 : course.priceInr,
+      coupon: check.coupon,
+      taxRatePercent,
+    });
+    res.json({ valid: true, bill });
+  });
+
+  router.post('/checkout/:courseId/create-order', async (req, res) => {
+    const parsed = z
+      .object({
+        fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
+        email: z.string().trim().email('Enter a valid email address.').max(160),
+        mobile: z
+          .string()
+          .trim()
+          .regex(/^[0-9+\-\s()]{8,20}$/, 'Enter a valid mobile number.'),
+        couponCode: z.string().optional().default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please complete your billing details.' });
+      return;
+    }
+
+    const studentId = getStudentId(req);
+    store.purgeExpiredEnrollments(studentId);
+    const db = store.read();
+    const student = db.students.find((s) => s.id === studentId);
+    const course = db.courses.find((c) => c.id === req.params.courseId && c.status === 'published');
+    if (!student || !course) {
+      res.status(404).json({ error: 'Course not found or unavailable.' });
+      return;
+    }
+    if (store.hasActiveEnrollment(studentId, course.id)) {
+      res.status(409).json({
+        error: 'You are already enrolled in this course.',
+        alreadyEnrolled: true,
+      });
+      return;
+    }
+
+    // Re-validate coupon server-side
+    const taxRatePercent = Number(db.settings.taxRatePercent || 0);
+    let appliedCoupon = null;
+    const cleanedCoupon = normalizeCouponCode(parsed.data.couponCode);
+    if (cleanedCoupon) {
+      const check = validateCouponForCourse({
+        code: cleanedCoupon,
+        course,
+        coupons: db.coupons || [],
+        studentId,
+        payments: db.payments,
+      });
+      if (!check.valid || !check.coupon) {
+        res.status(400).json({ error: check.error || 'Applied coupon is no longer valid.' });
+        return;
+      }
+      appliedCoupon = check.coupon;
+    }
+
+    const bill = computeCheckoutBill({
+      coursePriceInr: course.isFree ? 0 : course.priceInr,
+      coupon: appliedCoupon,
+      taxRatePercent,
+    });
+
+    // Save student contact info for convenience on future checkouts
+    student.email = parsed.data.email;
+    if (!student.mobile || parsed.data.mobile.length >= 10) {
+      student.mobile = parsed.data.mobile;
+    }
+
+    const nowIso = new Date().toISOString();
+    const orderCode = `AA-${new Date().getFullYear()}-${String(Math.floor(10000 + Math.random() * 89999))}`;
+    const paymentReference = generatePaymentReference(orderCode);
+
+    // Handle 100%-discounted / free course enrollment server-side without hitting Razorpay
+    if (bill.finalAmountPaise === 0) {
+      const order: PaymentOrder = {
+        id: uid('pay'),
+        orderCode,
+        paymentReference,
+        studentId,
+        studentMobile: parsed.data.mobile,
+        billingName: parsed.data.fullName,
+        billingEmail: parsed.data.email,
+        billingMobile: parsed.data.mobile,
+        courseId: course.id,
+        originalAmount: bill.originalAmount,
+        discountAmount: bill.discountAmount,
+        taxRatePercent: bill.taxRatePercent,
+        taxAmount: bill.taxAmount,
+        finalAmount: 0,
+        expectedAmount: 0,
+        currency: 'INR',
+        couponId: appliedCoupon?.id,
+        couponCode: appliedCoupon?.code,
+        couponUsageRecorded: Boolean(appliedCoupon),
+        paymentGateway: course.isFree ? 'free' : 'razorpay',
+        paymentMethod: 'razorpay',
+        status: 'VERIFIED',
+        utrReference: appliedCoupon ? `COUPON-${appliedCoupon.code}` : 'FREE-ENROLLMENT',
+        razorpaySignatureVerified: true,
+        verificationTimestamp: nowIso,
+        enrollmentStatus: 'active',
+        verifiedBy: appliedCoupon ? 'Coupon Checkout' : 'Free Enrollment',
+        verifiedAt: nowIso,
+        reviewerNotes: '',
+        screenshotUrl: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        logs: [
+          {
+            id: uid('plog'),
+            action: 'VERIFIED',
+            actor: 'System',
+            note: appliedCoupon
+              ? `100% discount coupon ${appliedCoupon.code} verified. Course activated immediately.`
+              : 'Free course enrolled immediately.',
+            at: nowIso,
+          },
+        ],
+      };
+      if (appliedCoupon) {
+        appliedCoupon.usedCount = Number(appliedCoupon.usedCount || 0) + 1;
+        appliedCoupon.updatedAt = nowIso;
+      }
+      const expiresAt = new Date(Date.now() + (course.validityDays || 180) * 86_400_000).toISOString();
+      const enr: CourseEnrollment = {
+        id: uid('enr'),
+        studentId,
+        courseId: course.id,
+        source: course.isFree ? 'free' : 'payment',
+        paymentOrderId: order.id,
+        grantedAt: nowIso,
+        expiresAt,
+        status: 'active',
+      };
+      db.payments.unshift(order);
+      db.enrollments.push(enr);
+      const saved = await store.saveNow();
+      if (!saved.ok) {
+        db.payments = db.payments.filter((p) => p.id !== order.id);
+        db.enrollments = db.enrollments.filter((e) => e.id !== enr.id);
+        res.status(500).json({ error: saved.error || 'Failed to activate course.' });
+        return;
+      }
+      broadcast('payment:updated', { orderId: order.id, status: 'VERIFIED' });
+      broadcast('enrollment:granted', { studentId, courseId: course.id, orderId: order.id });
+      broadcast('course:updated', { courseId: course.id });
+      res.status(201).json({
+        freeActivated: true,
+        order: { ...order, courseName: course.name, courseThumbnailUrl: course.thumbnailUrl },
+        bill,
+      });
+      return;
+    }
+
+    if (!isRazorpayConfigured()) {
+      res.status(503).json({
+        error: 'Online payments are temporarily unavailable. Please configure Razorpay credentials on the server.',
+      });
+      return;
+    }
+
+    let rzpOrder;
+    try {
+      rzpOrder = await createRazorpayOrder({
+        amountPaise: bill.finalAmountPaise,
+        currency: 'INR',
+        receipt: orderCode,
+        notes: {
+          orderCode,
+          courseId: course.id,
+          courseName: course.name.slice(0, 60),
+          studentId,
+          couponCode: appliedCoupon?.code || '',
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to create Razorpay payment order. Please try again.',
+      });
+      return;
+    }
+
+    const order: PaymentOrder = {
+      id: uid('pay'),
+      orderCode,
+      paymentReference,
+      studentId,
+      studentMobile: parsed.data.mobile,
+      billingName: parsed.data.fullName,
+      billingEmail: parsed.data.email,
+      billingMobile: parsed.data.mobile,
+      courseId: course.id,
+      originalAmount: bill.originalAmount,
+      discountAmount: bill.discountAmount,
+      taxRatePercent: bill.taxRatePercent,
+      taxAmount: bill.taxAmount,
+      finalAmount: bill.finalAmount,
+      expectedAmount: bill.finalAmount,
+      currency: 'INR',
+      couponId: appliedCoupon?.id,
+      couponCode: appliedCoupon?.code,
+      couponUsageRecorded: false,
+      paymentGateway: 'razorpay',
+      paymentMethod: 'razorpay',
+      razorpayOrderId: rzpOrder.id,
+      razorpaySignatureVerified: false,
+      enrollmentStatus: 'pending',
+      status: 'WAITING_FOR_PAYMENT',
+      utrReference: '',
+      screenshotUrl: '',
+      reviewerNotes: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      logs: [
+        {
+          id: uid('plog'),
+          action: 'ORDER_CREATED',
+          actor: student.name,
+          note: `Razorpay order ${rzpOrder.id} created for ₹${bill.finalAmount}${appliedCoupon ? ` (coupon ${appliedCoupon.code} applied)` : ''}.`,
+          metadata: { razorpayOrderId: rzpOrder.id, amountPaise: bill.finalAmountPaise, couponCode: appliedCoupon?.code || null },
+          at: nowIso,
+        },
+      ],
+    };
+
+    db.payments.unshift(order);
+    const saved = await store.saveNow();
+    if (!saved.ok) {
+      db.payments = db.payments.filter((p) => p.id !== order.id);
+      res.status(500).json({ error: saved.error || 'Could not record payment order.' });
+      return;
+    }
+
+    res.status(201).json({
+      freeActivated: false,
+      order: {
+        ...order,
+        courseName: course.name,
+        courseThumbnailUrl: course.thumbnailUrl,
+      },
+      bill,
+      razorpay: {
+        keyId: getPublicRazorpayKeyId(),
+        orderId: rzpOrder.id,
+        amountPaise: bill.finalAmountPaise,
+        currency: 'INR',
+        name: db.settings.platformName || 'Adyansh Academy',
+        description: course.name.slice(0, 120),
+        prefill: {
+          name: parsed.data.fullName,
+          email: parsed.data.email,
+          contact: parsed.data.mobile,
+        },
+      },
+    });
+  });
+
+  router.post('/payments/:orderId/verify-razorpay', async (req, res) => {
+    const parsed = z
+      .object({
+        razorpay_order_id: z.string().min(4),
+        razorpay_payment_id: z.string().min(4),
+        razorpay_signature: z.string().min(10),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Incomplete payment verification parameters.' });
+      return;
+    }
+
+    const studentId = getStudentId(req);
+    const db = store.read();
+    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
+    if (!order) {
+      res.status(404).json({ error: 'Payment order not found.' });
+      return;
+    }
+    const course = db.courses.find((c) => c.id === order.courseId);
+
+    if (order.status === 'VERIFIED' && order.enrollmentStatus === 'active') {
+      res.json({
+        verified: true,
+        status: 'VERIFIED',
+        alreadyVerified: true,
+        order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
+      });
+      return;
+    }
+
+    if (order.razorpayOrderId && order.razorpayOrderId !== parsed.data.razorpay_order_id) {
+      res.status(400).json({ error: 'Razorpay order ID does not match this checkout order.' });
+      return;
+    }
+
+    const signatureOk = verifyRazorpayCheckoutSignature({
+      razorpayOrderId: parsed.data.razorpay_order_id,
+      razorpayPaymentId: parsed.data.razorpay_payment_id,
+      razorpaySignature: parsed.data.razorpay_signature,
+    });
+    if (!signatureOk) {
+      const nowIso = new Date().toISOString();
+      order.status = 'REVIEW_REQUIRED';
+      order.reviewReason = 'Payment signature verification failed.';
+      order.enrollmentStatus = 'pending';
+      order.updatedAt = nowIso;
+      order.logs.push({
+        id: uid('plog'),
+        action: 'SIGNATURE_FAILED',
+        actor: 'Security Verifier',
+        note: `Invalid Razorpay signature received for payment ${parsed.data.razorpay_payment_id}.`,
+        at: nowIso,
+      });
+      await store.saveNow();
+      res.status(400).json({
+        verified: false,
+        status: 'REVIEW_REQUIRED',
+        error: 'Payment signature could not be verified. Your course has not been activated yet.',
+      });
+      return;
+    }
+
+    // Confirm directly with Razorpay API that payment is truly CAPTURED and matches amount/currency/order
+    let rzpPayment;
+    try {
+      rzpPayment = await fetchRazorpayPayment(parsed.data.razorpay_payment_id);
+    } catch (err) {
+      order.status = 'UNDER_VERIFICATION';
+      order.razorpayPaymentId = parsed.data.razorpay_payment_id;
+      order.enrollmentStatus = 'pending';
+      order.updatedAt = new Date().toISOString();
+      await store.saveNow();
+      res.status(202).json({
+        verified: false,
+        pending: true,
+        status: 'UNDER_VERIFICATION',
+        message:
+          err instanceof Error
+            ? `Payment received — awaiting gateway capture confirmation (${err.message}).`
+            : 'Payment verification is pending confirmation from Razorpay.',
+        order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
+      });
+      return;
+    }
+
+    const expectedAmountPaise = toPaise(order.finalAmount ?? order.expectedAmount);
+    const matchCheck = verifyRazorpayPaymentMatchesOrder({
+      order,
+      payment: rzpPayment,
+      expectedAmountPaise,
+    });
+    if (!matchCheck.ok) {
+      order.status = 'REVIEW_REQUIRED';
+      order.reviewReason = matchCheck.reason;
+      order.razorpayPaymentId = rzpPayment.id;
+      order.enrollmentStatus = 'pending';
+      order.updatedAt = new Date().toISOString();
+      await store.saveNow();
+      res.status(400).json({
+        verified: false,
+        status: 'REVIEW_REQUIRED',
+        error: matchCheck.reason,
+      });
+      return;
+    }
+
+    const rzpStatus = String(rzpPayment.status || '').toLowerCase();
+    if (rzpStatus === 'failed') {
+      const reason = rzpPayment.error_description || 'Payment failed at Razorpay gateway.';
+      order.status = 'FAILED';
+      order.failureReason = reason;
+      order.razorpayPaymentId = rzpPayment.id;
+      order.enrollmentStatus = 'failed';
+      order.displayedStatus = 'failed';
+      order.updatedAt = new Date().toISOString();
+      await store.saveNow();
+      res.status(400).json({
+        verified: false,
+        status: 'FAILED',
+        error: reason,
+        order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
+      });
+      return;
+    }
+
+    if (rzpStatus !== 'captured') {
+      // Authorized or created — do NOT activate course yet
+      order.status = 'UNDER_VERIFICATION';
+      order.razorpayPaymentId = rzpPayment.id;
+      order.displayedStatus = rzpStatus || 'pending';
+      order.enrollmentStatus = 'pending';
+      order.updatedAt = new Date().toISOString();
+      await store.saveNow();
+      res.status(202).json({
+        verified: false,
+        pending: true,
+        status: 'UNDER_VERIFICATION',
+        message: 'Payment is authorized and pending final capture confirmation from Razorpay. Your course will activate automatically once confirmed.',
+        order: { ...order, courseName: course?.name || 'Course', courseThumbnailUrl: course?.thumbnailUrl || '' },
+      });
+      return;
+    }
+
+    await activateRazorpayVerifiedOrder({
+      order,
+      razorpayOrderId: parsed.data.razorpay_order_id,
+      razorpayPaymentId: rzpPayment.id,
+      paymentMethod: rzpPayment.method,
+      actorName: 'Razorpay Verification',
+      matchMethod: 'razorpay_signature',
+      note: `Razorpay signature verified and payment ${rzpPayment.id} confirmed captured.`,
+      signatureVerified: true,
+      broadcast,
+    });
+
+    res.json({
+      verified: true,
+      status: 'VERIFIED',
+      order: {
+        ...order,
+        courseName: course?.name || 'Course',
+        courseThumbnailUrl: course?.thumbnailUrl || '',
+      },
+    });
+  });
+
+  router.get('/payments/:orderId/status', async (req, res) => {
+    const studentId = getStudentId(req);
+    const db = store.read();
+    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
+    if (!order) {
+      res.status(404).json({ error: 'Payment order not found.' });
+      return;
+    }
+    const course = db.courses.find((c) => c.id === order.courseId);
+
+    // If order is pending with Razorpay and gateway is configured, reconcile live status server-side
+    if (
+      order.paymentGateway === 'razorpay' &&
+      order.razorpayOrderId &&
+      order.status !== 'VERIFIED' &&
+      isRazorpayConfigured()
+    ) {
+      try {
+        const list = await fetchRazorpayOrderPayments(order.razorpayOrderId);
+        const expectedAmountPaise = toPaise(order.finalAmount ?? order.expectedAmount);
+        const captured = list.items.find(
+          (p) =>
+            String(p.status || '').toLowerCase() === 'captured' &&
+            verifyRazorpayPaymentMatchesOrder({ order, payment: p, expectedAmountPaise }).ok,
+        );
+        if (captured) {
+          await activateRazorpayVerifiedOrder({
+            order,
+            razorpayOrderId: order.razorpayOrderId,
+            razorpayPaymentId: captured.id,
+            paymentMethod: captured.method,
+            actorName: 'Razorpay Reconciliation',
+            matchMethod: 'razorpay_webhook',
+            note: `Payment ${captured.id} confirmed captured during order status recovery check.`,
+            signatureVerified: true,
+            broadcast,
+          });
+        } else {
+          const failedOnly =
+            list.items.length > 0 &&
+            list.items.every((p) => String(p.status || '').toLowerCase() === 'failed');
+          if (failedOnly) {
+            const latestFailed = list.items[list.items.length - 1];
+            order.status = 'FAILED';
+            order.enrollmentStatus = 'failed';
+            order.failureReason =
+              latestFailed.error_description || 'Your payment attempt was unsuccessful.';
+            order.razorpayPaymentId = latestFailed.id;
+            order.updatedAt = new Date().toISOString();
+            await store.saveNow();
+          }
+        }
+      } catch {
+        // Return last persisted DB status if Razorpay lookup momentarily fails
+      }
+    }
+
+    const activeEnrollment = store.hasActiveEnrollment(studentId, order.courseId);
+    res.json({
+      order: {
+        ...order,
+        status: normalizePaymentStatus(order.status),
+        courseName: course?.name || 'Course',
+        courseThumbnailUrl: course?.thumbnailUrl || '',
+        courseValidityDays: course?.validityDays || 180,
+      },
+      enrolled: activeEnrollment,
+    });
+  });
+
+  router.post('/payments/:orderId/mark-failed', async (req, res) => {
+    const parsed = z
+      .object({
+        reason: z.string().max(400).optional(),
+        razorpayPaymentId: z.string().max(80).optional(),
+      })
+      .safeParse(req.body || {});
+    const studentId = getStudentId(req);
+    const db = store.read();
+    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
+    if (!order) {
+      res.status(404).json({ error: 'Payment order not found.' });
+      return;
+    }
+    if (order.status === 'VERIFIED') {
+      res.json({ ok: true, status: 'VERIFIED' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const reason = parsed.data?.reason?.trim() || 'Payment was cancelled or could not be completed.';
+    order.status = 'FAILED';
+    order.enrollmentStatus = 'failed';
+    order.failureReason = reason;
+    order.displayedStatus = 'failed';
+    if (parsed.data?.razorpayPaymentId) {
+      order.razorpayPaymentId = parsed.data.razorpayPaymentId;
+    }
+    order.updatedAt = nowIso;
+    order.logs.push({
+      id: uid('plog'),
+      action: 'PAYMENT_FAILED',
+      actor: 'Checkout',
+      note: reason,
+      at: nowIso,
+    });
+    await store.saveNow();
+    broadcast('payment:updated', { orderId: order.id, status: 'FAILED' });
+    res.json({ ok: true, status: 'FAILED', order });
   });
 
   router.post('/payments/orders', async (req, res) => {

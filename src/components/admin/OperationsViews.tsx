@@ -953,6 +953,13 @@ export function SettingsView({
   const [newPw, setNewPw] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const [registeringWebhook, setRegisteringWebhook] = useState(false);
+  const [razorpayStatus, setRazorpayStatus] = useState<{
+    configured: boolean;
+    keyIdPresent: boolean;
+    keySecretPresent: boolean;
+    webhookSecretPresent: boolean;
+    mode: 'live' | 'test' | 'unconfigured';
+  } | null>(null);
   const [webhookInfo, setWebhookInfo] = useState<{
     ok: boolean;
     url?: string;
@@ -962,13 +969,22 @@ export function SettingsView({
   } | null>(null);
 
   const loadSettings = (silentMetaOnly = false) => {
-    adminApi.get<{ settings: PlatformSettings; bot: typeof bot; database?: typeof database; auditLogs: AdminAuditLog[]; adminProfile: typeof profile }>('/api/admin/settings')
+    adminApi
+      .get<{
+        settings: PlatformSettings;
+        razorpayStatus?: typeof razorpayStatus;
+        bot: typeof bot;
+        database?: typeof database;
+        auditLogs: AdminAuditLog[];
+        adminProfile: typeof profile;
+      }>('/api/admin/settings')
       .then((res) => {
         if (!silentMetaOnly) {
           setSettings(res.settings);
         } else {
           setSettings((prev) => prev ?? res.settings);
         }
+        if (res.razorpayStatus) setRazorpayStatus(res.razorpayStatus);
         setBot(res.bot);
         if (res.database) setDatabase(res.database);
         setAuditLogs(res.auditLogs);
@@ -1566,9 +1582,55 @@ export function SettingsView({
           </p>
         </div>
 
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Razorpay Checkout Gateway</h3>
+              <p className="text-xs text-slate-500">
+                API keys are read securely from server environment variables (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`).
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
+                razorpayStatus?.configured
+                  ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                  : 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              {razorpayStatus?.configured
+                ? `Connected (${razorpayStatus.mode === 'live' ? 'Live' : 'Test'})`
+                : 'Keys Pending'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <div>
+              <label className="block text-xs font-medium mb-1">Checkout Tax Rate (%, optional)</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                step="0.01"
+                value={settings.taxRatePercent ?? 0}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    taxRatePercent: Math.min(50, Math.max(0, Number(e.target.value) || 0)),
+                  })
+                }
+                className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">Applied automatically on discounted course subtotal during checkout. Leave 0 if tax is not charged.</p>
+            </div>
+            <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1 flex flex-col justify-center">
+              <p>Webhook endpoint: <span className="font-mono text-slate-900 dark:text-slate-200">/api/payments/razorpay/webhook</span></p>
+              <p>Webhook secret: <span className="font-semibold">{razorpayStatus?.webhookSecretPresent ? 'Configured' : 'Not set'}</span></p>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2"><label className="block text-xs font-medium mb-1">Customer Support Bot (Telegram Link or @username)</label><input value={settings.supportBotUrl || ''} onChange={(e) => setSettings({ ...settings, supportBotUrl: e.target.value })} placeholder="https://t.me/your_support_bot or @your_support_bot" className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
-          <div><label className="block text-xs font-medium mb-1">UPI ID</label><input value={settings.upiId} onChange={(e) => setSettings({ ...settings, upiId: e.target.value })} placeholder="yourupi@bank" className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
+          <div><label className="block text-xs font-medium mb-1">Legacy UPI ID (optional fallback)</label><input value={settings.upiId} onChange={(e) => setSettings({ ...settings, upiId: e.target.value })} placeholder="yourupi@bank" className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
           <div><label className="block text-xs font-medium mb-1">Merchant Display Name</label><input value={settings.upiMerchantName} onChange={(e) => setSettings({ ...settings, upiMerchantName: e.target.value })} className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
           <div>
             <label className="block text-xs font-medium mb-1">Payment Instructions</label>

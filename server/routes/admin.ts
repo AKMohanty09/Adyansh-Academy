@@ -58,6 +58,9 @@ import {
   buildMcqSetLeaderboardPayload,
   buildStudentAvatarProxyUrl,
 } from '../mcqLeaderboard.ts';
+import { getRazorpayConfigStatus } from '../razorpay.ts';
+import { countCouponUsage, normalizeCouponCode } from '../../src/utils/checkoutPricing.ts';
+import type { Coupon } from '../../src/shared/types.ts';
 import {
   isPendingPaymentStatus,
   isRefundPaymentStatus,
@@ -2138,6 +2141,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         upiMerchantName: db.settings.upiMerchantName || '',
         upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
       },
+      razorpayStatus: getRazorpayConfigStatus(),
+      taxRatePercent: Number(db.settings.taxRatePercent ?? 0),
     });
   });
 
@@ -3714,6 +3719,190 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ notifications: db.notifications });
   });
 
+  // ---- Coupon Management (Admin CRUD) ----
+  router.get('/coupons', (_req, res) => {
+    const db = store.read();
+    const coursesById = new Map(db.courses.map((c) => [c.id, c.name]));
+    const coupons = [...(db.coupons || [])]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((c) => ({
+        ...c,
+        effectiveUsedCount: countCouponUsage(c, db.payments),
+        applicableCourseNames:
+          c.scope === 'specific_courses'
+            ? (c.applicableCourseIds || []).map((id) => coursesById.get(id) || 'Course')
+            : ['All Courses'],
+      }));
+    res.json({
+      coupons,
+      courses: db.courses.map((c) => ({
+        id: c.id,
+        name: c.name,
+        priceInr: c.priceInr,
+        isFree: c.isFree,
+        status: c.status,
+      })),
+    });
+  });
+
+  const couponPayloadSchema = z.object({
+    code: z.string().trim().min(2, 'Coupon code must be at least 2 characters.').max(32),
+    description: z.string().trim().max(240).optional().default(''),
+    discountType: z.enum(['percentage', 'fixed']),
+    discountValue: z.number().positive('Discount value must be greater than 0.').max(100000),
+    maxDiscountInr: z.number().positive().max(100000).nullable().optional(),
+    minOrderAmountInr: z.number().min(0).max(500000).optional().default(0),
+    scope: z.enum(['all_courses', 'specific_courses']).default('all_courses'),
+    applicableCourseIds: z.array(z.string()).optional().default([]),
+    usageLimitTotal: z.number().int().min(0).max(1000000).optional().default(0),
+    usageLimitPerStudent: z.number().int().min(0).max(1000).optional().default(0),
+    startsAt: z.string().nullable().optional(),
+    expiresAt: z.string().nullable().optional(),
+    isActive: z.boolean().optional().default(true),
+  });
+
+  router.post('/coupons', async (req, res) => {
+    const parsed = couponPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid coupon fields.' });
+      return;
+    }
+    const db = store.read();
+    const code = normalizeCouponCode(parsed.data.code);
+    if (!/^[A-Z0-9_-]{2,32}$/.test(code)) {
+      res.status(400).json({ error: 'Coupon code may only contain letters, numbers, hyphens, and underscores.' });
+      return;
+    }
+    if (parsed.data.discountType === 'percentage' && parsed.data.discountValue > 100) {
+      res.status(400).json({ error: 'Percentage discount cannot exceed 100%.' });
+      return;
+    }
+    if (parsed.data.scope === 'specific_courses' && parsed.data.applicableCourseIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one course for a course-specific coupon.' });
+      return;
+    }
+    if ((db.coupons || []).some((c) => normalizeCouponCode(c.code) === code)) {
+      res.status(409).json({ error: `A coupon with code "${code}" already exists.` });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const coupon: Coupon = {
+      id: uid('cpn'),
+      code,
+      description: parsed.data.description,
+      discountType: parsed.data.discountType,
+      discountValue: parsed.data.discountValue,
+      maxDiscountInr:
+        parsed.data.discountType === 'percentage' && parsed.data.maxDiscountInr
+          ? parsed.data.maxDiscountInr
+          : undefined,
+      minOrderAmountInr: parsed.data.minOrderAmountInr || 0,
+      scope: parsed.data.scope,
+      applicableCourseIds:
+        parsed.data.scope === 'specific_courses' ? parsed.data.applicableCourseIds : [],
+      usageLimitTotal: parsed.data.usageLimitTotal || 0,
+      usageLimitPerStudent: parsed.data.usageLimitPerStudent || 0,
+      usedCount: 0,
+      startsAt: parsed.data.startsAt || undefined,
+      expiresAt: parsed.data.expiresAt || undefined,
+      isActive: parsed.data.isActive,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.coupons = db.coupons || [];
+    db.coupons.unshift(coupon);
+    store.addAudit(actor(req), 'Coupon Created', 'coupon', coupon.id, `Created coupon ${coupon.code}`);
+    const saved = await store.saveNow();
+    if (!saved.ok) {
+      db.coupons = db.coupons.filter((c) => c.id !== coupon.id);
+      res.status(500).json({ error: saved.error || 'Failed to save coupon.' });
+      return;
+    }
+    res.status(201).json({ coupon });
+  });
+
+  router.patch('/coupons/:id', async (req, res) => {
+    const db = store.read();
+    const coupon = (db.coupons || []).find((c) => c.id === req.params.id);
+    if (!coupon) {
+      res.status(404).json({ error: 'Coupon not found.' });
+      return;
+    }
+    const parsed = couponPayloadSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid coupon update.' });
+      return;
+    }
+    const d = parsed.data;
+    if (d.code !== undefined) {
+      const nextCode = normalizeCouponCode(d.code);
+      if (!/^[A-Z0-9_-]{2,32}$/.test(nextCode)) {
+        res.status(400).json({ error: 'Coupon code may only contain letters, numbers, hyphens, and underscores.' });
+        return;
+      }
+      if (db.coupons.some((c) => c.id !== coupon.id && normalizeCouponCode(c.code) === nextCode)) {
+        res.status(409).json({ error: `Another coupon already uses code "${nextCode}".` });
+        return;
+      }
+      coupon.code = nextCode;
+    }
+    const nextType = d.discountType ?? coupon.discountType;
+    const nextValue = d.discountValue ?? coupon.discountValue;
+    if (nextType === 'percentage' && nextValue > 100) {
+      res.status(400).json({ error: 'Percentage discount cannot exceed 100%.' });
+      return;
+    }
+    const nextScope = d.scope ?? coupon.scope;
+    const nextCourseIds = d.applicableCourseIds ?? coupon.applicableCourseIds;
+    if (nextScope === 'specific_courses' && nextCourseIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one course for a course-specific coupon.' });
+      return;
+    }
+    if (d.description !== undefined) coupon.description = d.description;
+    coupon.discountType = nextType;
+    coupon.discountValue = nextValue;
+    if (d.maxDiscountInr !== undefined) {
+      coupon.maxDiscountInr = nextType === 'percentage' && d.maxDiscountInr ? d.maxDiscountInr : undefined;
+    } else if (nextType === 'fixed') {
+      coupon.maxDiscountInr = undefined;
+    }
+    if (d.minOrderAmountInr !== undefined) coupon.minOrderAmountInr = d.minOrderAmountInr;
+    coupon.scope = nextScope;
+    coupon.applicableCourseIds = nextScope === 'specific_courses' ? nextCourseIds : [];
+    if (d.usageLimitTotal !== undefined) coupon.usageLimitTotal = d.usageLimitTotal;
+    if (d.usageLimitPerStudent !== undefined) coupon.usageLimitPerStudent = d.usageLimitPerStudent;
+    if (d.startsAt !== undefined) coupon.startsAt = d.startsAt || undefined;
+    if (d.expiresAt !== undefined) coupon.expiresAt = d.expiresAt || undefined;
+    if (d.isActive !== undefined) coupon.isActive = d.isActive;
+    coupon.updatedAt = new Date().toISOString();
+
+    store.addAudit(actor(req), 'Coupon Updated', 'coupon', coupon.id, `Updated coupon ${coupon.code}`);
+    const saved = await store.saveNow();
+    if (!saved.ok) {
+      res.status(500).json({ error: saved.error || 'Failed to update coupon.' });
+      return;
+    }
+    res.json({ coupon });
+  });
+
+  router.delete('/coupons/:id', async (req, res) => {
+    const db = store.read();
+    const idx = (db.coupons || []).findIndex((c) => c.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Coupon not found.' });
+      return;
+    }
+    const [removed] = db.coupons.splice(idx, 1);
+    store.addAudit(actor(req), 'Coupon Deleted', 'coupon', removed.id, `Deleted coupon ${removed.code}`);
+    const saved = await store.saveNow();
+    if (!saved.ok) {
+      db.coupons.splice(idx, 0, removed);
+      res.status(500).json({ error: saved.error || 'Failed to delete coupon.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   router.get('/settings', async (req, res) => {
     const db = store.read();
     const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
@@ -3734,11 +3923,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     };
     const settingsPayload = {
       ...db.settings,
+      taxRatePercent: Number(db.settings.taxRatePercent ?? 0),
       supportContact: mergedIdentity.supportEmail,
       businessIdentity: mergedIdentity,
     };
     res.json({
       settings: settingsPayload,
+      razorpayStatus: getRazorpayConfigStatus(),
       bot,
       database: store.getStorageStatus(),
       auditLogs: db.auditLogs.slice(0, 60),
@@ -3816,6 +4007,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       paymentInstructions: z.string().max(600).optional(),
       manualVerificationEnabled: z.boolean().optional(),
       upiReceiptRetentionDays: z.number().int().min(1).max(365).optional(),
+      taxRatePercent: z.number().min(0).max(50).optional(),
       defaultMarksPerCorrect: z.number().min(0.25).max(20).optional(),
       defaultNegativeMarking: z.number().min(0).max(10).optional(),
       defaultResultPolicy: z.enum(['immediate', 'after_close', 'manual']).optional(),

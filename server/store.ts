@@ -7,6 +7,7 @@ import type {
   Announcement,
   Chapter,
   CommunityMembership,
+  Coupon,
   Course,
   CourseEnrollment,
   DetectedTelegramGroup,
@@ -53,6 +54,7 @@ export interface PlatformDatabase {
   telegramQuizPolls: TelegramQuizPoll[];
   telegramQuizAnswers: TelegramQuizAnswer[];
   payments: PaymentOrder[];
+  coupons: Coupon[];
   bankStatements: UpiBankStatement[];
   bankTransactions: UpiBankTransaction[];
   processedWebhookEvents: string[];
@@ -117,6 +119,7 @@ export function buildDefaultSettings(): PlatformSettings {
     miniAppUrl: process.env.MINI_APP_URL?.trim() || '',
     rateLimitPerMinute: 120,
     sessionTimeoutMinutes: 480,
+    taxRatePercent: 0,
     businessIdentity: {
       ownerName: 'Arman Kumar Mohanty',
       supportEmail: 'support@adyansh.academy',
@@ -144,6 +147,7 @@ export function buildEmptyDatabase(): PlatformDatabase {
     telegramQuizPolls: [],
     telegramQuizAnswers: [],
     payments: [],
+    coupons: [],
     bankStatements: [],
     bankTransactions: [],
     processedWebhookEvents: [],
@@ -197,6 +201,7 @@ class PlatformStore {
         if (!parsed.settings.supportContact && parsed.settings.businessIdentity?.supportEmail) {
           parsed.settings.supportContact = parsed.settings.businessIdentity.supportEmail;
         }
+        parsed.coupons = Array.isArray(parsed.coupons) ? parsed.coupons : [];
         parsed.liveExamSessions = parsed.liveExamSessions || [];
         parsed.telegramQuizPolls = parsed.telegramQuizPolls || [];
         parsed.telegramQuizAnswers = parsed.telegramQuizAnswers || [];

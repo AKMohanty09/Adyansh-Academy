@@ -4,6 +4,7 @@ import type {
   Announcement,
   Chapter,
   CommunityMembership,
+  Coupon,
   Course,
   CourseEnrollment,
   ExamAnswerRecord,
@@ -583,6 +584,10 @@ export async function loadDatabaseFromSupabase(
     detectedTelegramGroups?: Array<Record<string, unknown>>;
     upiReceiptRetentionDays?: number;
     businessIdentity?: PlatformSettings['businessIdentity'];
+    taxRatePercent?: number;
+    coupons?: Coupon[];
+    studentMeta?: Record<string, { email?: string }>;
+    paymentMeta?: Record<string, Partial<PaymentOrder>>;
   };
   const cleanToggles: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(rawToggles)) {
@@ -593,6 +598,9 @@ export async function loadDatabaseFromSupabase(
   const scheduledGroupMessages = Array.isArray(extMeta.scheduledGroupMessages) ? extMeta.scheduledGroupMessages : [];
   const communityMeta = extMeta.communityMeta && typeof extMeta.communityMeta === 'object' ? extMeta.communityMeta : {};
   const announcementMeta = extMeta.announcementMeta && typeof extMeta.announcementMeta === 'object' ? extMeta.announcementMeta : {};
+  const studentMeta = extMeta.studentMeta && typeof extMeta.studentMeta === 'object' ? extMeta.studentMeta : {};
+  const paymentMeta = extMeta.paymentMeta && typeof extMeta.paymentMeta === 'object' ? extMeta.paymentMeta : {};
+  const coupons: Coupon[] = Array.isArray(extMeta.coupons) ? extMeta.coupons : [];
   const detectedTelegramGroups = Array.isArray(extMeta.detectedTelegramGroups)
     ? (extMeta.detectedTelegramGroups as unknown as PlatformDatabase['detectedTelegramGroups'])
     : [];
@@ -644,6 +652,9 @@ export async function loadDatabaseFromSupabase(
         miniAppUrl: settingsRow.mini_app_url || defaultSettings.miniAppUrl,
         rateLimitPerMinute: Number(settingsRow.rate_limit_per_minute ?? defaultSettings.rateLimitPerMinute),
         sessionTimeoutMinutes: Number(settingsRow.session_timeout_minutes ?? defaultSettings.sessionTimeoutMinutes),
+        taxRatePercent: Number(
+          settingsRow.tax_rate_percent ?? extMeta.taxRatePercent ?? defaultSettings.taxRatePercent ?? 0,
+        ),
         businessIdentity: {
           ownerName:
             typeof extMeta.businessIdentity?.ownerName === 'string' && extMeta.businessIdentity.ownerName.trim()
@@ -673,17 +684,21 @@ export async function loadDatabaseFromSupabase(
 
   return {
     admin,
-    students: studentsRows.map((s) => ({
-      id: s.id,
-      name: s.name,
-      telegramId: String(s.telegram_id),
-      telegramUsername: s.telegram_username || '',
-      avatarUrl: s.avatar_url || '',
-      mobile: s.mobile || '',
-      status: s.status,
-      registeredAt: s.registered_at,
-      lastActiveAt: s.last_active_at,
-    })) as Student[],
+    students: studentsRows.map((s) => {
+      const sExtra = studentMeta[s.id];
+      return {
+        id: s.id,
+        name: s.name,
+        telegramId: String(s.telegram_id),
+        telegramUsername: s.telegram_username || '',
+        avatarUrl: s.avatar_url || '',
+        email: typeof s.email === 'string' && s.email ? s.email : sExtra?.email || undefined,
+        mobile: s.mobile || '',
+        status: s.status,
+        registeredAt: s.registered_at,
+        lastActiveAt: s.last_active_at,
+      };
+    }) as Student[],
     courses: coursesRows.map((c) => ({
       id: c.id,
       name: c.name,
@@ -784,7 +799,11 @@ export async function loadDatabaseFromSupabase(
       isCorrect: Boolean(a.is_correct),
       answeredAt: a.answered_at,
     })) as TelegramQuizAnswer[],
-    payments,
+    payments: payments.map((p) => {
+      const extra = paymentMeta[p.id];
+      return extra ? { ...p, ...extra } : p;
+    }),
+    coupons,
     bankStatements,
     bankTransactions,
     processedWebhookEvents: webhookEventsRows.map((w) => w.provider_event_id),
@@ -1225,7 +1244,7 @@ class SupabaseSyncer {
       student_mobile: p.studentMobile || null,
       course_id: p.courseId,
       expected_amount: p.expectedAmount,
-      payment_method: p.paymentMethod || null,
+      payment_method: p.paymentMethod === 'upi' || p.paymentMethod === 'qr' ? p.paymentMethod : null,
       status: p.status,
       utr_reference: p.utrReference?.trim() ? p.utrReference.trim() : null,
       payer_upi_id: p.payerUpiId || null,
@@ -1479,7 +1498,59 @@ class SupabaseSyncer {
             supportBotUrl: db.settings.supportBotUrl || '',
             mcqPublishMessageTemplate: db.settings.mcqPublishMessageTemplate || '',
             upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
+            taxRatePercent: Number(db.settings.taxRatePercent ?? 0),
             businessIdentity: db.settings.businessIdentity,
+            coupons: db.coupons || [],
+            studentMeta: Object.fromEntries(
+              db.students
+                .filter((s) => Boolean(s.email))
+                .map((s) => [s.id, { email: s.email }]),
+            ),
+            paymentMeta: Object.fromEntries(
+              db.payments
+                .filter(
+                  (p) =>
+                    p.paymentGateway ||
+                    p.razorpayOrderId ||
+                    p.razorpayPaymentId ||
+                    p.couponCode ||
+                    p.couponId ||
+                    p.billingEmail ||
+                    p.billingName ||
+                    p.billingMobile ||
+                    p.originalAmount !== undefined ||
+                    p.discountAmount !== undefined ||
+                    p.taxAmount !== undefined ||
+                    p.finalAmount !== undefined ||
+                    p.enrollmentStatus ||
+                    p.failureReason,
+                )
+                .map((p) => [
+                  p.id,
+                  {
+                    billingName: p.billingName,
+                    billingEmail: p.billingEmail,
+                    billingMobile: p.billingMobile,
+                    originalAmount: p.originalAmount,
+                    discountAmount: p.discountAmount,
+                    taxRatePercent: p.taxRatePercent,
+                    taxAmount: p.taxAmount,
+                    finalAmount: p.finalAmount,
+                    currency: p.currency,
+                    couponId: p.couponId,
+                    couponCode: p.couponCode,
+                    couponUsageRecorded: p.couponUsageRecorded,
+                    paymentGateway: p.paymentGateway,
+                    paymentMethod: p.paymentMethod,
+                    razorpayOrderId: p.razorpayOrderId,
+                    razorpayPaymentId: p.razorpayPaymentId,
+                    razorpaySignatureVerified: p.razorpaySignatureVerified,
+                    verificationTimestamp: p.verificationTimestamp,
+                    enrollmentStatus: p.enrollmentStatus,
+                    failureReason: p.failureReason,
+                  },
+                ]),
+            ),
             courseStartDates: Object.fromEntries(
               db.courses.filter((c) => Boolean(c.startDate)).map((c) => [c.id, c.startDate!]),
             ),

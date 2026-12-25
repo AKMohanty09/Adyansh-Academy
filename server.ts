@@ -42,6 +42,13 @@ import { startAnnouncementScheduler } from './server/announcementScheduler.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
 import { activateVerifiedPaymentOrder, purgeExpiredReceiptFiles } from './server/upiPayments.ts';
+import {
+  activateRazorpayVerifiedOrder,
+  getRazorpayConfigStatus,
+  verifyRazorpayPaymentMatchesOrder,
+  verifyRazorpayWebhookSignature,
+} from './server/razorpay.ts';
+import { toPaise } from './src/utils/checkoutPricing.ts';
 import { registerRealtimeBroadcaster } from './server/realtime.ts';
 
 async function bootstrap() {
@@ -404,6 +411,7 @@ async function bootstrap() {
       time: new Date().toISOString(),
       database: store.getStorageStatus(),
       telegramConfigured: isTelegramConfigured(),
+      razorpayConfigured: getRazorpayConfigStatus().configured,
       webhookSecretConfigured: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET?.trim()),
       baseUrl,
       webhookUrl: baseUrl ? `${baseUrl}/api/telegram/webhook` : '/api/telegram/webhook',
@@ -439,7 +447,121 @@ async function bootstrap() {
     res.json({ ok: true });
   });
 
-  // ---- Signed Payment Verification Webhook (Idempotent) ----
+  // ---- Razorpay Standard Checkout Webhook (HMAC-SHA256 Verified & Idempotent) ----
+  app.post('/api/payments/razorpay/webhook', async (req, res) => {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+    if (!webhookSecret) {
+      res.status(503).json({ error: 'RAZORPAY_WEBHOOK_SECRET is not configured on server.' });
+      return;
+    }
+    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || '';
+    const sig = req.headers['x-razorpay-signature'];
+    if (typeof sig !== 'string' || !verifyRazorpayWebhookSignature(rawBody, sig, webhookSecret)) {
+      res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+    const eventName = typeof body.event === 'string' ? body.event : '';
+    const paymentEntity = body.payload?.payment?.entity;
+    const orderEntity = body.payload?.order?.entity;
+    const eventIdHeader =
+      typeof req.headers['x-razorpay-event-id'] === 'string'
+        ? req.headers['x-razorpay-event-id'].trim()
+        : '';
+    const providerEventId =
+      eventIdHeader ||
+      `${eventName}:${paymentEntity?.id || orderEntity?.id || 'unknown'}:${paymentEntity?.status || orderEntity?.status || ''}`;
+
+    const db = store.read();
+    if (db.processedWebhookEvents.includes(providerEventId)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+
+    const razorpayOrderId: string =
+      (typeof paymentEntity?.order_id === 'string' && paymentEntity.order_id) ||
+      (typeof orderEntity?.id === 'string' && orderEntity.id) ||
+      '';
+    const order = razorpayOrderId
+      ? db.payments.find((p) => p.razorpayOrderId === razorpayOrderId)
+      : undefined;
+
+    if (eventName === 'payment.captured' || eventName === 'order.paid') {
+      if (order && paymentEntity && String(paymentEntity.status || '').toLowerCase() === 'captured') {
+        const expectedAmountPaise = toPaise(order.finalAmount ?? order.expectedAmount);
+        const matchCheck = verifyRazorpayPaymentMatchesOrder({
+          order,
+          payment: paymentEntity,
+          expectedAmountPaise,
+        });
+        if (!matchCheck.ok) {
+          order.status = 'REVIEW_REQUIRED';
+          order.reviewReason = matchCheck.reason;
+          order.updatedAt = new Date().toISOString();
+          order.logs.push({
+            id: uid('plog'),
+            action: 'WEBHOOK_MISMATCH',
+            actor: 'Razorpay Webhook',
+            note: matchCheck.reason,
+            at: order.updatedAt,
+          });
+          db.processedWebhookEvents.push(providerEventId);
+          await store.saveNow();
+          broadcast('payment:updated', { orderId: order.id, status: order.status });
+          res.json({ ok: true, reviewRequired: true });
+          return;
+        }
+        await activateRazorpayVerifiedOrder({
+          order,
+          razorpayOrderId: paymentEntity.order_id || razorpayOrderId,
+          razorpayPaymentId: String(paymentEntity.id || ''),
+          paymentMethod: typeof paymentEntity.method === 'string' ? paymentEntity.method : undefined,
+          actorName: 'Razorpay Webhook',
+          matchMethod: 'razorpay_webhook',
+          note: `Razorpay webhook (${eventName}) confirmed captured payment ${paymentEntity.id}.`,
+          signatureVerified: true,
+          broadcast,
+        });
+      }
+      db.processedWebhookEvents.push(providerEventId);
+      await store.saveNow();
+      res.json({ ok: true });
+      return;
+    }
+
+    if (eventName === 'payment.failed') {
+      if (order && order.status !== 'VERIFIED') {
+        const reason =
+          (typeof paymentEntity?.error_description === 'string' && paymentEntity.error_description.trim()) ||
+          'Payment failed at Razorpay gateway.';
+        order.status = 'FAILED';
+        order.enrollmentStatus = 'failed';
+        order.failureReason = reason;
+        order.displayedStatus = 'failed';
+        if (paymentEntity?.id) order.razorpayPaymentId = String(paymentEntity.id);
+        order.updatedAt = new Date().toISOString();
+        order.logs.push({
+          id: uid('plog'),
+          action: 'PAYMENT_FAILED',
+          actor: 'Razorpay Webhook',
+          note: reason,
+          at: order.updatedAt,
+        });
+        broadcast('payment:updated', { orderId: order.id, status: order.status });
+      }
+      db.processedWebhookEvents.push(providerEventId);
+      await store.saveNow();
+      res.json({ ok: true });
+      return;
+    }
+
+    db.processedWebhookEvents.push(providerEventId);
+    await store.saveNow();
+    res.json({ ok: true, ignoredEvent: eventName });
+  });
+
+  // ---- Signed Payment Verification Webhook (Legacy UPI, Idempotent) ----
   app.post('/api/payments/webhook', async (req, res) => {
     const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
     if (!secret) {
@@ -527,7 +649,7 @@ async function bootstrap() {
         } else if (p.startsWith('/announcements')) {
           broadcast('announcement:updated', { path: p });
           broadcast('notification:updated', { path: p });
-        } else if (p.startsWith('/payments')) {
+        } else if (p.startsWith('/payments') || p.startsWith('/coupons')) {
           broadcast('payment:updated', { path: p });
           broadcast('notification:updated', { path: p });
         } else if (p.startsWith('/scheduled-posts')) {
@@ -540,9 +662,9 @@ async function bootstrap() {
           broadcast('exam:session_update', { path: p });
         }
       } else {
-        if (p.startsWith('/payments')) {
+        if (p.startsWith('/payments') || p.startsWith('/checkout')) {
           broadcast('payment:updated', { path: p, source: 'student' });
-          if (p === '/payments/orders') {
+          if (p === '/payments/orders' || p.includes('/verify-razorpay')) {
             broadcast('course:updated', { path: p, source: 'student' });
             broadcast('student:updated', { path: p, source: 'student' });
           }

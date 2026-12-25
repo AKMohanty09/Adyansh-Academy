@@ -57,7 +57,9 @@ export function UpiCheckoutModal({
 
   const [stage, setStage] = useState<ModalStage>(initialStage);
   const [selectedMethod, setSelectedMethod] = useState<'upi' | 'qr'>(
-    checkout.order.paymentMethod || 'qr',
+    checkout.order.paymentMethod === 'upi' || checkout.order.paymentMethod === 'qr'
+      ? checkout.order.paymentMethod
+      : 'qr',
   );
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);

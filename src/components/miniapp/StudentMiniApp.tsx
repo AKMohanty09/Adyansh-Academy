@@ -33,14 +33,17 @@ import { AppPreloader } from '../AppPreloader';
 import { StudentAvatar } from '../StudentAvatar';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { PracticeRoom } from './PracticeRoom';
-import { SlideToBuyButton } from './SlideToBuyButton';
 import { AutoMarqueeTitle } from './AutoMarqueeTitle';
 import { StoreCourseCard } from './StoreCourseCard';
 import { UpiCheckoutModal, type UpiCheckoutData } from './UpiCheckoutModal';
 import { StudentBottomNav } from './StudentBottomNav';
+import { CheckoutPage } from './CheckoutPage';
+import { PaymentStatusView } from './PaymentStatusView';
 import { computeExpiryVisuals } from '../../utils/expiry';
 import { resolveMiniAppBackAction, useHardwareBackNavigation } from '../../utils/backNavigation';
 import { toast } from '../../utils/toastStore';
+import { navigateToPath } from '../../utils/legalRoutes';
+import { buildMiniAppPath, parseAppRoute } from '../../utils/appRoutes';
 import {
   getPaymentStatusMeta,
   normalizePaymentStatus,
@@ -54,6 +57,8 @@ interface StudentMiniAppProps {
   brand: PublicBrandInfo;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  pathname?: string;
+  search?: string;
   refreshSignal: number;
 }
 
@@ -131,6 +136,8 @@ export function StudentMiniApp({
   brand,
   theme,
   onToggleTheme,
+  pathname = typeof window !== 'undefined' ? window.location.pathname : '/miniapp',
+  search = typeof window !== 'undefined' ? window.location.search : '',
   refreshSignal,
 }: StudentMiniAppProps) {
   const [student, setStudent] = useState<Student | null>(null);
@@ -140,19 +147,30 @@ export function StudentMiniApp({
   const [authState, setAuthState] = useState<'checking' | 'outside_telegram' | 'error'>('checking');
   const [authError, setAuthError] = useState('');
   const [tab, setTab] = useState<MiniTab>(() => {
-    try {
-      const param = new URLSearchParams(window.location.search).get('tab');
-      if (param === 'home' || param === 'courses' || param === 'profile') {
-        return param;
-      }
-    } catch {
-      // ignore
+    const parsed = parseAppRoute(pathname, search);
+    if (parsed.kind === 'miniapp') {
+      if (parsed.route.view === 'courses') return 'courses';
+      if (parsed.route.view === 'account') return 'profile';
     }
     return 'home';
   });
-  const [activePracticeSetId, setActivePracticeSetId] = useState<string | null>(null);
+  const [activeCheckoutCourseId, setActiveCheckoutCourseId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'checkout' ? parsed.route.courseId : null;
+  });
+  const [activePaymentOrderId, setActivePaymentOrderId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'payment_status' ? parsed.route.orderId : null;
+  });
+  const [activePracticeSetId, setActivePracticeSetId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'practice' ? parsed.route.setId : null;
+  });
   const [activePracticeTitle, setActivePracticeTitle] = useState('');
-  const [activeLeaderboardSetId, setActiveLeaderboardSetId] = useState<string | null>(null);
+  const [activeLeaderboardSetId, setActiveLeaderboardSetId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'leaderboard' ? parsed.route.setId : null;
+  });
 
   const [dashboard, setDashboard] = useState<{
     avatarProxyUrl?: string;
@@ -183,8 +201,68 @@ export function StudentMiniApp({
   const [storeSearch, setStoreSearch] = useState('');
   const [storeSort, setStoreSort] = useState<'default' | 'price_asc' | 'price_desc'>('default');
   const [filterOpen, setFilterOpen] = useState(false);
-  const [selectedStoreCourseId, setSelectedStoreCourseId] = useState<string | null>(null);
+  const [selectedStoreCourseId, setSelectedStoreCourseId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'course_detail' ? parsed.route.courseId : null;
+  });
   const [buyBusy, setBuyBusy] = useState(false);
+
+  // Sync internal view state whenever browser URL changes (back/forward/direct links)
+  useEffect(() => {
+    const parsed = parseAppRoute(pathname, search);
+    if (parsed.kind !== 'miniapp') return;
+    const r = parsed.route;
+    if (r.view === 'home') {
+      setTab('home');
+      setSelectedStoreCourseId(null);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'courses') {
+      setTab('courses');
+      setSelectedStoreCourseId(null);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'account') {
+      setTab('profile');
+      setSelectedStoreCourseId(null);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'course_detail') {
+      setTab('home');
+      setSelectedStoreCourseId(r.courseId);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'checkout') {
+      setTab('home');
+      setActiveCheckoutCourseId(r.courseId);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'payment_status') {
+      setActivePaymentOrderId(r.orderId);
+      setActiveCheckoutCourseId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'practice') {
+      setActivePracticeSetId(r.setId);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActiveLeaderboardSetId(null);
+    } else if (r.view === 'leaderboard') {
+      setActiveLeaderboardSetId(r.setId);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+    }
+  }, [pathname, search]);
   const [headerOverflowing, setHeaderOverflowing] = useState(false);
   const filterDropdownRef = useRef<HTMLDivElement | null>(null);
   const headerTitleContainerRef = useRef<HTMLDivElement | null>(null);
@@ -421,41 +499,32 @@ export function StudentMiniApp({
 
   const openCourse = async (course: CatalogCourse) => {
     if (!course.hasAccess) {
-      setBuyBusy(true);
-      try {
-        if (course.isFree) {
+      if (course.isFree) {
+        setBuyBusy(true);
+        try {
           await studentApi.post('/api/student/payments/orders', { courseId: course.id });
           await loadAll();
           setSelectedStoreCourseId(null);
           setTab('courses');
+          navigateToPath(buildMiniAppPath({ view: 'courses' }));
           toast.success(`${course.name} unlocked! Countdown starts from today in My Courses.`);
-          return;
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Unable to enroll in free course.');
+        } finally {
+          setBuyBusy(false);
         }
-        const res = await studentApi.post<{
-          order: PaymentOrder;
-          upiId: string;
-          upiMerchantName: string;
-          upiUri: string;
-          qrDataUrl: string;
-          instructions: string;
-        }>('/api/student/payments/orders', { courseId: course.id });
-        setCheckout({
-          order: res.order,
-          courseName: course.name,
-          upiId: res.upiId,
-          upiMerchantName: res.upiMerchantName || brand.platformName,
-          upiUri: res.upiUri,
-          qrDataUrl: res.qrDataUrl,
-          instructions: res.instructions,
-          defaultMobile: student.mobile || '',
-        });
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Unable to start purchase.');
-      } finally {
-        setBuyBusy(false);
+        return;
       }
+      // Paid course -> Navigate to dedicated single Checkout page
+      setActiveCheckoutCourseId(course.id);
+      navigateToPath(buildMiniAppPath({ view: 'checkout', courseId: course.id }));
       return;
     }
+    setActiveCheckoutCourseId(null);
+    setActivePaymentOrderId(null);
+    setSelectedStoreCourseId(null);
+    setTab('courses');
+    navigateToPath(buildMiniAppPath({ view: 'courses' }));
     setHierarchyLoading(true);
     try {
       const res = await studentApi.get<HierarchyPayload>(`/api/student/courses/${course.id}/hierarchy`);
@@ -500,11 +569,18 @@ export function StudentMiniApp({
     setActivePracticeSetId(null);
     setActivePracticeTitle('');
     setActiveLeaderboardSetId(null);
+    setActiveCheckoutCourseId(null);
+    setActivePaymentOrderId(null);
     setSelectedStoreCourseId(null);
     setFilterOpen(false);
     setClockNowMs(Date.now());
     resetCourseDrilldown();
     setTab(nextTab);
+    navigateToPath(
+      buildMiniAppPath({
+        view: nextTab === 'courses' ? 'courses' : nextTab === 'profile' ? 'account' : 'home',
+      }),
+    );
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -589,9 +665,23 @@ export function StudentMiniApp({
     headerTitle = activePracticeTitle || 'MCQ Test';
     // Keep back button hidden while taking an MCQ exam
     handleBack = null;
+  } else if (activePaymentOrderId) {
+    headerTitle = 'Payment Status';
+    handleBack = () => switchTab('profile');
+  } else if (activeCheckoutCourseId) {
+    headerTitle = 'Checkout';
+    handleBack = () => {
+      const targetCourse = activeCheckoutCourseId;
+      setActiveCheckoutCourseId(null);
+      setSelectedStoreCourseId(targetCourse);
+      navigateToPath(buildMiniAppPath({ view: 'course_detail', courseId: targetCourse }));
+    };
   } else if (tab === 'home' && selectedStoreCourse) {
     headerTitle = selectedStoreCourse.name;
-    handleBack = () => setSelectedStoreCourseId(null);
+    handleBack = () => {
+      setSelectedStoreCourseId(null);
+      navigateToPath(buildMiniAppPath({ view: 'home' }));
+    };
   } else if (tab === 'courses' && headerChapter) {
     headerTitle = headerChapterIdx >= 0 ? `${headerChapterIdx + 1}. ${headerChapter.name}` : headerChapter.name;
     handleBack = () => {
@@ -628,7 +718,7 @@ export function StudentMiniApp({
     }
   };
 
-  const isStoreDetailOpen = Boolean(tab === 'home' && selectedStoreCourse);
+  const isStoreDetailOpen = Boolean(tab === 'home' && selectedStoreCourse && !activeCheckoutCourseId && !activePaymentOrderId);
   const isChapterPopupVisible = Boolean(
     tab === 'courses' &&
       hierarchy &&
@@ -636,11 +726,15 @@ export function StudentMiniApp({
       selectedChapterId &&
       !activePracticeSetId &&
       !activeLeaderboardSetId &&
+      !activeCheckoutCourseId &&
+      !activePaymentOrderId &&
       showChapterNotice,
   );
   const hideBottomNav = Boolean(
     activeLeaderboardSetId ||
       activePracticeSetId ||
+      activeCheckoutCourseId ||
+      activePaymentOrderId ||
       isStoreDetailOpen ||
       (tab === 'courses' && hierarchy),
   );
@@ -742,6 +836,51 @@ export function StudentMiniApp({
           onOpenLeaderboard={openLeaderboard}
           onExit={exitPracticeRoom}
         />
+      ) : activePaymentOrderId ? (
+        <main className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8">
+          <PaymentStatusView
+            orderId={activePaymentOrderId}
+            onVerifiedRefresh={loadAll}
+            onGoToMyCourses={async () => {
+              await loadAll();
+              switchTab('courses');
+            }}
+            onRetryPayment={(courseId) => {
+              setActivePaymentOrderId(null);
+              setActiveCheckoutCourseId(courseId);
+              navigateToPath(buildMiniAppPath({ view: 'checkout', courseId }));
+            }}
+            onBackToAccount={() => switchTab('profile')}
+          />
+        </main>
+      ) : activeCheckoutCourseId ? (
+        <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
+          <CheckoutPage
+            brand={brand}
+            courseId={activeCheckoutCourseId}
+            onBackToCourse={(courseId) => {
+              setActiveCheckoutCourseId(null);
+              setSelectedStoreCourseId(courseId);
+              navigateToPath(buildMiniAppPath({ view: 'course_detail', courseId }));
+            }}
+            onGoToCourse={(courseId) => {
+              const found = catalog.find((c) => c.id === courseId);
+              if (found) {
+                void openCourse({ ...found, hasAccess: true });
+              } else {
+                switchTab('courses');
+              }
+            }}
+            onPaymentResolved={async (orderId, outcome) => {
+              if (outcome === 'verified') {
+                await loadAll();
+              }
+              setActiveCheckoutCourseId(null);
+              setActivePaymentOrderId(orderId);
+              navigateToPath(buildMiniAppPath({ view: 'payment_status', orderId }));
+            }}
+          />
+        </main>
       ) : (
 
       <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
@@ -896,6 +1035,7 @@ export function StudentMiniApp({
                       onSelect={(courseId) => {
                         setSelectedStoreCourseId(courseId);
                         setFilterOpen(false);
+                        navigateToPath(buildMiniAppPath({ view: 'course_detail', courseId }));
                         window.scrollTo({ top: 0, behavior: 'auto' });
                       }}
                     />
@@ -1398,8 +1538,10 @@ export function StudentMiniApp({
                               <span className="font-mono text-xs text-slate-500 dark:text-outline">· {o.orderCode}</span>
                             </p>
                             <p className="text-slate-500 dark:text-outline font-mono break-all">
-                              Ref: {o.paymentReference || o.orderCode}
-                              {o.utrReference ? ` · UTR: ${o.utrReference}` : ' · UTR pending'}
+                              {o.paymentGateway === 'razorpay'
+                                ? `Razorpay · ${o.razorpayPaymentId || o.razorpayOrderId || 'Pending confirmation'}`
+                                : `Ref: ${o.paymentReference || o.orderCode}${o.utrReference ? ` · UTR: ${o.utrReference}` : ' · UTR pending'}`}
+                              {o.couponCode ? ` · Coupon ${o.couponCode}` : ''}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-outline font-mono">
                               {o.paidDate ? `${o.paidDate}${o.paidTime ? ` ${o.paidTime}` : ''}` : o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
@@ -1408,12 +1550,29 @@ export function StudentMiniApp({
                           </div>
                           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
                             <span className="font-mono font-semibold tabular-nums text-sm text-slate-900 dark:text-on-surface">
-                              ₹{o.expectedAmount}
+                              ₹{o.finalAmount ?? o.expectedAmount}
                             </span>
                             <span className={`px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold tracking-tight whitespace-nowrap ${toneClass}`}>
                               {meta.label}
                             </span>
-                            {canResume && (
+                            {o.paymentGateway === 'razorpay' && !isVerified && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (normStatus === 'FAILED') {
+                                    setActiveCheckoutCourseId(o.courseId);
+                                    navigateToPath(buildMiniAppPath({ view: 'checkout', courseId: o.courseId }));
+                                  } else {
+                                    setActivePaymentOrderId(o.id);
+                                    navigateToPath(buildMiniAppPath({ view: 'payment_status', orderId: o.id }));
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] font-semibold transition-colors"
+                              >
+                                {normStatus === 'FAILED' ? 'Retry Payment' : 'Check Status'}
+                              </button>
+                            )}
+                            {o.paymentGateway !== 'razorpay' && canResume && (
                               <button
                                 type="button"
                                 onClick={() => openExistingOrderCheckout(o)}
@@ -1548,20 +1707,39 @@ export function StudentMiniApp({
         </div>
       )}
 
-      {/* Slide-to-Buy Bottom Bar (replaces bottom nav inside Home Course Detail page) */}
+      {/* Sticky Course Action Bottom Bar (Buy Now / Go to Course / Free Enroll) */}
       {isStoreDetailOpen && selectedStoreCourse && (
         <div className="fixed bottom-0 left-0 right-0 z-40 px-4 py-3 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
-          <div className="max-w-3xl mx-auto">
-            <SlideToBuyButton
-              label={
-                selectedStoreCourse.isFree
-                  ? 'Slide to Enroll Free'
-                  : `Slide to Buy · ₹${selectedStoreCourse.priceInr}`
-              }
-              loadingLabel={selectedStoreCourse.isFree ? 'Enrolling...' : 'Opening payment...'}
-              loading={buyBusy}
-              onConfirm={() => openCourse(selectedStoreCourse)}
-            />
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-500 dark:text-outline truncate">
+                {selectedStoreCourse.hasAccess ? 'Enrolled & Active' : 'Course Price'}
+              </p>
+              <p className="font-mono text-lg font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                {selectedStoreCourse.hasAccess
+                  ? 'Active'
+                  : selectedStoreCourse.isFree
+                    ? 'Free'
+                    : `₹${selectedStoreCourse.priceInr}`}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={buyBusy}
+              onClick={() => openCourse(selectedStoreCourse)}
+              className="h-12 px-6 sm:px-8 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-55 text-[var(--brand-on-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors shadow-lg shadow-black/15 cursor-pointer"
+            >
+              {selectedStoreCourse.hasAccess ? (
+                <>
+                  <span>Go to Course</span>
+                  <ChevronRight className="w-4 h-4" />
+                </>
+              ) : selectedStoreCourse.isFree ? (
+                <span>{buyBusy ? 'Enrolling...' : 'Enroll Free'}</span>
+              ) : (
+                <span>Buy Now</span>
+              )}
+            </button>
           </div>
         </div>
       )}

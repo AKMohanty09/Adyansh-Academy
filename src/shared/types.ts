@@ -67,6 +67,7 @@ export interface Student {
   telegramId: string; // Stored as string to safely preserve 64-bit Telegram user IDs
   telegramUsername: string;
   avatarUrl: string;
+  email?: string;
   mobile: string;
   status: StudentStatus;
   registeredAt: string;
@@ -361,9 +362,28 @@ export interface PaymentOrder {
   paymentReference?: string;
   studentId: string;
   studentMobile?: string;
+  billingName?: string;
+  billingEmail?: string;
+  billingMobile?: string;
   courseId: string;
+  originalAmount?: number;
+  discountAmount?: number;
+  taxRatePercent?: number;
+  taxAmount?: number;
+  finalAmount?: number;
   expectedAmount: number;
-  paymentMethod?: 'upi' | 'qr';
+  currency?: string;
+  couponId?: string;
+  couponCode?: string;
+  couponUsageRecorded?: boolean;
+  paymentGateway?: 'razorpay' | 'upi_legacy' | 'free';
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignatureVerified?: boolean;
+  verificationTimestamp?: string;
+  enrollmentStatus?: 'not_enrolled' | 'active' | 'pending' | 'failed';
+  failureReason?: string;
+  paymentMethod?: 'upi' | 'qr' | 'razorpay' | 'card' | 'netbanking' | 'wallet';
   status: PaymentStatus;
   utrReference: string;
   payerUpiId?: string;
@@ -378,7 +398,13 @@ export interface PaymentOrder {
   receiptDeletedAt?: string;
   ocrData?: PaymentOcrData;
   matchedBankTransactionId?: string;
-  matchMethod?: 'exact_utr_amount' | 'exact_reference_amount' | 'amount_datetime_narration' | 'manual_review';
+  matchMethod?:
+    | 'exact_utr_amount'
+    | 'exact_reference_amount'
+    | 'amount_datetime_narration'
+    | 'manual_review'
+    | 'razorpay_signature'
+    | 'razorpay_webhook';
   reviewReason?: string;
   reviewerNotes: string;
   verifiedBy?: string;
@@ -393,6 +419,48 @@ export interface PaymentOrder {
   createdAt: string;
   updatedAt: string;
   logs: PaymentAuditEntry[];
+}
+
+export type CouponDiscountType = 'percentage' | 'fixed';
+export type CouponScope = 'all_courses' | 'specific_courses';
+
+export interface Coupon {
+  id: string;
+  code: string;
+  description: string;
+  discountType: CouponDiscountType;
+  discountValue: number;
+  maxDiscountInr?: number;
+  minOrderAmountInr: number;
+  scope: CouponScope;
+  applicableCourseIds: string[];
+  usageLimitTotal: number; // 0 = unlimited
+  usageLimitPerStudent: number; // 0 = unlimited
+  usedCount: number;
+  startsAt?: string;
+  expiresAt?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CheckoutBill {
+  originalAmount: number;
+  discountAmount: number;
+  taxableAmount: number;
+  taxRatePercent: number;
+  taxAmount: number;
+  finalAmount: number;
+  finalAmountPaise: number;
+  currency: 'INR';
+  appliedCoupon: {
+    id: string;
+    code: string;
+    description: string;
+    discountType: CouponDiscountType;
+    discountValue: number;
+    discountAmount: number;
+  } | null;
 }
 
 export interface UpiBankStatement {
@@ -677,5 +745,6 @@ export interface PlatformSettings {
   miniAppUrl: string;
   rateLimitPerMinute: number;
   sessionTimeoutMinutes: number;
+  taxRatePercent?: number;
   businessIdentity?: BusinessIdentity;
 }

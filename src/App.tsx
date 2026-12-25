@@ -23,6 +23,7 @@ import { DashboardView } from './components/admin/DashboardView';
 import { StudentsView } from './components/admin/StudentsView';
 import { CoursesView } from './components/admin/CoursesView';
 import { PaymentsView } from './components/admin/PaymentsView';
+import { CouponsView } from './components/admin/CouponsView';
 import { CommunitiesView, type CommunitiesRouteTarget } from './components/admin/CommunitiesView';
 import {
   AnnouncementsView,
@@ -40,6 +41,7 @@ import {
   parseLegalPageFromPath,
   resolveBusinessIdentity,
 } from './utils/legalRoutes';
+import { getAdminSectionPath, parseAppRoute } from './utils/appRoutes';
 import type { PublicBrandInfo } from './shared/types';
 
 type AppMode = 'admin' | 'miniapp';
@@ -168,20 +170,28 @@ export default function App() {
   const theme: 'light' | 'dark' = themePref === 'system' ? systemTheme : themePref;
 
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const [searchStr, setSearchStr] = useState<string>(() => window.location.search || '');
+  const parsedRoute = parseAppRoute(pathname, searchStr);
   const lastAppPathRef = useRef<string>(
-    window.location.pathname.startsWith('/miniapp') ? '/miniapp' : '/',
+    parseAppRoute(window.location.pathname || '/', window.location.search || '').kind === 'miniapp'
+      ? window.location.pathname || '/miniapp'
+      : '/',
   );
-  const mode: AppMode = pathname.startsWith('/miniapp') ? 'miniapp' : 'admin';
-  const activeLegalPage = parseLegalPageFromPath(pathname);
+  const mode: AppMode = parsedRoute.kind === 'miniapp' ? 'miniapp' : 'admin';
+  const activeLegalPage = parsedRoute.kind === 'legal' ? parsedRoute.slug : null;
 
   useEffect(() => {
     if (!parseLegalPageFromPath(pathname)) {
-      lastAppPathRef.current = pathname.startsWith('/miniapp') ? '/miniapp' : '/';
+      const nextParsed = parseAppRoute(pathname, searchStr);
+      lastAppPathRef.current = nextParsed.kind === 'miniapp' ? pathname || '/miniapp' : pathname || '/';
     }
-  }, [pathname]);
+  }, [pathname, searchStr]);
 
   useEffect(() => {
-    const syncPath = () => setPathname(window.location.pathname || '/');
+    const syncPath = () => {
+      setPathname(window.location.pathname || '/');
+      setSearchStr(window.location.search || '');
+    };
     window.addEventListener('popstate', syncPath);
     window.addEventListener(APP_NAVIGATE_EVENT, syncPath);
     return () => {
@@ -196,7 +206,21 @@ export default function App() {
     admin: { name: string; email: string; role: string; avatarUrl: string } | null;
   }>({ loaded: false, setupRequired: false, envConfigured: false, admin: null });
 
-  const [section, setSection] = useState<AdminSection>('dashboard');
+  const [section, setSection] = useState<AdminSection>(() => {
+    const initial = parseAppRoute(window.location.pathname || '/', window.location.search || '');
+    return initial.kind === 'admin' ? initial.section : 'dashboard';
+  });
+  useEffect(() => {
+    if (parsedRoute.kind === 'admin') {
+      setSection(parsedRoute.section);
+    }
+  }, [parsedRoute.kind, parsedRoute.kind === 'admin' ? parsedRoute.section : '']);
+
+  const navigateAdminSection = useCallback((nextSection: AdminSection) => {
+    setSection(nextSection);
+    navigateToPath(getAdminSectionPath(nextSection));
+  }, []);
+
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [communityRoute, setCommunityRoute] = useState<CommunitiesRouteTarget | null>(null);
   const [headerOverride, setHeaderOverride] = useState<AdminHeaderOverride | null>(null);
@@ -431,9 +455,9 @@ export default function App() {
         scheduleNew: opts?.scheduleNew,
         subPage: 'quizzes',
       });
-      setSection('communities');
+      navigateAdminSection('communities');
     },
-    [],
+    [navigateAdminSection],
   );
 
   const handleConsumeCommunityRoute = useCallback(() => {
@@ -454,7 +478,7 @@ export default function App() {
       } else if (adminBackResolution === 'header_back') {
         headerOverride?.onBack?.();
       } else if (adminBackResolution === 'go_dashboard') {
-        setSection('dashboard');
+        navigateAdminSection('dashboard');
       }
     },
   });
@@ -476,6 +500,8 @@ export default function App() {
         brand={brand}
         theme={theme}
         onToggleTheme={toggleTheme}
+        pathname={pathname}
+        search={searchStr}
         refreshSignal={signals.courses + signals.payments + signals.exams + signals.settings}
       />
     );
@@ -497,7 +523,7 @@ export default function App() {
       <AdminLayout
         brand={brand}
         active={section}
-        onSelect={setSection}
+        onSelect={navigateAdminSection}
         admin={authStatus.admin}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -509,13 +535,13 @@ export default function App() {
           setAdminToken(null);
           setAdminDrawerOpen(false);
           setHeaderOverride(null);
-          setSection('dashboard');
+          navigateAdminSection('dashboard');
           setAuthStatus((prev) => ({ ...prev, admin: null }));
         }}
       >
         {section === 'dashboard' && (
           <DashboardView
-            onNavigate={setSection}
+            onNavigate={navigateAdminSection}
             onOpenLiveQuizzes={handleOpenLiveQuizzes}
             refreshSignal={signals.dashboard}
           />
@@ -523,6 +549,7 @@ export default function App() {
         {section === 'students' && <StudentsView refreshSignal={signals.students} />}
         {section === 'courses' && <CoursesView refreshSignal={signals.courses} />}
         {section === 'payments' && <PaymentsView refreshSignal={signals.payments} />}
+        {section === 'coupons' && <CouponsView refreshSignal={signals.payments} />}
         {section === 'communities' && (
           <CommunitiesView
             refreshSignal={signals.communities + signals.exams}

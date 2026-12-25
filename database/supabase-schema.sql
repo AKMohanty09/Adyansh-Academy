@@ -759,6 +759,71 @@ BEGIN
     ));
 END $$;
 
+-- ============================================================
+-- COUPONS & RAZORPAY CHECKOUT / BILLING MIGRATION (IDEMPOTENT)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS coupons (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  code TEXT UNIQUE NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  discount_type TEXT NOT NULL CHECK (discount_type IN ('percentage', 'fixed')),
+  discount_value NUMERIC(10,2) NOT NULL CHECK (discount_value >= 0),
+  max_discount_inr NUMERIC(10,2),
+  min_order_amount_inr NUMERIC(10,2) NOT NULL DEFAULT 0,
+  scope TEXT NOT NULL DEFAULT 'all_courses' CHECK (scope IN ('all_courses', 'specific_courses')),
+  applicable_course_ids UUID[] NOT NULL DEFAULT '{}',
+  usage_limit_total INT NOT NULL DEFAULT 0,
+  usage_limit_per_student INT NOT NULL DEFAULT 0,
+  used_count INT NOT NULL DEFAULT 0,
+  starts_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons (code);
+CREATE INDEX IF NOT EXISTS idx_coupons_active ON coupons (is_active, expires_at);
+
+ALTER TABLE students ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS tax_rate_percent NUMERIC(5,2) NOT NULL DEFAULT 0;
+
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS billing_name TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS billing_email TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS billing_mobile TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS original_amount NUMERIC(10,2);
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10,2) DEFAULT 0;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS tax_rate_percent NUMERIC(5,2) DEFAULT 0;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(10,2) DEFAULT 0;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS final_amount NUMERIC(10,2);
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'INR';
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS coupon_id UUID REFERENCES coupons(id) ON DELETE SET NULL;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS coupon_usage_recorded BOOLEAN DEFAULT FALSE;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS payment_gateway TEXT DEFAULT 'razorpay';
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS razorpay_signature_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS verification_timestamp TIMESTAMPTZ;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS enrollment_status TEXT DEFAULT 'not_enrolled';
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_payment_orders_razorpay_order_id ON payment_orders (razorpay_order_id);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_razorpay_payment_id ON payment_orders (razorpay_payment_id);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_coupon_code ON payment_orders (coupon_code);
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_orders_payment_method_check') THEN
+    ALTER TABLE payment_orders DROP CONSTRAINT payment_orders_payment_method_check;
+  END IF;
+  ALTER TABLE payment_orders
+    ADD CONSTRAINT payment_orders_payment_method_check
+    CHECK (payment_method IN ('upi', 'qr', 'razorpay', 'card', 'netbanking', 'wallet'));
+END $$;
+
+ALTER TABLE coupons ENABLE ROW LEVEL SECURITY;
+
 -- Grant backend service_role full access to all tables, sequences & schema
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
