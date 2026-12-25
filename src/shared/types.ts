@@ -615,6 +615,14 @@ export interface AdminAuditLog {
   createdAt: string;
 }
 
+export interface BusinessIdentity {
+  ownerName: string;
+  supportEmail: string;
+  supportPhone: string;
+  businessAddress: string;
+  supportAvailability: string;
+}
+
 export interface PublicBrandInfo {
   platformName: string;
   logoUrl: string;
@@ -623,6 +631,8 @@ export interface PublicBrandInfo {
   brandTagline: string;
   botUsername: string;
   supportBotUrl?: string;
+  supportContact?: string;
+  businessIdentity?: BusinessIdentity;
 }
 
 export interface ScheduledGroupMessage {
@@ -667,11 +677,5 @@ export interface PlatformSettings {
   miniAppUrl: string;
   rateLimitPerMinute: number;
   sessionTimeoutMinutes: number;
-  businessIdentity?: {
-    ownerName: string;
-    supportEmail: string;
-    supportPhone: string;
-    businessAddress: string;
-    supportAvailability: string;
-  };
+  businessIdentity?: BusinessIdentity;
 }

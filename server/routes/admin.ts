@@ -3720,8 +3720,25 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
     const origin = host ? `${proto}://${host}` : undefined;
     const bot = await getBotStatus(origin);
+    const existingIdentity = db.settings.businessIdentity;
+    const fallbackEmail =
+      typeof db.settings.supportContact === 'string' && db.settings.supportContact.includes('@')
+        ? db.settings.supportContact.trim()
+        : '';
+    const mergedIdentity = {
+      ownerName: existingIdentity?.ownerName?.trim() || 'Arman Kumar Mohanty',
+      supportEmail: existingIdentity?.supportEmail?.trim() || fallbackEmail || 'support@adyansh.academy',
+      supportPhone: existingIdentity?.supportPhone?.trim() || '+91 98765 43210',
+      businessAddress: existingIdentity?.businessAddress?.trim() || 'Bhubaneswar, Odisha, India — 751024',
+      supportAvailability: existingIdentity?.supportAvailability?.trim() || 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+    };
+    const settingsPayload = {
+      ...db.settings,
+      supportContact: mergedIdentity.supportEmail,
+      businessIdentity: mergedIdentity,
+    };
     res.json({
-      settings: db.settings,
+      settings: settingsPayload,
       bot,
       database: store.getStorageStatus(),
       auditLogs: db.auditLogs.slice(0, 60),
@@ -3807,6 +3824,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       miniAppUrl: z.string().max(250).optional(),
       notificationToggles: z.record(z.string(), z.boolean()).optional(),
       mcqPublishMessageTemplate: z.string().max(1500).optional(),
+      businessIdentity: z
+        .object({
+          ownerName: z.string().trim().min(2, 'Legal owner full name is required.').max(120),
+          supportEmail: z.string().trim().email('Enter a valid official support email address.').max(120),
+          supportPhone: z.string().trim().min(6, 'Enter a valid customer support phone number.').max(40),
+          businessAddress: z.string().trim().min(5, 'Business address is required.').max(300),
+          supportAvailability: z.string().trim().min(3, 'Customer support availability is required.').max(160),
+        })
+        .optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -3814,6 +3840,18 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     const patchData = { ...parsed.data };
+    if (patchData.businessIdentity) {
+      const cleanedIdentity = {
+        ownerName: patchData.businessIdentity.ownerName.trim(),
+        supportEmail: patchData.businessIdentity.supportEmail.trim(),
+        supportPhone: patchData.businessIdentity.supportPhone.trim(),
+        businessAddress: patchData.businessIdentity.businessAddress.trim(),
+        supportAvailability: patchData.businessIdentity.supportAvailability.trim(),
+      };
+      patchData.businessIdentity = cleanedIdentity;
+      // Keep legacy supportContact unified with the official support email
+      patchData.supportContact = cleanedIdentity.supportEmail;
+    }
     if (typeof patchData.logoUrl === 'string') {
       const cleanedLogo = patchData.logoUrl.trim();
       if (
@@ -3842,9 +3880,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         return;
       }
     }
-    const prev = { ...db.settings };
+    const prev = {
+      ...db.settings,
+      businessIdentity: db.settings.businessIdentity ? { ...db.settings.businessIdentity } : undefined,
+    };
     Object.assign(db.settings, patchData);
-    store.addAudit(actor(req), 'Settings Updated', 'settings', 'global', 'Platform branding & settings updated.');
+    store.addAudit(actor(req), 'Settings Updated', 'settings', 'global', 'Platform branding, business identity & settings updated.');
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(db.settings, prev);
@@ -3859,6 +3900,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       brandTagline: db.settings.brandTagline,
       botUsername: db.settings.telegramBotUsername.replace(/^@/, ''),
       supportBotUrl: normalizeTelegramSupportUrl(db.settings.supportBotUrl),
+      supportContact: db.settings.supportContact,
+      businessIdentity: db.settings.businessIdentity,
     });
     res.json({ settings: db.settings });
   });

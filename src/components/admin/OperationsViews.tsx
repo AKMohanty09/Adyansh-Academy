@@ -1002,9 +1002,21 @@ export function SettingsView({
 
   const saveSettings = async (e: FormEvent) => {
     e.preventDefault();
+    const mergedIdentity = {
+      ownerName: (settings.businessIdentity?.ownerName ?? 'Arman Kumar Mohanty').trim(),
+      supportEmail: (settings.businessIdentity?.supportEmail ?? settings.supportContact ?? 'support@adyansh.academy').trim(),
+      supportPhone: (settings.businessIdentity?.supportPhone ?? '+91 98765 43210').trim(),
+      businessAddress: (settings.businessIdentity?.businessAddress ?? 'Bhubaneswar, Odisha, India — 751024').trim(),
+      supportAvailability: (settings.businessIdentity?.supportAvailability ?? 'Monday to Saturday, 9:00 AM – 7:00 PM IST').trim(),
+    };
+    const payload: PlatformSettings = {
+      ...settings,
+      supportContact: mergedIdentity.supportEmail,
+      businessIdentity: mergedIdentity,
+    };
     try {
-      const res = await adminApi.patch<{ settings: PlatformSettings }>('/api/admin/settings', settings);
-      const updated = res.settings || settings;
+      const res = await adminApi.patch<{ settings: PlatformSettings }>('/api/admin/settings', payload);
+      const updated = res.settings || payload;
       setSettings(updated);
       onBrandUpdated?.({
         platformName: updated.platformName,
@@ -1013,12 +1025,31 @@ export function SettingsView({
         themeMode: updated.themeMode,
         brandTagline: updated.brandTagline,
         botUsername: updated.telegramBotUsername.replace(/^@/, ''),
+        supportBotUrl: updated.supportBotUrl || '',
+        supportContact: updated.supportContact || mergedIdentity.supportEmail,
+        businessIdentity: updated.businessIdentity || mergedIdentity,
       });
-      toast.success('Branding, theme & platform settings saved.');
+      toast.success('Branding, business identity & platform settings saved.');
       loadSettings();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to save settings.');
     }
+  };
+
+  const updateBusinessIdentity = (patch: Partial<NonNullable<PlatformSettings['businessIdentity']>>) => {
+    const current = {
+      ownerName: settings.businessIdentity?.ownerName ?? 'Arman Kumar Mohanty',
+      supportEmail: settings.businessIdentity?.supportEmail ?? (settings.supportContact?.includes('@') ? settings.supportContact : 'support@adyansh.academy'),
+      supportPhone: settings.businessIdentity?.supportPhone ?? '+91 98765 43210',
+      businessAddress: settings.businessIdentity?.businessAddress ?? 'Bhubaneswar, Odisha, India — 751024',
+      supportAvailability: settings.businessIdentity?.supportAvailability ?? 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+    };
+    const next = { ...current, ...patch };
+    setSettings({
+      ...settings,
+      businessIdentity: next,
+      supportContact: next.supportEmail,
+    });
   };
 
   const handleLogoFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -1462,56 +1493,33 @@ export function SettingsView({
         <div className="space-y-4 pb-5 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-[var(--brand-text)]" />
-            <h3 className="font-display text-sm font-semibold">Individual Business Owner Identity &amp; Contact (KYC / Payment Gateway)</h3>
+            <h3 className="font-display text-sm font-semibold">Business Owner Identity &amp; Support Contact (Individual)</h3>
           </div>
           <p className="text-xs text-slate-500">
-            Edit the legal owner name, business address, support email, and phone number displayed across the Global Footer and Legal Policy pages.
+            Single source of truth for your legal owner name (use your exact full legal name from KYC documents), support email, phone number, address, and support hours. Changes update the Global Footer, all dedicated public pages (About Us, Contact Us, Terms, Privacy, Refund, Delivery), PDF receipts, and Telegram bot support automatically.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium mb-1">Legal Owner Full Name</label>
+              <label className="block text-xs font-medium mb-1">Legal Owner Full Name (KYC)</label>
               <input
                 required
+                minLength={2}
+                maxLength={120}
                 value={settings.businessIdentity?.ownerName ?? 'Arman Kumar Mohanty'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    businessIdentity: {
-                      ...(settings.businessIdentity || {
-                        supportEmail: 'support@adyansh.academy',
-                        supportPhone: '+91 98765 43210',
-                        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
-                        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-                      }),
-                      ownerName: e.target.value,
-                    },
-                  })
-                }
-                placeholder="Arman Kumar Mohanty"
+                onChange={(e) => updateBusinessIdentity({ ownerName: e.target.value })}
+                placeholder="Full legal name from KYC documents"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Official Support Email</label>
+              <label className="block text-xs font-medium mb-1">Official Support Email (Used Everywhere)</label>
               <input
                 required
                 type="email"
-                value={settings.businessIdentity?.supportEmail ?? 'support@adyansh.academy'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    businessIdentity: {
-                      ...(settings.businessIdentity || {
-                        ownerName: 'Arman Kumar Mohanty',
-                        supportPhone: '+91 98765 43210',
-                        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
-                        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-                      }),
-                      supportEmail: e.target.value,
-                    },
-                  })
-                }
+                maxLength={120}
+                value={settings.businessIdentity?.supportEmail ?? (settings.supportContact?.includes('@') ? settings.supportContact : 'support@adyansh.academy')}
+                onChange={(e) => updateBusinessIdentity({ supportEmail: e.target.value })}
                 placeholder="support@adyansh.academy"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
@@ -1520,22 +1528,11 @@ export function SettingsView({
               <label className="block text-xs font-medium mb-1">Customer Support Phone</label>
               <input
                 required
+                minLength={6}
+                maxLength={40}
                 value={settings.businessIdentity?.supportPhone ?? '+91 98765 43210'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    businessIdentity: {
-                      ...(settings.businessIdentity || {
-                        ownerName: 'Arman Kumar Mohanty',
-                        supportEmail: 'support@adyansh.academy',
-                        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
-                        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-                      }),
-                      supportPhone: e.target.value,
-                    },
-                  })
-                }
-                placeholder="+91 98765 43210"
+                onChange={(e) => updateBusinessIdentity({ supportPhone: e.target.value })}
+                placeholder="+91 XXXXX XXXXX"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
@@ -1543,21 +1540,10 @@ export function SettingsView({
               <label className="block text-xs font-medium mb-1">Customer Support Availability</label>
               <input
                 required
+                minLength={3}
+                maxLength={160}
                 value={settings.businessIdentity?.supportAvailability ?? 'Monday to Saturday, 9:00 AM – 7:00 PM IST'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    businessIdentity: {
-                      ...(settings.businessIdentity || {
-                        ownerName: 'Arman Kumar Mohanty',
-                        supportEmail: 'support@adyansh.academy',
-                        supportPhone: '+91 98765 43210',
-                        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
-                      }),
-                      supportAvailability: e.target.value,
-                    },
-                  })
-                }
+                onChange={(e) => updateBusinessIdentity({ supportAvailability: e.target.value })}
                 placeholder="Monday to Saturday, 9:00 AM – 7:00 PM IST"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
@@ -1566,31 +1552,22 @@ export function SettingsView({
               <label className="block text-xs font-medium mb-1">Business Address</label>
               <input
                 required
+                minLength={5}
+                maxLength={300}
                 value={settings.businessIdentity?.businessAddress ?? 'Bhubaneswar, Odisha, India — 751024'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    businessIdentity: {
-                      ...(settings.businessIdentity || {
-                        ownerName: 'Arman Kumar Mohanty',
-                        supportEmail: 'support@adyansh.academy',
-                        supportPhone: '+91 98765 43210',
-                        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-                      }),
-                      businessAddress: e.target.value,
-                    },
-                  })
-                }
-                placeholder="Bhubaneswar, Odisha, India — 751024"
+                onChange={(e) => updateBusinessIdentity({ businessAddress: e.target.value })}
+                placeholder="Enter your business address"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
           </div>
+          <p className="text-[11px] font-mono text-slate-500">
+            Business Type: Individual
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-xs font-medium mb-1">Support Contact</label><input value={settings.supportContact} onChange={(e) => setSettings({ ...settings, supportContact: e.target.value })} placeholder="Support email or phone" className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
-          <div><label className="block text-xs font-medium mb-1">Customer Support Bot (Telegram Link or @username)</label><input value={settings.supportBotUrl || ''} onChange={(e) => setSettings({ ...settings, supportBotUrl: e.target.value })} placeholder="https://t.me/your_support_bot or @your_support_bot" className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
+          <div className="md:col-span-2"><label className="block text-xs font-medium mb-1">Customer Support Bot (Telegram Link or @username)</label><input value={settings.supportBotUrl || ''} onChange={(e) => setSettings({ ...settings, supportBotUrl: e.target.value })} placeholder="https://t.me/your_support_bot or @your_support_bot" className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
           <div><label className="block text-xs font-medium mb-1">UPI ID</label><input value={settings.upiId} onChange={(e) => setSettings({ ...settings, upiId: e.target.value })} placeholder="yourupi@bank" className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
           <div><label className="block text-xs font-medium mb-1">Merchant Display Name</label><input value={settings.upiMerchantName} onChange={(e) => setSettings({ ...settings, upiMerchantName: e.target.value })} className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" /></div>
           <div>

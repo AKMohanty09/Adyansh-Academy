@@ -365,9 +365,21 @@ async function bootstrap() {
     res.send(svg);
   });
 
-  // Public non-PII platform info & branding for the Admin Gate and Student Mini App
+  // Public non-PII platform info & branding for the Admin Gate, Student Mini App, and public legal pages
   app.get('/api/public/platform-info', (_req, res) => {
     const db = store.read();
+    const bi = db.settings.businessIdentity;
+    const fallbackEmail =
+      typeof db.settings.supportContact === 'string' && db.settings.supportContact.includes('@')
+        ? db.settings.supportContact.trim()
+        : '';
+    const businessIdentity = {
+      ownerName: bi?.ownerName?.trim() || 'Arman Kumar Mohanty',
+      supportEmail: bi?.supportEmail?.trim() || fallbackEmail || 'support@adyansh.academy',
+      supportPhone: bi?.supportPhone?.trim() || '+91 98765 43210',
+      businessAddress: bi?.businessAddress?.trim() || 'Bhubaneswar, Odisha, India — 751024',
+      supportAvailability: bi?.supportAvailability?.trim() || 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
+    };
     res.json({
       platformName: db.settings.platformName || 'ExamSphere',
       logoUrl: db.settings.logoUrl || '',
@@ -376,13 +388,8 @@ async function bootstrap() {
       brandTagline: db.settings.brandTagline || '',
       botUsername: db.settings.telegramBotUsername.replace(/^@/, ''),
       supportBotUrl: normalizeTelegramSupportUrl(db.settings.supportBotUrl),
-      businessIdentity: db.settings.businessIdentity || {
-        ownerName: 'Arman Kumar Mohanty',
-        supportEmail: 'support@adyansh.academy',
-        supportPhone: '+91 98765 43210',
-        businessAddress: 'Bhubaneswar, Odisha, India — 751024',
-        supportAvailability: 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
-      },
+      supportContact: db.settings.supportContact || businessIdentity.supportEmail,
+      businessIdentity,
     });
   });
 

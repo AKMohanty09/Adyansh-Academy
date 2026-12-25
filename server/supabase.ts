@@ -582,6 +582,7 @@ export async function loadDatabaseFromSupabase(
     announcementMeta?: Record<string, Record<string, unknown>>;
     detectedTelegramGroups?: Array<Record<string, unknown>>;
     upiReceiptRetentionDays?: number;
+    businessIdentity?: PlatformSettings['businessIdentity'];
   };
   const cleanToggles: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(rawToggles)) {
@@ -643,6 +644,30 @@ export async function loadDatabaseFromSupabase(
         miniAppUrl: settingsRow.mini_app_url || defaultSettings.miniAppUrl,
         rateLimitPerMinute: Number(settingsRow.rate_limit_per_minute ?? defaultSettings.rateLimitPerMinute),
         sessionTimeoutMinutes: Number(settingsRow.session_timeout_minutes ?? defaultSettings.sessionTimeoutMinutes),
+        businessIdentity: {
+          ownerName:
+            typeof extMeta.businessIdentity?.ownerName === 'string' && extMeta.businessIdentity.ownerName.trim()
+              ? extMeta.businessIdentity.ownerName.trim()
+              : defaultSettings.businessIdentity!.ownerName,
+          supportEmail:
+            typeof extMeta.businessIdentity?.supportEmail === 'string' && extMeta.businessIdentity.supportEmail.trim()
+              ? extMeta.businessIdentity.supportEmail.trim()
+              : typeof settingsRow.support_contact === 'string' && settingsRow.support_contact.includes('@')
+                ? settingsRow.support_contact.trim()
+                : defaultSettings.businessIdentity!.supportEmail,
+          supportPhone:
+            typeof extMeta.businessIdentity?.supportPhone === 'string' && extMeta.businessIdentity.supportPhone.trim()
+              ? extMeta.businessIdentity.supportPhone.trim()
+              : defaultSettings.businessIdentity!.supportPhone,
+          businessAddress:
+            typeof extMeta.businessIdentity?.businessAddress === 'string' && extMeta.businessIdentity.businessAddress.trim()
+              ? extMeta.businessIdentity.businessAddress.trim()
+              : defaultSettings.businessIdentity!.businessAddress,
+          supportAvailability:
+            typeof extMeta.businessIdentity?.supportAvailability === 'string' && extMeta.businessIdentity.supportAvailability.trim()
+              ? extMeta.businessIdentity.supportAvailability.trim()
+              : defaultSettings.businessIdentity!.supportAvailability,
+        },
       }
     : defaultSettings;
 
@@ -1454,6 +1479,7 @@ class SupabaseSyncer {
             supportBotUrl: db.settings.supportBotUrl || '',
             mcqPublishMessageTemplate: db.settings.mcqPublishMessageTemplate || '',
             upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
+            businessIdentity: db.settings.businessIdentity,
             courseStartDates: Object.fromEntries(
               db.courses.filter((c) => Boolean(c.startDate)).map((c) => [c.id, c.startDate!]),
             ),

@@ -1,7 +1,11 @@
-import { useState, useEffect } from 'react';
-import { BookOpen, ShieldCheck } from 'lucide-react';
+import type { MouseEvent } from 'react';
+import { BookOpen, Clock, Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { LegalPageView } from './LegalPageView';
+import {
+  LEGAL_PAGE_ROUTES,
+  navigateToPath,
+  resolveBusinessIdentity,
+} from '../utils/legalRoutes';
 import type { PublicBrandInfo } from '../shared/types';
 
 interface GlobalFooterProps {
@@ -9,22 +13,19 @@ interface GlobalFooterProps {
 }
 
 export function GlobalFooter({ brand }: GlobalFooterProps) {
-  const [activeLegalPage, setActiveLegalPage] = useState<'about' | 'contact' | 'terms' | 'privacy' | 'refund' | 'shipping' | null>(null);
+  const identity = resolveBusinessIdentity(brand.businessIdentity, brand.supportContact);
 
-  if (activeLegalPage) {
-    return (
-      <LegalPageView
-        brand={brand}
-        page={activeLegalPage}
-        onBack={() => setActiveLegalPage(null)}
-      />
-    );
-  }
+  const handleNavClick = (e: MouseEvent<HTMLAnchorElement>, path: string) => {
+    // Allow new-tab / modifier clicks to work naturally as real links
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    navigateToPath(path);
+  };
 
   return (
-    <footer className="w-full border-t border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-700 dark:text-on-surface-variant pt-12 pb-16 px-4 sm:px-8 lg:px-12 transition-colors">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-10">
-        {/* Brand & Mission Column */}
+    <footer className="w-full border-t border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-700 dark:text-on-surface-variant pt-10 pb-12 sm:pt-12 sm:pb-14 px-4 sm:px-8 lg:px-12 transition-colors">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10">
+        {/* Brand & Legal Ownership Column */}
         <div className="md:col-span-5 space-y-4">
           <div className="flex items-center gap-3">
             <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="md" />
@@ -41,115 +42,124 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
             {brand.platformName} is an online learning platform providing educational courses, competitive examination preparation, practice tests and digital learning resources.
           </p>
           <div className="p-3.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest space-y-1 text-xs">
-            <p className="font-semibold text-slate-900 dark:text-on-surface">
-              Business operated by: Arman Kumar Mohanty
+            <p className="font-semibold text-slate-900 dark:text-on-surface break-words">
+              Business operated by: {identity.ownerName}
             </p>
-            <p className="text-slate-500 dark:text-outline font-mono text-[11px]">
-              Business Type: Individual (Sole Proprietorship)
+            <p className="text-slate-600 dark:text-on-surface-variant font-mono text-[11px]">
+              Business Type: Individual
             </p>
           </div>
         </div>
 
-        {/* Quick Links Column */}
+        {/* Dedicated Public Pages Navigation Column */}
         <div className="md:col-span-4 space-y-3">
           <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-on-surface">
-            Compliance &amp; Legal Policies
+            Information &amp; Policies
           </h4>
           <ul className="space-y-2 text-xs sm:text-sm font-medium">
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('about')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                About Us
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('contact')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                Contact Us
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('terms')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                Terms &amp; Conditions
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('privacy')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                Privacy Policy
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('refund')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                Refund &amp; Cancellation Policy
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => setActiveLegalPage('shipping')}
-                className="hover:text-[var(--brand-text)] transition-colors cursor-pointer text-left"
-              >
-                Shipping &amp; Course Delivery Policy
-              </button>
-            </li>
+            {LEGAL_PAGE_ROUTES.map((route) => (
+              <li key={route.slug}>
+                <a
+                  href={route.path}
+                  onClick={(e) => handleNavClick(e, route.path)}
+                  className="inline-flex items-center hover:text-[var(--brand-text)] transition-colors"
+                >
+                  {route.label}
+                </a>
+              </li>
+            ))}
           </ul>
         </div>
 
-        {/* Trust & Verification Column */}
+        {/* Contact & Verification Column */}
         <div className="md:col-span-3 space-y-3">
           <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-on-surface">
-            Secure Operations
+            Support &amp; Operations
           </h4>
-          <div className="space-y-2.5 text-xs text-slate-600 dark:text-on-surface-variant">
+          <div className="space-y-2 text-xs text-slate-600 dark:text-on-surface-variant">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-success shrink-0" />
-              <span>Verified Individual Merchant</span>
+              <span>Individual Online Education Business</span>
             </div>
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
-              <span>Instant Digital Course Delivery</span>
+              <span>Digital Course Delivery</span>
             </div>
           </div>
-          <p className="text-[11px] text-slate-400 dark:text-outline pt-2">
-            Support Email: support@adyansh.academy<br />
-            Phone: +91 98765 43210
-          </p>
+          <div className="space-y-1.5 pt-2 text-xs text-slate-600 dark:text-on-surface-variant">
+            <a
+              href={`mailto:${identity.supportEmail}`}
+              className="flex items-center gap-2 hover:text-[var(--brand-text)] transition-colors break-all"
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-outline" />
+              <span>{identity.supportEmail}</span>
+            </a>
+            <a
+              href={`tel:${identity.supportPhone.replace(/[^\d+]/g, '')}`}
+              className="flex items-center gap-2 hover:text-[var(--brand-text)] transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-outline" />
+              <span>{identity.supportPhone}</span>
+            </a>
+            {identity.businessAddress && (
+              <div className="flex items-start gap-2">
+                <MapPin className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-outline mt-0.5" />
+                <span className="leading-snug">{identity.businessAddress}</span>
+              </div>
+            )}
+            {identity.supportAvailability && (
+              <div className="flex items-start gap-2">
+                <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-outline mt-0.5" />
+                <span className="leading-snug">{identity.supportAvailability}</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Bottom Copyright Bar */}
-      <div className="max-w-7xl mx-auto mt-10 pt-6 border-t border-slate-200/80 dark:border-outline-variant flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-outline">
+      <div className="max-w-7xl mx-auto mt-8 sm:mt-10 pt-5 sm:pt-6 border-t border-slate-200/80 dark:border-outline-variant flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline text-center sm:text-left">
         <p>&copy; 2026 {brand.platformName}. All rights reserved.</p>
-        <div className="flex items-center gap-4">
-          <button type="button" onClick={() => setActiveLegalPage('privacy')} className="hover:underline cursor-pointer">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <a
+            href="/about"
+            onClick={(e) => handleNavClick(e, '/about')}
+            className="hover:text-[var(--brand-text)] hover:underline"
+          >
+            About
+          </a>
+          <span aria-hidden="true">&middot;</span>
+          <a
+            href="/privacy"
+            onClick={(e) => handleNavClick(e, '/privacy')}
+            className="hover:text-[var(--brand-text)] hover:underline"
+          >
             Privacy
-          </button>
-          <span>&middot;</span>
-          <button type="button" onClick={() => setActiveLegalPage('terms')} className="hover:underline cursor-pointer">
+          </a>
+          <span aria-hidden="true">&middot;</span>
+          <a
+            href="/terms"
+            onClick={(e) => handleNavClick(e, '/terms')}
+            className="hover:text-[var(--brand-text)] hover:underline"
+          >
             Terms
-          </button>
-          <span>&middot;</span>
-          <button type="button" onClick={() => setActiveLegalPage('contact')} className="hover:underline cursor-pointer">
+          </a>
+          <span aria-hidden="true">&middot;</span>
+          <a
+            href="/refund-policy"
+            onClick={(e) => handleNavClick(e, '/refund-policy')}
+            className="hover:text-[var(--brand-text)] hover:underline"
+          >
+            Refunds
+          </a>
+          <span aria-hidden="true">&middot;</span>
+          <a
+            href="/contact"
+            onClick={(e) => handleNavClick(e, '/contact')}
+            className="hover:text-[var(--brand-text)] hover:underline"
+          >
             Support
-          </button>
+          </a>
         </div>
       </div>
     </footer>

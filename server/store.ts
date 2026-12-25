@@ -179,7 +179,24 @@ class PlatformStore {
         const raw = fs.readFileSync(DATA_FILE, 'utf8');
         const parsed = JSON.parse(raw) as PlatformDatabase;
         // Merge default settings cleanly in case new keys were added
-        parsed.settings = { ...buildDefaultSettings(), ...(parsed.settings || {}) };
+        const defaultSettings = buildDefaultSettings();
+        const incomingSettings = parsed.settings || ({} as PlatformSettings);
+        const fallbackEmail =
+          typeof incomingSettings.supportContact === 'string' && incomingSettings.supportContact.includes('@')
+            ? incomingSettings.supportContact.trim()
+            : '';
+        parsed.settings = {
+          ...defaultSettings,
+          ...incomingSettings,
+          businessIdentity: {
+            ...defaultSettings.businessIdentity!,
+            ...(fallbackEmail ? { supportEmail: fallbackEmail } : {}),
+            ...(incomingSettings.businessIdentity || {}),
+          },
+        };
+        if (!parsed.settings.supportContact && parsed.settings.businessIdentity?.supportEmail) {
+          parsed.settings.supportContact = parsed.settings.businessIdentity.supportEmail;
+        }
         parsed.liveExamSessions = parsed.liveExamSessions || [];
         parsed.telegramQuizPolls = parsed.telegramQuizPolls || [];
         parsed.telegramQuizAnswers = parsed.telegramQuizAnswers || [];

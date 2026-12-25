@@ -31,6 +31,15 @@ import {
   SettingsView,
 } from './components/admin/OperationsViews';
 import { StudentMiniApp } from './components/miniapp/StudentMiniApp';
+import { LegalPageView } from './components/LegalPageView';
+import {
+  APP_NAVIGATE_EVENT,
+  DEFAULT_BUSINESS_IDENTITY,
+  getLegalPageMeta,
+  navigateToPath,
+  parseLegalPageFromPath,
+  resolveBusinessIdentity,
+} from './utils/legalRoutes';
 import type { PublicBrandInfo } from './shared/types';
 
 type AppMode = 'admin' | 'miniapp';
@@ -43,6 +52,8 @@ const DEFAULT_BRAND: PublicBrandInfo = {
   themeMode: 'dark',
   brandTagline: 'Competitive Exam Prep & Live Quiz Platform',
   botUsername: '',
+  supportContact: DEFAULT_BUSINESS_IDENTITY.supportEmail,
+  businessIdentity: DEFAULT_BUSINESS_IDENTITY,
 };
 
 function resolveSystemTheme(): 'light' | 'dark' {
@@ -156,9 +167,28 @@ export default function App() {
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(resolveSystemTheme);
   const theme: 'light' | 'dark' = themePref === 'system' ? systemTheme : themePref;
 
-  const [mode] = useState<AppMode>(() =>
-    window.location.pathname.startsWith('/miniapp') ? 'miniapp' : 'admin',
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const lastAppPathRef = useRef<string>(
+    window.location.pathname.startsWith('/miniapp') ? '/miniapp' : '/',
   );
+  const mode: AppMode = pathname.startsWith('/miniapp') ? 'miniapp' : 'admin';
+  const activeLegalPage = parseLegalPageFromPath(pathname);
+
+  useEffect(() => {
+    if (!parseLegalPageFromPath(pathname)) {
+      lastAppPathRef.current = pathname.startsWith('/miniapp') ? '/miniapp' : '/';
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    const syncPath = () => setPathname(window.location.pathname || '/');
+    window.addEventListener('popstate', syncPath);
+    window.addEventListener(APP_NAVIGATE_EVENT, syncPath);
+    return () => {
+      window.removeEventListener('popstate', syncPath);
+      window.removeEventListener(APP_NAVIGATE_EVENT, syncPath);
+    };
+  }, []);
   const [authStatus, setAuthStatus] = useState<{
     loaded: boolean;
     setupRequired: boolean;
@@ -189,6 +219,7 @@ export default function App() {
       .then((info) => {
         const isLegacyDefaultColor = (info.brandColor || '').toLowerCase() === '#4338ca';
         const isLegacyDefaultName = (info.platformName || '').trim() === 'ExamSphere';
+        const resolvedIdentity = resolveBusinessIdentity(info.businessIdentity, info.supportContact);
         const next: PublicBrandInfo = {
           platformName: isLegacyDefaultName ? 'Adyansh Academy' : info.platformName || 'Adyansh Academy',
           logoUrl: info.logoUrl || '',
@@ -197,6 +228,8 @@ export default function App() {
           brandTagline: info.brandTagline || 'Competitive Exam Prep & Live Quiz Platform',
           botUsername: info.botUsername || '',
           supportBotUrl: info.supportBotUrl || '',
+          supportContact: info.supportContact || resolvedIdentity.supportEmail,
+          businessIdentity: resolvedIdentity,
         };
         setBrand(next);
         try {
@@ -239,7 +272,10 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.style.colorScheme = theme;
     applyBrandVariables(brand, theme === 'dark');
-  }, [theme, brand]);
+    if (activeLegalPage) {
+      document.title = `${getLegalPageMeta(activeLegalPage).title} — ${brand.platformName}`;
+    }
+  }, [theme, brand, activeLegalPage]);
 
   useEffect(() => {
     loadBrand(false);
@@ -283,14 +319,22 @@ export default function App() {
       if (event === 'settings:updated') {
         const brandPatch = p as Partial<PublicBrandInfo> | null;
         if (brandPatch && brandPatch.platformName) {
-          setBrand((prev) => ({
-            platformName: brandPatch.platformName || prev.platformName,
-            logoUrl: brandPatch.logoUrl ?? prev.logoUrl,
-            brandColor: brandPatch.brandColor || prev.brandColor,
-            themeMode: brandPatch.themeMode || prev.themeMode,
-            brandTagline: brandPatch.brandTagline ?? prev.brandTagline,
-            botUsername: brandPatch.botUsername ?? prev.botUsername,
-          }));
+          setBrand((prev) => {
+            const nextIdentity = brandPatch.businessIdentity
+              ? resolveBusinessIdentity(brandPatch.businessIdentity, brandPatch.supportContact)
+              : prev.businessIdentity;
+            return {
+              platformName: brandPatch.platformName || prev.platformName,
+              logoUrl: brandPatch.logoUrl ?? prev.logoUrl,
+              brandColor: brandPatch.brandColor || prev.brandColor,
+              themeMode: brandPatch.themeMode || prev.themeMode,
+              brandTagline: brandPatch.brandTagline ?? prev.brandTagline,
+              botUsername: brandPatch.botUsername ?? prev.botUsername,
+              supportBotUrl: brandPatch.supportBotUrl ?? prev.supportBotUrl,
+              supportContact: brandPatch.supportContact ?? nextIdentity?.supportEmail ?? prev.supportContact,
+              businessIdentity: nextIdentity,
+            };
+          });
           if (brandPatch.themeMode) {
             setThemePref(brandPatch.themeMode);
             try {
@@ -403,7 +447,7 @@ export default function App() {
   });
 
   useHardwareBackNavigation({
-    enabled: mode === 'admin' && Boolean(authStatus.admin) && adminBackResolution !== 'exit',
+    enabled: !activeLegalPage && mode === 'admin' && Boolean(authStatus.admin) && adminBackResolution !== 'exit',
     onBack: () => {
       if (adminBackResolution === 'close_drawer') {
         setAdminDrawerOpen(false);
@@ -416,7 +460,17 @@ export default function App() {
   });
 
   let content;
-  if (mode === 'miniapp') {
+  if (activeLegalPage) {
+    content = (
+      <LegalPageView
+        brand={brand}
+        page={activeLegalPage}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onBack={() => navigateToPath(lastAppPathRef.current || '/')}
+      />
+    );
+  } else if (mode === 'miniapp') {
     content = (
       <StudentMiniApp
         brand={brand}
