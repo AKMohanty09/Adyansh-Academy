@@ -77,8 +77,12 @@ interface EnrichedExam extends LiveExamination {
   runner?: RunnerState;
   sessionsCount?: number;
   latestSession?: LiveExamSession | null;
+  avgPercentage?: number;
+  highestScore?: number;
   counts: {
     eligible: number;
+    groupMembers?: number;
+    enrolledCount?: number;
     waiting: number;
     active: number;
     submitted: number;
@@ -101,6 +105,8 @@ interface MonitorData {
     lastError?: string;
   };
   community?: { groupName: string; telegramGroupId: string; inviteUrl?: string } | null;
+  groupMemberCount?: number;
+  enrolledCount?: number;
   liveSessions?: LiveExamSession[];
   activeSessionId?: string | null;
   selectedSession?: LiveExamSession | null;
@@ -177,6 +183,7 @@ export function GroupLiveQuizzesPage({
   const [monitor, setMonitor] = useState<MonitorData | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busyExamId, setBusyExamId] = useState('');
   const [downloadingId, setDownloadingId] = useState('');
   const [finishConfirmId, setFinishConfirmId] = useState<string | null>(null);
@@ -195,7 +202,6 @@ export function GroupLiveQuizzesPage({
   const [timePerQuestionSeconds, setTimePerQuestionSeconds] = useState(30);
   const [marksPerCorrect, setMarksPerCorrect] = useState(2);
   const [negativeMarking, setNegativeMarking] = useState(0.66);
-  const [eligibilityType, setEligibilityType] = useState<'enrolled_only' | 'all_students'>('enrolled_only');
   const [scheduling, setScheduling] = useState(false);
 
   // Runner studio controls
@@ -222,9 +228,17 @@ export function GroupLiveQuizzesPage({
   );
 
   const load = async () => {
-    const res = await adminApi.get<{ examinations: EnrichedExam[] }>('/api/admin/exams');
-    setExams(res.examinations);
-    return res.examinations;
+    try {
+      const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
+      const res = await adminApi.get<{ examinations: EnrichedExam[] }>(`/api/admin/exams${qs}`);
+      setExams(Array.isArray(res.examinations) ? res.examinations : []);
+      setLoadError('');
+      return Array.isArray(res.examinations) ? res.examinations : [];
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load live quizzes.';
+      setLoadError(msg);
+      throw err;
+    }
   };
 
   const fetchMonitor = async (examId: string, sessionId?: string) => {
@@ -257,7 +271,12 @@ export function GroupLiveQuizzesPage({
   };
 
   useEffect(() => {
-    load().catch(() => {}).finally(() => setLoading(false));
+    setLoading(true);
+    load()
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'Failed loading live quizzes.');
+      })
+      .finally(() => setLoading(false));
   }, [refreshSignal, courseId]);
 
   useEffect(() => {
@@ -280,6 +299,19 @@ export function GroupLiveQuizzesPage({
         parent: groupName,
         title: 'Live Quizzes',
         onBack: () => onBackToGroupHubRef.current(),
+        actions: (
+          <button
+            type="button"
+            onClick={() => {
+              setScheduledStartLocal(defaultScheduledLocalValue());
+              setPage('schedule');
+            }}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>Schedule Live Exam</span>
+          </button>
+        ),
       });
     } else if (page === 'schedule') {
       updateHeader({
@@ -379,7 +411,6 @@ export function GroupLiveQuizzesPage({
         marksPerCorrect: Number(marksPerCorrect),
         negativeMarking: Number(negativeMarking),
         scheduledStartAt: new Date(startMs).toISOString(),
-        eligibilityType,
         status: 'scheduled',
         leaderboardEnabled: true,
         provisionalLeaderboard: true,
@@ -611,7 +642,7 @@ export function GroupLiveQuizzesPage({
               />
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="grp-ex-sched" className="block text-xs font-semibold mb-1.5">
                 Scheduled Date &amp; Time
               </label>
@@ -622,22 +653,6 @@ export function GroupLiveQuizzesPage({
                 value={scheduledStartLocal}
                 onChange={(e) => setScheduledStartLocal(e.target.value)}
                 className="w-full h-10 px-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="grp-ex-elig" className="block text-xs font-semibold mb-1.5">
-                Leaderboard Eligibility
-              </label>
-              <CustomSelect
-                id="grp-ex-elig"
-                value={eligibilityType}
-                onChange={(val) => setEligibilityType(val as 'enrolled_only' | 'all_students')}
-                options={[
-                  { value: 'enrolled_only', label: 'Enrolled Course Students Only' },
-                  { value: 'all_students', label: 'All Registered Students' },
-                ]}
-                ariaLabel="Leaderboard eligibility"
               />
             </div>
 
@@ -707,8 +722,13 @@ export function GroupLiveQuizzesPage({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-[12px] bg-[var(--brand-soft)] border border-[var(--brand-border)] text-xs text-slate-700 dark:text-slate-300">
-            Questions are <strong>created manually or uploaded via CSV</strong> in the next step after scheduling, and are automatically cleared after exam completion while retaining student results.
+          <div className="p-3.5 rounded-[12px] bg-[var(--brand-soft)] border border-[var(--brand-border)] text-xs text-slate-700 dark:text-slate-300 space-y-1">
+            <p>
+              All verified students who have joined <strong>{groupName}</strong> are automatically eligible to participate and appear on the leaderboard.
+            </p>
+            <p>
+              Questions are <strong>created manually or uploaded via CSV</strong> in the next step after scheduling, and are automatically cleared after exam completion while retaining student results.
+            </p>
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-outline-variant">
@@ -1395,35 +1415,30 @@ export function GroupLiveQuizzesPage({
   // ---------------- PAGE: LIVE QUIZZES LIST FOR THIS GROUP ----------------
   return (
     <div className="space-y-5">
-      <div className="p-4 sm:p-5 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-on-surface">
-            Live Quizzes for {courseName}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-outline mt-0.5">
-            Schedule live exams for <strong>{groupName}</strong>, create questions manually or via CSV, and run timed Telegram group polls.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setScheduledStartLocal(defaultScheduledLocalValue());
-            setPage('schedule');
-          }}
-          className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold shrink-0 w-full sm:w-auto cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Schedule Live Exam
-        </button>
-      </div>
-
       {!hasLinkedGroup && (
         <div className="p-4 rounded-[14px] border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
           Connect your bot to <strong>{groupName}</strong> in Telegram first before starting a live exam in the group. You can still schedule and prepare questions right now.
         </div>
       )}
 
+      {loadError && (
+        <div className="p-4 rounded-[14px] border border-red-300/70 dark:border-red-800/70 bg-red-50/80 dark:bg-red-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-red-700 dark:text-red-300">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              load().catch(() => {}).finally(() => setLoading(false));
+            }}
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[10px] border border-red-300 dark:border-red-700 bg-white dark:bg-surface-container font-semibold cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
+          </button>
+        </div>
+      )}
+
       {loading && courseExams.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading live quizzes..." />
+        <AppPreloader variant="admin_live_quizzes" fullScreen={false} message="Loading live quizzes..." />
       ) : courseExams.length === 0 ? (
         <div className="p-8 text-center rounded-[18px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
           <div className="w-11 h-11 rounded-2xl bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center mx-auto">
@@ -1506,11 +1521,20 @@ export function GroupLiveQuizzesPage({
                     <p className="text-slate-500 dark:text-outline">Participants</p>
                     <p className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
                       {ex.counts?.submitted ?? 0}
+                      {(ex.counts?.submitted ?? 0) > 0 && typeof ex.avgPercentage === 'number' ? (
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-outline ml-1">
+                          · {ex.avgPercentage}% avg
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <div>
-                    <p className="text-slate-500 dark:text-outline">Eligible</p>
-                    <p className="font-mono font-bold tabular-nums mt-0.5">{ex.counts?.eligible ?? 0}</p>
+                    <p className="text-slate-500 dark:text-outline">
+                      {ex.community ? 'Group Members' : 'Enrolled'}
+                    </p>
+                    <p className="font-mono font-bold tabular-nums mt-0.5">
+                      {ex.community ? (ex.counts?.groupMembers ?? ex.counts?.eligible ?? 0) : (ex.counts?.enrolledCount ?? ex.counts?.eligible ?? 0)}
+                    </p>
                   </div>
                 </div>
               </article>

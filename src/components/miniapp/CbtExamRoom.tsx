@@ -292,14 +292,14 @@ export function CbtExamRoom({ examId, studentName, onExit, wsAnnouncement }: Cbt
               <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={r.topicBreakdown}>
-                    <XAxis dataKey="topic" tick={{ fontSize: 11, fill: '#97A8B7' }} />
-                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#97A8B7' }} />
+                    <XAxis dataKey="topic" tick={{ fontSize: 11, fill: '#8B95A3' }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#8B95A3' }} />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#12212C',
-                        borderColor: '#283642',
+                        backgroundColor: '#0D1014',
+                        borderColor: '#252A32',
                         borderRadius: '10px',
-                        color: '#E7EEF4',
+                        color: '#F3F5F8',
                       }}
                     />
                     <Bar dataKey="accuracy" fill="#F5A623" radius={[6, 6, 0, 0]} name="Accuracy %" />

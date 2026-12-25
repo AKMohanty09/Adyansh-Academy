@@ -27,6 +27,7 @@ import {
   sendTelegramMessageWithId,
   sendTelegramPhoto,
 } from '../telegram.ts';
+import { dispatchCourseActivationTelegram } from '../courseActivationTelegram.ts';
 import { normalizeTelegramSupportUrl } from '../groupScheduler.ts';
 import { dispatchAnnouncementToRecipients } from '../announcementScheduler.ts';
 import {
@@ -39,8 +40,12 @@ import {
   renderMcqPublishMessage,
   shouldAutoNotifyOnMcqSetSave,
 } from '../../src/utils/mcqNotification.ts';
-import { generateEnrollmentReceiptPdfBuffer } from '../pdfReport.ts';
+import {
+  buildEnrollmentReceiptPdfInput,
+  generateEnrollmentReceiptPdfBuffer,
+} from '../pdfReport.ts';
 import { formatGroupLeaderboardHtml, parseCsvQuestions } from '../../src/utils/examEngine.ts';
+import { MAX_COURSE_DESCRIPTION_LENGTH, sanitizeCourseHtml } from '../../src/utils/courseHtml.ts';
 import { buildDashboardAnalytics } from '../../src/utils/dashboardAnalytics.ts';
 import {
   buildTelegramAddBotToGroupUrl,
@@ -52,7 +57,7 @@ import {
   buildStudentExamPdf,
   liveQuizRunner,
   postScheduledQuizAnnouncement,
-  resolveEffectiveSessionId,
+  resolveExamPollsAndAnswers,
 } from '../liveQuizRunner.ts';
 import {
   buildMcqSetLeaderboardPayload,
@@ -62,8 +67,8 @@ import { getRazorpayConfigStatus } from '../razorpay.ts';
 import { countCouponUsage, normalizeCouponCode } from '../../src/utils/checkoutPricing.ts';
 import type { Coupon } from '../../src/shared/types.ts';
 import {
+  isAdminVisiblePayment,
   isPendingPaymentStatus,
-  isRefundPaymentStatus,
   isVerifiedPaymentStatus,
   normalizePaymentStatus,
 } from '../../src/utils/upiReconciliation.ts';
@@ -114,9 +119,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const upcomingExams = db.examinations.filter((e) => ['scheduled', 'registration_open', 'waiting_room'].includes(e.status)).length;
     const liveExams = db.examinations.filter((e) => e.status === 'live').length;
     const completedExams = db.examinations.filter((e) => ['completed', 'results_pending', 'results_published'].includes(e.status)).length;
-    const pendingPayments = db.payments.filter((p) => isPendingPaymentStatus(p.status)).length;
-    const verifiedPayments = db.payments.filter((p) => isVerifiedPaymentStatus(p.status));
-    const totalRevenue = verifiedPayments.reduce((acc, p) => acc + p.expectedAmount, 0);
+    const adminVisiblePayments = db.payments.filter((p) => isAdminVisiblePayment(p));
+    const pendingPayments = adminVisiblePayments.filter((p) => isPendingPaymentStatus(p.status)).length;
+    const verifiedPayments = adminVisiblePayments.filter((p) => isVerifiedPaymentStatus(p.status));
+    const totalRevenue = verifiedPayments.reduce(
+      (acc, p) => acc + Number(p.finalAmount ?? p.expectedAmount ?? 0),
+      0,
+    );
     const activeMemberships = db.memberships.filter((m) => m.status === 'active').length;
     const pendingTickets = db.supportTickets.filter((t) => ['open', 'in_progress', 'awaiting_student'].includes(t.status)).length;
 
@@ -130,7 +139,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         chapters: db.chapters,
         mcqSets: db.mcqSets,
         students: db.students,
-        payments: db.payments,
+        payments: adminVisiblePayments,
         practiceAttempts: db.practiceAttempts,
         examinations: db.examinations,
         examSessions: db.examSessions,
@@ -143,11 +152,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const recentRegistrations = [...db.students]
       .sort((a, b) => b.registeredAt.localeCompare(a.registeredAt))
       .slice(0, 5);
-    const recentPurchases = [...db.payments]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const recentPurchases = [...adminVisiblePayments]
+      .sort((a, b) =>
+        String(b.verificationTimestamp || b.verifiedAt || b.updatedAt || b.createdAt).localeCompare(
+          String(a.verificationTimestamp || a.verifiedAt || a.updatedAt || a.createdAt),
+        ),
+      )
       .slice(0, 5)
       .map((p) => ({
         ...p,
+        expectedAmount: Number(p.finalAmount ?? p.expectedAmount ?? 0),
         studentName: db.students.find((s) => s.id === p.studentId)?.name || 'Student',
         courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course',
       }));
@@ -275,7 +289,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         ...st,
         avatarProxyUrl: buildStudentAvatarProxyUrl(st.id),
         enrollments,
-        paymentsCount: db.payments.filter((p) => p.studentId === st.id).length,
+        paymentsCount: db.payments.filter((p) => p.studentId === st.id && isAdminVisiblePayment(p)).length,
         examCount: liveExamIds.size,
         cbtCount,
         liveExamCount: liveExamIds.size,
@@ -371,7 +385,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         .filter((e) => e.studentId === student.id)
         .map((e) => ({ ...e, courseName: db.courses.find((c) => c.id === e.courseId)?.name || 'Course' })),
       payments: db.payments
-        .filter((p) => p.studentId === student.id)
+        .filter((p) => p.studentId === student.id && isAdminVisiblePayment(p))
         .map((p) => ({ ...p, courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course' })),
       practiceAttempts,
       examSessions: [...examSessionsFromDb, ...extraTelegramSessions],
@@ -501,68 +515,26 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const days = parsed.data.validityDays ?? course.validityDays;
     const existing = db.enrollments.find((e) => e.studentId === student.id && e.courseId === course.id);
+    const isExtended = Boolean(existing);
+    const nowIso = new Date().toISOString();
+    let targetEnr = existing;
     if (existing) {
       const base = Math.max(Date.now(), new Date(existing.expiresAt).getTime());
       existing.expiresAt = new Date(base + days * 86_400_000).toISOString();
       existing.status = 'active';
       store.addAudit(actor(req), 'Course Validity Extended', 'student', student.id, `Extended ${course.name} by ${days} days`);
     } else {
-      db.enrollments.push({
+      targetEnr = {
         id: uid('enr'),
         studentId: student.id,
         courseId: course.id,
         source: 'admin_grant',
-        grantedAt: new Date().toISOString(),
+        grantedAt: nowIso,
         expiresAt: new Date(Date.now() + days * 86_400_000).toISOString(),
         status: 'active',
-      });
+      };
+      db.enrollments.push(targetEnr);
       store.addAudit(actor(req), 'Course Access Granted', 'student', student.id, `Manually enrolled in ${course.name} (${days} days)`);
-    }
-
-    // Generate real single-use invite link (or fall back to admin-configured group inviteUrl)
-    let inviteUrl: string | undefined;
-    let inviteWarning: string | undefined;
-    const community = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    if (community) {
-      const invite = await createSingleUseInviteLink(
-        community.telegramGroupId,
-        Math.floor(Date.now() / 1000) + 7 * 86400,
-        student.name,
-      );
-      if (invite.ok && invite.inviteUrl) {
-        inviteUrl = invite.inviteUrl;
-        db.inviteLinks.unshift({
-          id: uid('inv'),
-          communityId: community.id,
-          studentId: student.id,
-          inviteUrl: invite.inviteUrl,
-          memberLimit: 1,
-          expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
-          isRevoked: false,
-          createdAt: new Date().toISOString(),
-        });
-      } else {
-        inviteWarning = invite.error || 'Telegram could not create a single-use invite link.';
-        if (isValidTelegramInviteUrl(community.inviteUrl)) {
-          inviteUrl = community.inviteUrl.trim();
-        }
-      }
-      const existingMem = db.memberships.find((m) => m.communityId === community.id && m.studentId === student.id);
-      if (!existingMem && inviteUrl) {
-        db.memberships.push({
-          id: uid('mem'),
-          communityId: community.id,
-          studentId: student.id,
-          status: 'invited',
-        });
-      }
-      await sendTelegramMessage(
-        student.telegramId,
-        `<b>Course Access Granted!</b>\nCourse unlocked: <b>${escapeTelegramHtml(course.name)}</b>\nValidity: ${days} days${inviteUrl ? `\n\nTap below to join <b>${escapeTelegramHtml(community.groupName)}</b>:\n${inviteUrl}` : ''}`,
-        inviteUrl
-          ? { inline_keyboard: [[{ text: 'Join Course Group', url: inviteUrl }]] }
-          : undefined,
-      );
     }
 
     const saved = await store.saveNow();
@@ -570,6 +542,27 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(500).json({ error: saved.error || 'Failed to save enrollment to Supabase.' });
       return;
     }
+
+    // Generate single-use Telegram group invite + send ONE unified activation message (thumbnail, receipt, group link)
+    let inviteUrl: string | undefined;
+    let inviteWarning: string | undefined;
+    try {
+      const activation = await dispatchCourseActivationTelegram({
+        student,
+        course: { ...course, validityDays: days },
+        enrollment: targetEnr,
+        enrollmentSourceOverride: 'admin_grant',
+        paymentStatusOverride: isExtended ? 'VALIDITY EXTENDED' : 'ADMIN GRANTED',
+        issuedAtOverride: nowIso,
+        isExtended,
+        persistInviteMutation: true,
+      });
+      inviteUrl = activation.inviteUrl;
+      inviteWarning = activation.inviteWarning;
+    } catch {
+      // Non-fatal Telegram delivery error
+    }
+
     broadcast('course:updated', { courseId: course.id, studentId: student.id });
     res.json({ ok: true, inviteUrl, inviteWarning });
   });
@@ -636,10 +629,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   router.post('/courses', async (req, res) => {
     const schema = z.object({
       name: z.string().min(2).max(120),
-      description: z.string().max(600).default(''),
+      description: z.string().max(MAX_COURSE_DESCRIPTION_LENGTH).default(''),
       thumbnailUrl: z.string().max(500_000).optional(),
       isFree: z.boolean().default(false),
       priceInr: z.number().min(0).max(500000).default(0),
+      originalPriceInr: z.number().min(0).max(500000).nullable().optional(),
+      offerBannerHeading: z.string().max(40).nullable().optional(),
+      offerBannerSubheading: z.string().max(140).nullable().optional(),
       validityDays: z.number().int().min(1).max(1825).default(180),
       startDate: z.string().max(40).optional(),
       status: z.enum(['draft', 'published', 'archived']).default('published'),
@@ -668,14 +664,22 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: 'Group profile image must be a valid https:// URL or PNG/JPEG/WebP upload.' });
       return;
     }
+    const sellingPrice = parsed.data.isFree ? 0 : parsed.data.priceInr;
+    const rawOriginalPrice =
+      typeof parsed.data.originalPriceInr === 'number' && parsed.data.originalPriceInr > sellingPrice && !parsed.data.isFree
+        ? parsed.data.originalPriceInr
+        : undefined;
     const db = store.read();
     const course = {
       id: uid('crs'),
       name: parsed.data.name,
-      description: parsed.data.description,
+      description: sanitizeCourseHtml(parsed.data.description),
       thumbnailUrl: parsed.data.thumbnailUrl?.trim() || '',
       isFree: parsed.data.isFree,
-      priceInr: parsed.data.isFree ? 0 : parsed.data.priceInr,
+      priceInr: sellingPrice,
+      originalPriceInr: rawOriginalPrice,
+      offerBannerHeading: parsed.data.offerBannerHeading?.trim() || undefined,
+      offerBannerSubheading: parsed.data.offerBannerSubheading?.trim() || undefined,
       validityDays: parsed.data.validityDays,
       startDate: parsed.data.startDate?.trim() || undefined,
       status: parsed.data.status,
@@ -739,10 +743,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const schema = z.object({
       name: z.string().min(2).max(120).optional(),
-      description: z.string().max(600).optional(),
+      description: z.string().max(MAX_COURSE_DESCRIPTION_LENGTH).optional(),
       thumbnailUrl: z.string().max(500_000).optional(),
       isFree: z.boolean().optional(),
       priceInr: z.number().min(0).max(500000).optional(),
+      originalPriceInr: z.number().min(0).max(500000).nullable().optional(),
+      offerBannerHeading: z.string().max(40).nullable().optional(),
+      offerBannerSubheading: z.string().max(140).nullable().optional(),
       validityDays: z.number().int().min(1).max(1825).optional(),
       startDate: z.string().max(40).optional(),
       status: z.enum(['draft', 'published', 'archived']).optional(),
@@ -758,10 +765,28 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     const backup = { ...course };
-    Object.assign(course, parsed.data, { updatedAt: new Date().toISOString() });
+    const {
+      description: rawDesc,
+      originalPriceInr: rawMrp,
+      offerBannerHeading: rawHeading,
+      offerBannerSubheading: rawSubheading,
+      ...rest
+    } = parsed.data;
+    Object.assign(course, rest, { updatedAt: new Date().toISOString() });
+    if (rawDesc !== undefined) course.description = sanitizeCourseHtml(rawDesc);
     if (parsed.data.startDate !== undefined) course.startDate = parsed.data.startDate.trim() || undefined;
     if (parsed.data.thumbnailUrl !== undefined) course.thumbnailUrl = parsed.data.thumbnailUrl.trim();
-    if (course.isFree) course.priceInr = 0;
+    if (rawHeading !== undefined) course.offerBannerHeading = rawHeading?.trim() || undefined;
+    if (rawSubheading !== undefined) course.offerBannerSubheading = rawSubheading?.trim() || undefined;
+    if (course.isFree) {
+      course.priceInr = 0;
+      course.originalPriceInr = undefined;
+    } else if (rawMrp !== undefined) {
+      course.originalPriceInr =
+        typeof rawMrp === 'number' && rawMrp > course.priceInr ? rawMrp : undefined;
+    } else if (course.originalPriceInr !== undefined && course.originalPriceInr <= course.priceInr) {
+      course.originalPriceInr = undefined;
+    }
     store.addAudit(actor(req), 'Course Updated', 'course', course.id, `${course.name} (${course.status})`);
     const saved = await store.saveNow();
     if (!saved.ok) {
@@ -832,6 +857,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     db.chapters = db.chapters.filter((ch) => !subIds.has(ch.subjectId));
     db.subjects = db.subjects.filter((s) => s.courseId !== course.id);
     db.enrollments = db.enrollments.filter((e) => e.courseId !== course.id);
+    db.payments = db.payments.filter((p) => p.courseId !== course.id);
     db.courses = db.courses.filter((c) => c.id !== course.id);
     store.addAudit(actor(req), 'Course Deleted', 'course', course.id, course.name);
     const saved = await store.saveNow();
@@ -1456,35 +1482,42 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   });
 
   // ---- Telegram Group Live Quizzes (Executed inside Course Groups via Bot Polls) ----
-  router.get('/exams', (_req, res) => {
+  router.get('/exams', (req, res) => {
     const db = store.read();
-    const enriched = db.examinations.map((ex) => {
+    const courseFilter = typeof req.query.courseId === 'string' && req.query.courseId.trim()
+      ? req.query.courseId.trim()
+      : null;
+    const filteredExams = courseFilter
+      ? db.examinations.filter((ex) => ex.courseId === courseFilter)
+      : db.examinations;
+    const enriched = filteredExams.map((ex) => {
       const comm = db.communities.find((c) => c.courseId === ex.courseId && c.isEnabled);
-      const sessions = (db.liveExamSessions || [])
-        .filter((s) => s.examinationId === ex.id)
-        .sort((a, b) => b.sessionNumber - a.sessionNumber);
-      const latestSession = sessions[0] || null;
-      const sentPolls = db.telegramQuizPolls.filter((p) => {
-        if (p.examinationId !== ex.id) return false;
-        return latestSession ? p.liveExamSessionId === latestSession.id : !p.liveExamSessionId;
-      });
-      const pollIds = new Set(sentPolls.map((p) => p.telegramPollId));
-      const pollAnswers = db.telegramQuizAnswers.filter((a) => {
-        if (a.examinationId !== ex.id) return false;
-        return latestSession
-          ? a.liveExamSessionId === latestSession.id || (!a.liveExamSessionId && pollIds.has(a.telegramPollId))
-          : !a.liveExamSessionId;
-      });
+      const {
+        polls: sentPolls,
+        answers: pollAnswers,
+        sessions,
+        latestSession,
+      } = resolveExamPollsAndAnswers(ex.id);
       const participantIds = new Set(pollAnswers.map((a) => a.studentId));
       const savedResultsCount = db.examSessions.filter(
         (s) => s.examinationId === ex.id && Boolean(s.result),
       ).length;
-      const effectiveParticipants = Math.max(participantIds.size, savedResultsCount);
-      const totalQCount = ex.snapshotQuestions.length || ex.questionCount || 0;
-      const eligibleCount =
-        ex.eligibilityType === 'all_students'
-          ? db.students.filter((s) => s.status === 'active').length
-          : db.enrollments.filter((e) => e.courseId === ex.courseId && e.status === 'active').length;
+      const leaderboard = buildGroupQuizLeaderboard(ex);
+      const effectiveParticipants = Math.max(participantIds.size, savedResultsCount, leaderboard.length);
+      const totalQCount = ex.snapshotQuestions.length || ex.questionCount || sentPolls.length || 0;
+      const avgPercentage =
+        leaderboard.length > 0
+          ? Math.round(leaderboard.reduce((sum, r) => sum + r.percentage, 0) / leaderboard.length)
+          : 0;
+      const highestScore =
+        leaderboard.length > 0 ? Math.max(...leaderboard.map((r) => r.finalScore)) : 0;
+      const verifiedGroupMembers = comm
+        ? db.memberships.filter((m) => m.communityId === comm.id && m.status === 'active').length
+        : 0;
+      const enrolledCount = db.enrollments.filter(
+        (e) => e.courseId === ex.courseId && store.hasActiveEnrollment(e.studentId, ex.courseId),
+      ).length;
+      const eligibleCount = comm ? verifiedGroupMembers : enrolledCount;
       return {
         ...ex,
         timePerQuestionSeconds: ex.timePerQuestionSeconds ?? 30,
@@ -1496,8 +1529,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         runner: liveQuizRunner.getState(ex.id),
         sessionsCount: sessions.length,
         latestSession,
+        avgPercentage,
+        highestScore,
         counts: {
           eligible: eligibleCount,
+          groupMembers: verifiedGroupMembers,
+          enrolledCount,
           waiting: 0,
           active: effectiveParticipants,
           submitted: effectiveParticipants,
@@ -1523,7 +1560,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       negativeMarking: z.number().min(0).max(10).default(0.66),
       scheduledStartAt: z.string().min(4),
       scheduledEndAt: z.string().optional(),
-      eligibilityType: z.enum(['enrolled_only', 'all_students']).default('enrolled_only'),
+      eligibilityType: z.enum(['enrolled_only', 'all_students']).optional().default('enrolled_only'),
       status: z.enum(['draft', 'scheduled', 'registration_open', 'waiting_room', 'live']).default('scheduled'),
       leaderboardEnabled: z.boolean().default(true),
       provisionalLeaderboard: z.boolean().default(false),
@@ -1957,31 +1994,19 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       });
     }
     const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-    const liveSessions = (db.liveExamSessions || [])
-      .filter((s) => s.examinationId === exam.id)
-      .sort((a, b) => b.sessionNumber - a.sessionNumber);
     const requestedSessionId =
       typeof req.query.sessionId === 'string' && req.query.sessionId.trim()
         ? req.query.sessionId.trim()
         : null;
-    const effectiveSessionId = resolveEffectiveSessionId(exam.id, requestedSessionId);
+    const {
+      effectiveSessionId,
+      polls: sentPolls,
+      answers: pollAnswers,
+      sessions: liveSessions,
+    } = resolveExamPollsAndAnswers(exam.id, requestedSessionId);
     const selectedSession = effectiveSessionId
       ? liveSessions.find((s) => s.id === effectiveSessionId) || null
       : null;
-
-    const sentPolls = db.telegramQuizPolls
-      .filter((p) => {
-        if (p.examinationId !== exam.id) return false;
-        return effectiveSessionId ? p.liveExamSessionId === effectiveSessionId : !p.liveExamSessionId;
-      })
-      .sort((a, b) => a.questionOrder - b.questionOrder);
-    const sentPollIds = new Set(sentPolls.map((p) => p.telegramPollId));
-    const pollAnswers = db.telegramQuizAnswers.filter((a) => {
-      if (a.examinationId !== exam.id) return false;
-      return effectiveSessionId
-        ? a.liveExamSessionId === effectiveSessionId || (!a.liveExamSessionId && sentPollIds.has(a.telegramPollId))
-        : !a.liveExamSessionId && sentPollIds.has(a.telegramPollId);
-    });
 
     const byStudent = new Map<string, typeof pollAnswers>();
     for (const a of pollAnswers) {
@@ -1989,8 +2014,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       list.push(a);
       byStudent.set(a.studentId, list);
     }
-    const totalQuestions = Math.max(exam.snapshotQuestions.length, exam.questionCount || 0);
-    const leaderboard = buildGroupQuizLeaderboard(exam, effectiveSessionId);
+    const totalQuestions = Math.max(exam.snapshotQuestions.length, sentPolls.length, exam.questionCount || 0);
+    const leaderboard = buildGroupQuizLeaderboard(exam, requestedSessionId);
     let sessions = Array.from(byStudent.entries()).map(([studentId, list]) => {
       const st = db.students.find((s) => s.id === studentId);
       const boardRow = leaderboard.find((r) => r.studentId === studentId);
@@ -2024,6 +2049,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         };
       });
     }
+    const verifiedGroupMembers = comm
+      ? db.memberships.filter((m) => m.communityId === comm.id && m.status === 'active').length
+      : 0;
+    const enrolledCount = db.enrollments.filter(
+      (e) => e.courseId === exam.courseId && store.hasActiveEnrollment(e.studentId, exam.courseId),
+    ).length;
     res.json({
       exam: {
         ...exam,
@@ -2035,6 +2066,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       community: comm
         ? { groupName: comm.groupName, telegramGroupId: comm.telegramGroupId, inviteUrl: comm.inviteUrl }
         : null,
+      groupMemberCount: verifiedGroupMembers,
+      enrolledCount,
       liveSessions,
       activeSessionId: effectiveSessionId,
       selectedSession,
@@ -2082,11 +2115,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ ok: true, sentToTelegram: sentLive });
   });
 
-  // ---- Payments Management (Razorpay Verification, Manual Review, Refunds & Audit) ----
+  // ---- Payments Management (Razorpay Verification, Manual Review & Audit) ----
   router.get('/payments', (_req, res) => {
     const db = store.read();
-    const payments = [...db.payments]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const payments = db.payments
+      .filter((p) => isAdminVisiblePayment(p))
+      .sort((a, b) =>
+        String(b.verificationTimestamp || b.verifiedAt || b.updatedAt || b.createdAt).localeCompare(
+          String(a.verificationTimestamp || a.verifiedAt || a.updatedAt || a.createdAt),
+        ),
+      )
       .map((p) => {
         const stu = db.students.find((s) => s.id === p.studentId);
         const normStatus = normalizePaymentStatus(p.status);
@@ -2106,12 +2144,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       reviewRequired: payments.filter((p) => p.status === 'REVIEW_REQUIRED').length,
       verified: payments.filter((p) => p.status === 'VERIFIED').length,
       failed: payments.filter((p) => p.status === 'FAILED').length,
-      refundRequests: payments.filter(
-        (p) =>
-          p.status === 'REFUND_REQUESTED' ||
-          p.status === 'REFUND_APPROVED' ||
-          p.status === 'REFUND_PROCESSING',
-      ).length,
       totalReceived: payments
         .filter((p) => p.status === 'VERIFIED')
         .reduce((acc, p) => acc + Number(p.finalAmount ?? p.expectedAmount ?? 0), 0),
@@ -2125,10 +2157,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     });
   });
 
-  // Consolidated payment audit log stream
+  // Consolidated payment audit log stream (verified & gateway-processed orders only)
   router.get('/payments/audit-logs', (_req, res) => {
     const db = store.read();
-    const entries = db.payments.flatMap((p) => {
+    const entries = db.payments
+      .filter((p) => isAdminVisiblePayment(p))
+      .flatMap((p) => {
       const stu = db.students.find((s) => s.id === p.studentId);
       const course = db.courses.find((c) => c.id === p.courseId);
       return (p.logs || []).map((l, idx) => ({
@@ -2149,24 +2183,18 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ logs: entries.slice(0, 500) });
   });
 
-  // Manual review & refund decisions (with mandatory decision reason & full audit log)
+  // Manual review & verification decisions (with mandatory decision reason & full audit log)
   router.post('/payments/:id/decision', async (req, res) => {
     const parsed = z.object({
       decision: z.enum([
         'VERIFIED',
         'REVIEW_REQUIRED',
         'FAILED',
-        'REFUND_APPROVED',
-        'REFUND_PROCESSING',
-        'REFUNDED',
-        'REFUND_REJECTED',
         'verified',
         'rejected',
-        'refunded',
       ]),
       notes: z.string().max(600).default(''),
       reason: z.string().max(600).optional(),
-      refundReference: z.string().max(100).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid payment decision.' });
@@ -2184,23 +2212,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const targetStatus =
       decisionUpper === 'REJECTED'
         ? 'FAILED'
-        : (decisionUpper as
-            | 'VERIFIED'
-            | 'REVIEW_REQUIRED'
-            | 'FAILED'
-            | 'REFUND_APPROVED'
-            | 'REFUND_PROCESSING'
-            | 'REFUNDED'
-            | 'REFUND_REJECTED');
+        : (decisionUpper as 'VERIFIED' | 'REVIEW_REQUIRED' | 'FAILED');
 
     const decisionReason = (parsed.data.reason || parsed.data.notes || '').trim();
     if (!decisionReason) {
       res.status(400).json({ error: 'A decision reason / note is required for audit compliance.' });
-      return;
-    }
-
-    if (targetStatus === 'REFUNDED' && !String(parsed.data.refundReference || payment.refundReference || '').trim()) {
-      res.status(400).json({ error: 'Please provide the refund transaction reference number before marking REFUNDED.' });
       return;
     }
 
@@ -2251,13 +2267,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
 
     if (targetStatus === 'REVIEW_REQUIRED') {
       payment.reviewReason = decisionReason;
-    } else if (targetStatus === 'REFUND_APPROVED') {
-      payment.refundApprovedAt = nowIso;
-    } else if (targetStatus === 'REFUNDED') {
-      payment.refundReference = String(parsed.data.refundReference || payment.refundReference || '').trim();
-      payment.refundProcessedAt = nowIso;
-    } else if (targetStatus === 'REFUND_REJECTED') {
-      payment.refundRejectedReason = decisionReason;
     }
 
     payment.logs.push({
@@ -2266,7 +2275,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       actor: adminName,
       note: decisionReason,
       reason: decisionReason,
-      metadata: parsed.data.refundReference ? { refundReference: parsed.data.refundReference } : undefined,
       at: nowIso,
     });
 
@@ -2280,26 +2288,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         type: 'payment_failed',
         title: `Payment Not Verified · ${payment.orderCode}`,
         body: `Order ${payment.orderCode} could not be verified: ${decisionReason}`,
-      },
-      REFUND_APPROVED: {
-        type: 'refund_approved',
-        title: `Refund Approved · ${payment.orderCode}`,
-        body: `Your refund request for ${course?.name || 'course'} has been approved. Note: ${decisionReason}`,
-      },
-      REFUND_PROCESSING: {
-        type: 'refund_processing',
-        title: `Refund Processing · ${payment.orderCode}`,
-        body: `Your refund for order ${payment.orderCode} is currently being processed.`,
-      },
-      REFUNDED: {
-        type: 'refunded',
-        title: `Refund Completed · ${payment.orderCode}`,
-        body: `Refund completed for ${course?.name || 'course'}. Reference: ${payment.refundReference}.`,
-      },
-      REFUND_REJECTED: {
-        type: 'refund_rejected',
-        title: `Refund Declined · ${payment.orderCode}`,
-        body: `Your refund request for order ${payment.orderCode} was declined: ${decisionReason}`,
       },
     };
     const msgSpec = studentNotifMap[targetStatus];
@@ -2340,27 +2328,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       (e) => e.paymentOrderId === payment.id || (e.studentId === student.id && e.courseId === course.id),
     );
     const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    const buffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: db.settings.platformName || 'ExamSphere',
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: payment.orderCode,
-      issuedAtIso: payment.verifiedAt || payment.updatedAt || payment.createdAt,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: 'payment',
-      amountPaidInr: payment.finalAmount ?? payment.expectedAmount,
-      utrReference: payment.razorpayPaymentId || payment.utrReference || undefined,
-      paymentStatus: payment.status.replace('_', ' '),
-      grantedAtIso: enr?.grantedAt || payment.createdAt,
-      expiresAtIso: enr?.expiresAt || new Date(Date.now() + course.validityDays * 86_400_000).toISOString(),
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
+    const receiptInput = buildEnrollmentReceiptPdfInput({
+      settings: db.settings,
+      student,
+      course,
+      enrollment: enr,
+      payment,
+      community: comm,
+      enrollmentSourceOverride: 'payment',
     });
+    const buffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${payment.orderCode}_Receipt.pdf"`);
     res.send(buffer);
@@ -2381,30 +2358,19 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const payment = enr.paymentOrderId ? db.payments.find((p) => p.id === enr.paymentOrderId) : undefined;
     const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    const receiptNo = payment?.orderCode || `ENR-${enr.id.slice(0, 8).toUpperCase()}`;
-    const buffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: db.settings.platformName || 'ExamSphere',
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: receiptNo,
-      issuedAtIso: enr.grantedAt,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: enr.source,
-      amountPaidInr: payment?.finalAmount ?? payment?.expectedAmount ?? (enr.source === 'payment' ? course.priceInr : 0),
-      utrReference: payment?.razorpayPaymentId || payment?.utrReference || undefined,
-      paymentStatus: enr.status === 'active' ? 'Active' : enr.status,
-      grantedAtIso: enr.grantedAt,
-      expiresAtIso: enr.expiresAt,
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
+    const receiptInput = buildEnrollmentReceiptPdfInput({
+      settings: db.settings,
+      student,
+      course,
+      enrollment: enr,
+      payment,
+      community: comm,
+      paymentStatusOverride: enr.status === 'active' ? 'VERIFIED & ACTIVE' : enr.status.toUpperCase(),
+      issuedAtOverride: enr.grantedAt,
     });
+    const buffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${receiptNo}_Receipt.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${receiptInput.receiptNumber}_Receipt.pdf"`);
     res.send(buffer);
   });
 
@@ -3360,33 +3326,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ ticket });
   });
 
-  // ---- Results & Analytics + Question Analytics ----
-  router.get('/analytics/results', (_req, res) => {
-    const db = store.read();
-    const examResults = db.examinations.map((ex) => {
-      const groupLeaderboard = buildGroupQuizLeaderboard(ex);
-      const avgPct =
-        groupLeaderboard.length > 0
-          ? Math.round(groupLeaderboard.reduce((a, b) => a + b.percentage, 0) / groupLeaderboard.length)
-          : 0;
-      const highestScore =
-        groupLeaderboard.length > 0 ? Math.max(...groupLeaderboard.map((s) => s.finalScore)) : 0;
-      const qCount = ex.snapshotQuestions.length || ex.questionCount || 0;
-      return {
-        examId: ex.id,
-        title: ex.title,
-        courseName: db.courses.find((c) => c.id === ex.courseId)?.name || 'Course',
-        status: ex.status,
-        participants: groupLeaderboard.length,
-        avgPercentage: avgPct,
-        highestScore,
-        maxMarks: groupLeaderboard[0]?.maxMarks ?? qCount * ex.marksPerCorrect,
-        leaderboard: groupLeaderboard,
-      };
-    });
-    res.json({ examResults });
-  });
-
+  // ---- Question Analytics ----
   router.get('/analytics/questions', (_req, res) => {
     const db = store.read();
     const stats = db.questions.map((q) => {

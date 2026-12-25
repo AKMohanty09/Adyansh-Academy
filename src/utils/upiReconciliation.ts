@@ -89,6 +89,48 @@ export function isRefundPaymentStatus(status?: PaymentStatus | string | null): b
   );
 }
 
+export const ADMIN_VISIBLE_PAYMENT_STATUSES: CanonicalPaymentStatus[] = [
+  'VERIFIED',
+  'UNDER_VERIFICATION',
+  'REVIEW_REQUIRED',
+  'FAILED',
+];
+
+const RAZORPAY_PAYMENT_ID_PATTERN = /^pay_[A-Za-z0-9]+$/;
+
+/**
+ * Determines whether a payment order belongs in the Admin Panel
+ * (Dashboard stats/recent purchases, Payments table, Student payment history, and Audit logs).
+ *
+ * Pre-verification drafts created when a student slides "Slide to Pay" (`INITIATED` /
+ * `WAITING_FOR_PAYMENT`) or Razorpay orders without a gateway payment ID (`pay_*`) stay hidden
+ * in the database for secure verification & webhooks, and only appear to admins once Razorpay
+ * has actually received/verified the payment (or flagged a real gateway transaction for review).
+ */
+export function isAdminVisiblePayment(order: {
+  status?: PaymentStatus | string | null;
+  paymentGateway?: string | null;
+  razorpayPaymentId?: string | null;
+}): boolean {
+  const norm = normalizePaymentStatus(order.status);
+  if (norm === 'INITIATED' || norm === 'WAITING_FOR_PAYMENT') {
+    return false;
+  }
+  if (order.paymentGateway === 'razorpay') {
+    if (norm === 'VERIFIED' || isRefundPaymentStatus(norm)) {
+      return true;
+    }
+    return Boolean(
+      typeof order.razorpayPaymentId === 'string' &&
+        RAZORPAY_PAYMENT_ID_PATTERN.test(order.razorpayPaymentId.trim()),
+    );
+  }
+  if (order.paymentGateway === 'free' || order.paymentGateway === 'coupon_100') {
+    return norm === 'VERIFIED' || isRefundPaymentStatus(norm);
+  }
+  return true;
+}
+
 export function getPaymentStatusMeta(status?: PaymentStatus | string | null): {
   status: CanonicalPaymentStatus;
   label: string;

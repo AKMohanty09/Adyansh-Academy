@@ -150,7 +150,7 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
             onClick={(e) => handleNavClick(e, '/refund-policy')}
             className="hover:text-[var(--brand-text)] hover:underline"
           >
-            Refunds
+            No Refund Policy
           </a>
           <span aria-hidden="true">&middot;</span>
           <a

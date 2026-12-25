@@ -50,9 +50,9 @@ export const LEGAL_PAGE_ROUTES: LegalPageRouteMeta[] = [
   {
     slug: 'refund',
     path: '/refund-policy',
-    label: 'Refund & Cancellation Policy',
-    shortLabel: 'Refund Policy',
-    title: 'Refund & Cancellation Policy',
+    label: 'No Refund & Cancellation Policy',
+    shortLabel: 'No Refund Policy',
+    title: 'No Refund & Cancellation Policy',
   },
   {
     slug: 'shipping',
@@ -75,6 +75,7 @@ const PATH_TO_LEGAL_PAGE: Record<string, LegalPageSlug> = {
   '/privacy-policy': 'privacy',
   '/refund': 'refund',
   '/refund-policy': 'refund',
+  '/no-refund-policy': 'refund',
   '/refund-and-cancellation': 'refund',
   '/shipping': 'shipping',
   '/shipping-policy': 'shipping',

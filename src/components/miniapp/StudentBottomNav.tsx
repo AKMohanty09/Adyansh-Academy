@@ -5,7 +5,6 @@ export type StudentNavTab = 'courses' | 'home' | 'profile';
 interface StudentBottomNavProps {
   activeTab: StudentNavTab;
   onSelect: (tab: StudentNavTab) => void;
-  enrolledCount?: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -38,7 +37,6 @@ function triggerSelectionHaptic() {
 export function StudentBottomNav({
   activeTab,
   onSelect,
-  enrolledCount = 0,
 }: StudentBottomNavProps) {
   const activeIndex = Math.max(
     0,
@@ -65,7 +63,7 @@ export function StudentBottomNav({
 
       <nav
         aria-label="Student navigation"
-        className="pointer-events-auto relative mx-auto max-w-[380px] rounded-[24px] p-1.5 border border-slate-200/90 dark:border-white/10 bg-white/88 dark:bg-[#0E1D28]/88 backdrop-blur-xl shadow-[0_14px_38px_-12px_rgba(5,21,31,0.22),0_2px_6px_rgba(5,21,31,0.06)] dark:shadow-[0_18px_46px_-10px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.08)]"
+        className="pointer-events-auto relative mx-auto max-w-[380px] rounded-[24px] p-1.5 border border-slate-200/90 dark:border-outline-variant bg-white/88 dark:bg-surface-low/92 backdrop-blur-xl shadow-[0_14px_38px_-12px_rgba(5,21,31,0.22),0_2px_6px_rgba(5,21,31,0.06)] dark:shadow-[0_18px_46px_-10px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.06)]"
       >
         <div className="relative grid grid-cols-3 h-[58px]">
           {/* Fluid spring-sliding active pill */}
@@ -83,7 +81,6 @@ export function StudentBottomNav({
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = item.id === activeTab;
-            const showCount = item.id === 'courses' && enrolledCount > 0 && !isActive;
 
             return (
               <button
@@ -91,11 +88,11 @@ export function StudentBottomNav({
                 type="button"
                 onClick={() => handleSelect(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                aria-label={item.id === 'courses' && enrolledCount > 0 ? `${item.label} (${enrolledCount})` : item.label}
+                aria-label={item.label}
                 className={`relative z-10 flex flex-col items-center justify-center gap-1 rounded-[18px] select-none cursor-pointer transition-all duration-200 active:scale-[0.94] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-inset ${
                   isActive
                     ? 'text-[var(--brand-text)]'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-on-surface'
+                    : 'text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface'
                 }`}
               >
                 <span className="relative inline-flex items-center justify-center">
@@ -105,14 +102,6 @@ export function StudentBottomNav({
                       isActive ? '-translate-y-0.5 scale-[1.06]' : 'scale-100'
                     }`}
                   />
-                  {showCount && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--brand-primary)] text-[var(--brand-on-primary)] font-mono text-[9.5px] font-bold leading-none inline-flex items-center justify-center ring-2 ring-white dark:ring-[#0E1D28] tabular-nums"
-                    >
-                      {enrolledCount > 9 ? '9+' : enrolledCount}
-                    </span>
-                  )}
                 </span>
                 <span
                   className={`text-[10.5px] leading-none tracking-[0.01em] whitespace-nowrap transition-all duration-200 motion-reduce:transition-none ${

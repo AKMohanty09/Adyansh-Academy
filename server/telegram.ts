@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { store, uid } from './store.ts';
 import { emitRealtimeEvent } from './realtime.ts';
 import {
@@ -11,12 +13,74 @@ import {
   isPrivateDevPreviewUrl,
   isPublicMiniAppUrl,
 } from './telegramMenu.ts';
+import {
+  buildEnrollmentReceiptPdfInput,
+  buildTelegramReceiptCaption,
+  generateEnrollmentReceiptPdfBuffer,
+} from './pdfReport.ts';
 import { normalizeTelegramSupportUrl } from './groupScheduler.ts';
 import { calendarDaysLeft } from '../src/utils/expiry.ts';
 import { shouldAutoRejectUnenrolledJoiner } from '../src/utils/telegramGroup.ts';
 import type { TelegramBotPermissions, TelegramCommunity } from '../src/shared/types.ts';
 
 export { escapeTelegramHtml, isPrivateDevPreviewUrl, isPublicMiniAppUrl };
+
+function resolveLocalPhotoAsset(photoInput: string): { buffer: Buffer; mimeType: string; filename: string } | null {
+  const raw = (photoInput || '').trim();
+  if (!raw) return null;
+
+  let pathname = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      pathname = u.pathname || '';
+    } catch {
+      return null;
+    }
+  }
+  pathname = pathname.split('?')[0].split('#')[0].trim();
+  if (!pathname || pathname.includes('..') || pathname.includes('\0')) return null;
+  if (!pathname.startsWith('/')) pathname = `/${pathname}`;
+
+  const cwd = process.cwd();
+  const candidates: Array<{ prefix: string; rootDir: string }> = [
+    { prefix: '/src/assets/', rootDir: path.resolve(cwd, 'src', 'assets') },
+    { prefix: '/public/assets/', rootDir: path.resolve(cwd, 'public', 'assets') },
+    { prefix: '/assets/', rootDir: path.resolve(cwd, 'public', 'assets') },
+    { prefix: '/assets/', rootDir: path.resolve(cwd, 'dist', 'assets') },
+  ];
+
+  for (const cand of candidates) {
+    if (!pathname.startsWith(cand.prefix)) continue;
+    const rel = pathname.slice(cand.prefix.length).replace(/^\/+/, '');
+    if (!rel) continue;
+    const resolved = path.resolve(cand.rootDir, rel);
+    if (!resolved.startsWith(cand.rootDir + path.sep)) continue;
+    try {
+      if (!fs.existsSync(resolved)) continue;
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > 10 * 1024 * 1024) continue;
+      const ext = path.extname(resolved).toLowerCase();
+      const mimeType =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.jpg' || ext === '.jpeg'
+              ? 'image/jpeg'
+              : null;
+      if (!mimeType) continue;
+      return {
+        buffer: fs.readFileSync(resolved),
+        mimeType,
+        filename: path.basename(resolved) || `photo${ext}`,
+      };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 function getBotToken(): string {
   return process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
@@ -127,6 +191,26 @@ export async function sendTelegramPhoto(
   if (!trimmed) {
     return { ok: false, detail: 'Photo URL or image data is empty.' };
   }
+  const uploadMultipartPhoto = async (bytes: Buffer, mimeType: string, filename: string) => {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', new Blob([new Uint8Array(bytes)], { type: mimeType }), filename);
+    if (caption) {
+      form.append('caption', caption);
+      form.append('parse_mode', 'HTML');
+    }
+    if (options?.protectContent) {
+      form.append('protect_content', 'true');
+    }
+    if (options?.replyMarkup) {
+      form.append('reply_markup', JSON.stringify(options.replyMarkup));
+    }
+    return fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+    });
+  };
+
   try {
     const dataUrlMatch = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
     let res: Response;
@@ -134,41 +218,51 @@ export async function sendTelegramPhoto(
       const mimeType = dataUrlMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataUrlMatch[1].toLowerCase();
       const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
       const bytes = Buffer.from(dataUrlMatch[2], 'base64');
-      const form = new FormData();
-      form.append('chat_id', String(chatId));
-      form.append('photo', new Blob([new Uint8Array(bytes)], { type: mimeType }), `post.${ext}`);
-      if (caption) {
-        form.append('caption', caption);
-        form.append('parse_mode', 'HTML');
-      }
-      if (options?.protectContent) {
-        form.append('protect_content', 'true');
-      }
-      if (options?.replyMarkup) {
-        form.append('reply_markup', JSON.stringify(options.replyMarkup));
-      }
-      res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-        method: 'POST',
-        body: form,
-      });
+      res = await uploadMultipartPhoto(bytes, mimeType, `post.${ext}`);
     } else {
-      res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          photo: trimmed,
-          ...(options?.protectContent ? { protect_content: true } : {}),
-          ...(options?.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
-          ...(caption ? { caption, parse_mode: 'HTML' } : {}),
-        }),
-      });
+      const isRemoteHttp = /^https?:\/\//i.test(trimmed);
+      const localAsset = !isRemoteHttp ? resolveLocalPhotoAsset(trimmed) : null;
+      if (localAsset) {
+        res = await uploadMultipartPhoto(localAsset.buffer, localAsset.mimeType, localAsset.filename);
+      } else {
+        res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            photo: trimmed,
+            ...(options?.protectContent ? { protect_content: true } : {}),
+            ...(options?.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
+            ...(caption ? { caption, parse_mode: 'HTML' } : {}),
+          }),
+        });
+        if (isRemoteHttp && !res.ok) {
+          const fallbackAsset = resolveLocalPhotoAsset(trimmed);
+          if (fallbackAsset) {
+            res = await uploadMultipartPhoto(fallbackAsset.buffer, fallbackAsset.mimeType, fallbackAsset.filename);
+          }
+        }
+      }
     }
     const data = (await res.json()) as {
       ok: boolean;
       description?: string;
       result?: { message_id?: number };
     };
+    if (!data.ok && /^https?:\/\//i.test(trimmed)) {
+      const fallbackAsset = resolveLocalPhotoAsset(trimmed);
+      if (fallbackAsset) {
+        const retryRes = await uploadMultipartPhoto(fallbackAsset.buffer, fallbackAsset.mimeType, fallbackAsset.filename);
+        const retryData = (await retryRes.json()) as {
+          ok: boolean;
+          description?: string;
+          result?: { message_id?: number };
+        };
+        if (retryData.ok) {
+          return { ok: true, messageId: retryData.result?.message_id };
+        }
+      }
+    }
     if (!data.ok) {
       return { ok: false, detail: data.description || 'Telegram sendPhoto failed.' };
     }
@@ -818,6 +912,7 @@ export async function sendTelegramDocument(params: {
   buffer: Buffer;
   filename: string;
   caption?: string;
+  replyMarkup?: Record<string, unknown>;
 }): Promise<{ sent: boolean; messageId?: number; detail?: string }> {
   const token = getBotToken();
   if (!token) {
@@ -829,8 +924,11 @@ export async function sendTelegramDocument(params: {
     const blob = new Blob([new Uint8Array(params.buffer)], { type: 'application/pdf' });
     form.append('document', blob, params.filename);
     if (params.caption) {
-      form.append('caption', params.caption.slice(0, 1024));
+      form.append('caption', params.caption);
       form.append('parse_mode', 'HTML');
+    }
+    if (params.replyMarkup) {
+      form.append('reply_markup', JSON.stringify(params.replyMarkup));
     }
 
     const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
@@ -1527,9 +1625,97 @@ export async function handleTelegramWebhookUpdate(
 
   if (callbackQuery?.id && callbackQuery.from) {
     const student = upsertStudentFromTelegram(callbackQuery.from);
+    const action = (callbackQuery.data || 'menu') as string;
+    const chatId = callbackQuery.message?.chat?.id ?? student.telegramId;
+
+    if (action.startsWith('receipt_pay:')) {
+      const orderId = action.slice('receipt_pay:'.length).trim();
+      const order = db.payments.find((p) => p.id === orderId && p.studentId === student.id);
+      if (!order) {
+        await answerCallbackQuery(callbackQuery.id, 'Receipt not found for your account.');
+        return;
+      }
+      await answerCallbackQuery(callbackQuery.id, 'Preparing your official PDF receipt...');
+      try {
+        const course = db.courses.find((c) => c.id === order.courseId) || {
+          id: order.courseId,
+          name: 'Course',
+          validityDays: 180,
+        };
+        const enr = db.enrollments.find((e) => e.studentId === student.id && e.courseId === order.courseId);
+        const comm = db.communities.find((c) => c.courseId === order.courseId && c.isEnabled);
+        const receiptInput = buildEnrollmentReceiptPdfInput({
+          settings: db.settings,
+          student,
+          course,
+          enrollment: enr,
+          payment: order,
+          community: comm,
+          enrollmentSourceOverride: 'isFree' in course && course.isFree ? 'free' : 'payment',
+          paymentStatusOverride: order.status,
+        });
+        const pdfBuffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
+        await sendTelegramDocument({
+          chatId,
+          buffer: pdfBuffer,
+          filename: `${receiptInput.receiptNumber}_Receipt.pdf`,
+          caption: buildTelegramReceiptCaption(receiptInput),
+        });
+      } catch {
+        // Non-fatal PDF delivery failure
+      }
+      return;
+    }
+
+    if (action.startsWith('receipt_enr:')) {
+      const enrollmentId = action.slice('receipt_enr:'.length).trim();
+      const enr = db.enrollments.find((e) => e.id === enrollmentId && e.studentId === student.id);
+      if (!enr) {
+        await answerCallbackQuery(callbackQuery.id, 'Enrollment receipt not found.');
+        return;
+      }
+      await answerCallbackQuery(callbackQuery.id, 'Preparing your official PDF receipt...');
+      try {
+        const course = db.courses.find((c) => c.id === enr.courseId) || {
+          id: enr.courseId,
+          name: 'Course',
+          validityDays: 180,
+        };
+        const order = enr.paymentOrderId
+          ? db.payments.find((p) => p.id === enr.paymentOrderId && p.studentId === student.id)
+          : undefined;
+        const comm = db.communities.find((c) => c.courseId === enr.courseId && c.isEnabled);
+        const receiptInput = buildEnrollmentReceiptPdfInput({
+          settings: db.settings,
+          student,
+          course,
+          enrollment: enr,
+          payment: order,
+          community: comm,
+          enrollmentSourceOverride: enr.source,
+          paymentStatusOverride:
+            enr.source === 'free'
+              ? 'FREE ENROLLMENT'
+              : enr.source === 'admin_grant'
+                ? 'ADMIN GRANTED'
+                : order?.status || 'ACTIVE',
+          issuedAtOverride: order?.verifiedAt || enr.grantedAt,
+        });
+        const pdfBuffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
+        await sendTelegramDocument({
+          chatId,
+          buffer: pdfBuffer,
+          filename: `${receiptInput.receiptNumber}_Receipt.pdf`,
+          caption: buildTelegramReceiptCaption(receiptInput),
+        });
+      } catch {
+        // Non-fatal PDF delivery failure
+      }
+      return;
+    }
+
     await answerCallbackQuery(callbackQuery.id);
     if (callbackQuery.message?.chat?.id) {
-      const action = (callbackQuery.data || 'menu') as string;
       const section: 'menu' | 'home' | 'my_courses' | 'support' | 'profile' =
         action === 'home' || action === 'my_courses' || action === 'support' || action === 'profile'
           ? action

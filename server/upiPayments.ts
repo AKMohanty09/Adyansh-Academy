@@ -5,8 +5,8 @@ import ExcelJS from 'exceljs';
 import { GoogleGenAI } from '@google/genai';
 import { store, uid } from './store.ts';
 import { emitRealtimeEvent } from './realtime.ts';
-import { createSingleUseInviteLink, escapeTelegramHtml, isValidTelegramInviteUrl, sendTelegramDocument, sendTelegramMessage } from './telegram.ts';
-import { generateEnrollmentReceiptPdfBuffer } from './pdfReport.ts';
+import { sendTelegramMessage } from './telegram.ts';
+import { dispatchCourseActivationTelegram } from './courseActivationTelegram.ts';
 import {
   extractTransactionsFromMatrix,
   normalizePaymentStatus,
@@ -615,8 +615,23 @@ export async function activateVerifiedPaymentOrder(params: {
 
 export async function dispatchVerifiedPaymentSideEffects(params: {
   order: PaymentOrder;
-  course: { id: string; name: string; validityDays: number };
-  student: { id: string; name: string; telegramId: string; telegramUsername: string };
+  course: {
+    id: string;
+    name: string;
+    validityDays: number;
+    thumbnailUrl?: string;
+    priceInr?: number;
+    originalPriceInr?: number;
+    isFree?: boolean;
+  };
+  student: {
+    id: string;
+    name: string;
+    telegramId: string;
+    telegramUsername: string;
+    email?: string;
+    mobile?: string;
+  };
   nowIso: string;
   expiresAt: string;
   actorName: string;
@@ -624,106 +639,39 @@ export async function dispatchVerifiedPaymentSideEffects(params: {
   bankTransactionId?: string;
   broadcast?: (event: string, payload: unknown) => void;
 }): Promise<void> {
-  const { order, course, student, nowIso, expiresAt, actorName, matchMethod, bankTransactionId, broadcast } = params;
+  const { order, course, student, nowIso, actorName, matchMethod, bankTransactionId, broadcast } = params;
   const db = store.read();
 
-  // Create single-use Telegram group invite link if community exists
-  let inviteUrl = '';
-  let inviteWarning: string | undefined;
-  const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-  if (comm) {
-    const inv = await createSingleUseInviteLink(
-      comm.telegramGroupId,
-      Math.floor(Date.now() / 1000) + 7 * 86_400,
-      student.name,
-    );
-    if (inv.ok && inv.inviteUrl) {
-      inviteUrl = inv.inviteUrl;
-      db.inviteLinks.unshift({
-        id: uid('inv'),
-        communityId: comm.id,
-        studentId: student.id,
-        inviteUrl: inv.inviteUrl,
-        memberLimit: 1,
-        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
-        isRevoked: false,
-        createdAt: nowIso,
-      });
-    } else {
-      inviteWarning = inv.error || 'Telegram could not create a single-use invite link.';
-      if (isValidTelegramInviteUrl(comm.inviteUrl)) {
-        inviteUrl = comm.inviteUrl.trim();
-      }
-    }
-    if (inviteUrl) {
-      const existingMem = db.memberships.find((m) => m.communityId === comm.id && m.studentId === student.id);
-      if (!existingMem) {
-        db.memberships.push({
-          id: uid('mem'),
-          communityId: comm.id,
-          studentId: student.id,
-          status: 'invited',
-        });
-      }
-    }
-  }
-
-  const brandName = db.settings.platformName || 'Adyansh Academy';
   const paidDisplay = order.finalAmount ?? order.expectedAmount;
+  const enrRecord = db.enrollments.find((e) => e.studentId === student.id && e.courseId === course.id);
+
+  // Send ONE unified Telegram message containing course thumbnail banner, official receipt details,
+  // PDF download button, and single-use Telegram group invite link.
+  const activation = await dispatchCourseActivationTelegram({
+    student,
+    course,
+    enrollment: enrRecord,
+    payment: order,
+    enrollmentSourceOverride: 'payment',
+    paymentStatusOverride: 'VERIFIED',
+    issuedAtOverride: nowIso,
+    persistInviteMutation: true,
+  });
+
+  // Record in-app notification without sending a duplicate Telegram DM
   await notifyStudentPaymentEvent({
     studentId: student.id,
     type: 'payment_verified',
     title: `Payment Verified · ${course.name}`,
     body: `Order ${order.orderCode} (₹${paidDisplay}) is verified and your course access is now active.`,
-    telegramHtml:
-      `✅ <b>${escapeTelegramHtml(brandName)} — Payment Verified!</b>\n\n` +
-      `📚 Course: <b>${escapeTelegramHtml(course.name)}</b>\n` +
-      `🧾 Order ID: <code>${escapeTelegramHtml(order.orderCode)}</code>\n` +
-      `💰 Amount: <b>₹${paidDisplay}</b>\n` +
-      `🔢 Ref: <code>${escapeTelegramHtml(order.razorpayPaymentId || order.utrReference || 'Verified')}</code>\n` +
-      `📅 Valid Until: ${new Date(expiresAt).toLocaleDateString('en-IN')}` +
-      (inviteUrl ? `\n\n🔗 Private Study Group Invite (single use):\n${escapeTelegramHtml(inviteUrl)}` : ''),
   });
 
-  // Send PDF payment receipt DM (non-blocking if fails)
-  try {
-    const enrRecord = db.enrollments.find((e) => e.studentId === student.id && e.courseId === course.id);
-    const pdfBuffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: brandName,
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: order.orderCode,
-      issuedAtIso: nowIso,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: 'payment',
-      amountPaidInr: paidDisplay,
-      utrReference: order.razorpayPaymentId || order.utrReference || undefined,
-      paymentStatus: 'VERIFIED',
-      grantedAtIso: enrRecord?.grantedAt || nowIso,
-      expiresAtIso: enrRecord?.expiresAt || expiresAt,
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
-    });
-    await sendTelegramDocument({
-      chatId: student.telegramId,
-      buffer: pdfBuffer,
-      filename: `${order.orderCode}_Receipt.pdf`,
-      caption: `🧾 <b>${escapeTelegramHtml(brandName)} Payment Receipt</b> · ${escapeTelegramHtml(course.name)} (${escapeTelegramHtml(order.orderCode)})`,
-    });
-  } catch {
-    // Non-fatal receipt PDF failure
-  }
-  if (inviteWarning) {
+  if (activation.inviteWarning) {
     order.logs.push({
       id: uid('plog'),
       action: 'INVITE_WARNING',
       actor: 'System',
-      note: inviteWarning,
+      note: activation.inviteWarning,
       at: nowIso,
     });
     store.save();

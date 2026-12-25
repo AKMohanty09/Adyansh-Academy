@@ -81,6 +81,9 @@ export interface Course {
   thumbnailUrl: string;
   isFree: boolean;
   priceInr: number;
+  originalPriceInr?: number;
+  offerBannerHeading?: string;
+  offerBannerSubheading?: string;
   validityDays: number;
   startDate?: string;
   status: CourseStatus;

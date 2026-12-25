@@ -54,6 +54,8 @@ import {
   verifyRazorpayWebhookSignature,
 } from './server/razorpay.ts';
 import { toPaise } from './src/utils/checkoutPricing.ts';
+import { computeCourseDiscount, formatCoursePrice, formatValidityLabel } from './src/utils/courseCard.ts';
+import { escapeHtml, stripCourseHtmlToText } from './src/utils/courseHtml.ts';
 import { registerRealtimeBroadcaster } from './server/realtime.ts';
 
 async function bootstrap() {
@@ -399,6 +401,71 @@ async function bootstrap() {
       supportContact: db.settings.supportContact || businessIdentity.supportEmail,
       businessIdentity,
     });
+  });
+
+  // Public OpenGraph preview page for sharing published courses on WhatsApp/Telegram
+  app.get('/share/course/:courseId', (req, res) => {
+    const db = store.read();
+    const course = db.courses.find((c) => c.id === req.params.courseId && c.status === 'published');
+    if (!course) {
+      res.status(404).send('Course not found');
+      return;
+    }
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
+    const origin = host ? `${proto}://${host}` : '';
+    const baseUrl = resolveBaseUrl(origin);
+    const academyName = db.settings.platformName || 'Adyansh Academy';
+    const discount = computeCourseDiscount(course.isFree, course.priceInr, course.originalPriceInr);
+    const pricePart = course.isFree
+      ? 'Free'
+      : discount.hasDiscount && discount.originalPrice !== null
+        ? `${formatCoursePrice(false, discount.sellingPrice)} (${discount.discountPercent}% OFF, MRP ${formatCoursePrice(false, discount.originalPrice)})`
+        : formatCoursePrice(false, discount.sellingPrice);
+    const summary = stripCourseHtmlToText(course.description, 160);
+    const ogDesc = [pricePart, `${formatValidityLabel(course.validityDays, 'full')} Validity`, summary]
+      .filter(Boolean)
+      .join(' · ');
+    const targetUrl = `${baseUrl || origin}/miniapp/courses/${encodeURIComponent(course.id)}`;
+    const shareUrl = `${baseUrl || origin}/share/course/${encodeURIComponent(course.id)}`;
+    let safeImage = '';
+    if (course.thumbnailUrl) {
+      const thumb = course.thumbnailUrl.trim();
+      if (/^https?:\/\//i.test(thumb)) {
+        safeImage = thumb;
+      } else if (/^\/(?!\/)/.test(thumb)) {
+        safeImage = `${baseUrl || origin}${thumb}`;
+      }
+    }
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(course.name)} — ${escapeHtml(academyName)}</title>
+  <meta name="description" content="${escapeHtml(ogDesc)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="${escapeHtml(academyName)}" />
+  <meta property="og:title" content="${escapeHtml(course.name)}" />
+  <meta property="og:description" content="${escapeHtml(ogDesc)}" />
+  <meta property="og:url" content="${escapeHtml(shareUrl)}" />
+  ${safeImage ? `<meta property="og:image" content="${escapeHtml(safeImage)}" />` : ''}
+  <meta name="twitter:card" content="${safeImage ? 'summary_large_image' : 'summary'}" />
+  <meta name="twitter:title" content="${escapeHtml(course.name)}" />
+  <meta name="twitter:description" content="${escapeHtml(ogDesc)}" />
+  ${safeImage ? `<meta name="twitter:image" content="${escapeHtml(safeImage)}" />` : ''}
+  <meta http-equiv="refresh" content="0;url=${escapeHtml(targetUrl)}" />
+</head>
+<body style="font-family:system-ui,sans-serif;background:#05151F;color:#D5E4F4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
+  <div>
+    <h1 style="margin:0 0 8px;font-size:20px;">${escapeHtml(course.name)}</h1>
+    <p style="margin:0 0 18px;color:#B9C8D7;font-size:14px;">${escapeHtml(pricePart)} · ${escapeHtml(formatValidityLabel(course.validityDays, 'full'))} Validity</p>
+    <a href="${escapeHtml(targetUrl)}" style="display:inline-block;padding:10px 20px;border-radius:10px;background:#F5A623;color:#291800;font-weight:700;text-decoration:none;">Open Course</a>
+  </div>
+</body>
+</html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
   });
 
   // ---- Health Check (verify live URL reachability before registering webhooks) ----

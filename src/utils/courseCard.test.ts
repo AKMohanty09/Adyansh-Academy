@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCourseHighlights,
+  computeCourseDiscount,
   formatCoursePrice,
   formatCourseStartLabel,
+  formatValidityLabel,
+  getCourseBatchStatus,
   getCourseCoverTone,
   getCourseInitials,
 } from './courseCard';
@@ -14,6 +17,56 @@ test('formatCoursePrice formats free and INR amounts with Indian grouping', () =
   assert.equal(formatCoursePrice(false, 499), '₹499');
   assert.equal(formatCoursePrice(false, 1499), '₹1,499');
   assert.equal(formatCoursePrice(false, 125000), '₹1,25,000');
+});
+
+test('computeCourseDiscount calculates accurate discount percent and ignores invalid MRPs', () => {
+  const discounted = computeCourseDiscount(false, 2999, 4599);
+  assert.equal(discounted.hasDiscount, true);
+  assert.equal(discounted.sellingPrice, 2999);
+  assert.equal(discounted.originalPrice, 4599);
+  assert.equal(discounted.discountPercent, 35);
+  assert.equal(discounted.savingsAmount, 1600);
+
+  const noMrp = computeCourseDiscount(false, 999, undefined);
+  assert.equal(noMrp.hasDiscount, false);
+  assert.equal(noMrp.originalPrice, null);
+  assert.equal(noMrp.discountPercent, 0);
+
+  const lowerMrp = computeCourseDiscount(false, 1200, 999);
+  assert.equal(lowerMrp.hasDiscount, false);
+  assert.equal(lowerMrp.discountPercent, 0);
+
+  const freeCourse = computeCourseDiscount(true, 0, 1999);
+  assert.equal(freeCourse.hasDiscount, false);
+  assert.equal(freeCourse.sellingPrice, 0);
+});
+
+test('getCourseBatchStatus switches between Ongoing and Upcoming by calendar day', () => {
+  const nowMs = new Date(2026, 11, 20, 12, 0, 0).getTime(); // 20 Dec 2026
+
+  const ongoing = getCourseBatchStatus('2026-12-14', undefined, nowMs);
+  assert.ok(ongoing);
+  assert.equal(ongoing.status, 'ongoing');
+  assert.equal(ongoing.label, 'Ongoing');
+  assert.equal(ongoing.prefix, 'Started on');
+  assert.ok(ongoing.formattedDate.includes("14th"));
+  assert.ok(ongoing.formattedDate.includes("26"));
+
+  const today = getCourseBatchStatus('2026-12-20', undefined, nowMs);
+  assert.equal(today?.status, 'ongoing');
+
+  const upcoming = getCourseBatchStatus('2026-12-28', undefined, nowMs);
+  assert.ok(upcoming);
+  assert.equal(upcoming.status, 'upcoming');
+  assert.equal(upcoming.label, 'Upcoming');
+  assert.equal(upcoming.prefix, 'Starts on');
+  assert.ok(upcoming.formattedDate.includes("28th"));
+});
+
+test('formatValidityLabel handles short and full formats cleanly', () => {
+  assert.equal(formatValidityLabel(365, 'short'), '365d Validity');
+  assert.equal(formatValidityLabel(365, 'full'), '365 Days');
+  assert.equal(formatValidityLabel(1, 'full'), '1 Day');
 });
 
 test('formatCourseStartLabel prefers explicit startDate and falls back to createdAt', () => {

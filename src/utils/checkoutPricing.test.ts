@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeCheckoutBill,
+  getAvailableCouponsForCourse,
   toPaise,
   validateCouponForCourse,
 } from './checkoutPricing.ts';
@@ -189,4 +190,34 @@ test('parseAppRoute handles legal, student, checkout, payment status, and admin 
     buildMiniAppPath({ view: 'checkout', courseId: 'c 1' }),
     '/miniapp/checkout/c%201',
   );
+});
+
+test('getAvailableCouponsForCourse returns only global or matching-course active coupons', () => {
+  const nowMs = Date.parse('2026-06-01T00:00:00.000Z');
+  const coupons: Coupon[] = [
+    makeCoupon({ id: 'g1', code: 'APP100', scope: 'all_courses', discountType: 'fixed', discountValue: 100 }),
+    makeCoupon({ id: 'c1', code: 'THIS25', scope: 'specific_courses', applicableCourseIds: ['course-1'], discountType: 'percentage', discountValue: 25 }),
+    makeCoupon({ id: 'other', code: 'OTHERBATCH', scope: 'specific_courses', applicableCourseIds: ['course-2'], discountType: 'fixed', discountValue: 500 }),
+    makeCoupon({ id: 'exp', code: 'EXPIRED', expiresAt: '2026-05-01T00:00:00.000Z' }),
+    makeCoupon({ id: 'off', code: 'DISABLED', isActive: false }),
+    makeCoupon({ id: 'maxed', code: 'USEDUP', usageLimitTotal: 2, usedCount: 2 }),
+    makeCoupon({ id: 'min', code: 'BIGORDER', scope: 'all_courses', discountType: 'fixed', discountValue: 400, minOrderAmountInr: 2000 }),
+  ];
+
+  const available = getAvailableCouponsForCourse({
+    course: baseCourse,
+    coupons,
+    studentId: 'stu-1',
+    payments: [],
+    nowMs,
+  });
+
+  const codes = available.map((c) => c.code);
+  assert.deepEqual(codes, ['THIS25', 'APP100', 'BIGORDER']);
+  assert.equal(available[0].eligibleForOrder, true);
+  assert.equal(available[0].estimatedSavingsInr, 250);
+  assert.equal(available[1].eligibleForOrder, true);
+  assert.equal(available[1].estimatedSavingsInr, 100);
+  assert.equal(available[2].eligibleForOrder, false);
+  assert.ok(available[2].ineligibleReason?.includes('₹1000'));
 });

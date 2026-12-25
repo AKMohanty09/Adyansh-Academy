@@ -28,7 +28,6 @@ import { CommunitiesView, type CommunitiesRouteTarget } from './components/admin
 import {
   AnnouncementsView,
   NotificationsView,
-  ResultsAnalyticsView,
   SettingsView,
 } from './components/admin/OperationsViews';
 import { StudentMiniApp } from './components/miniapp/StudentMiniApp';
@@ -105,7 +104,7 @@ function applyBrandVariables(brand: PublicBrandInfo, isDark: boolean) {
   );
 
   // Automatic high-contrast foreground on primary buttons (#291800 on warm amber-gold, #FFFFFF on dark colors)
-  const onPrimary = lum > 0.36 ? (r > 180 && g > 120 ? '#291800' : '#05151F') : '#FFFFFF';
+  const onPrimary = lum > 0.36 ? (r > 180 && g > 120 ? '#291800' : '#07090C') : '#FFFFFF';
   root.style.setProperty('--brand-on-primary', onPrimary);
 
   const lightHex = toHex(r + (255 - r) * 0.38, g + (255 - g) * 0.38, b + (255 - b) * 0.38);
@@ -127,7 +126,7 @@ function applyBrandVariables(brand: PublicBrandInfo, isDark: boolean) {
 
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.content = isDark ? '#05151F' : '#F4F7FA';
+    themeMeta.content = isDark ? '#07090C' : '#F4F7FA';
   }
 
   document.title = brand.brandTagline
@@ -150,7 +149,7 @@ function applyBrandVariables(brand: PublicBrandInfo, isDark: boolean) {
       .slice(0, 2)
       .map((w) => w[0]?.toUpperCase() || '')
       .join('') || 'AA';
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#12212C" stroke="${primaryHex}" stroke-width="4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-size="24" font-weight="800" fill="${primaryHex}">${initials.replace(/[<>&"]/g, '')}</text></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0D1014" stroke="${primaryHex}" stroke-width="4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-size="24" font-weight="800" fill="${primaryHex}">${initials.replace(/[<>&"]/g, '')}</text></svg>`;
     iconLink.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   }
 }
@@ -217,6 +216,7 @@ export default function App() {
   }, [parsedRoute.kind, parsedRoute.kind === 'admin' ? parsedRoute.section : '']);
 
   const navigateAdminSection = useCallback((nextSection: AdminSection) => {
+    setHeaderOverride(null);
     setSection(nextSection);
     navigateToPath(getAdminSectionPath(nextSection));
   }, []);
@@ -228,10 +228,6 @@ export default function App() {
   const pendingChannelsRef = useRef<Set<RealtimeChannel>>(new Set());
   const flushTimerRef = useRef<number | null>(null);
   const isAdminAuthedRef = useRef(false);
-
-  useEffect(() => {
-    setHeaderOverride(null);
-  }, [section]);
 
   useEffect(() => {
     isAdminAuthedRef.current = mode === 'admin' && Boolean(authStatus.admin);
@@ -400,11 +396,6 @@ export default function App() {
               title: 'New UPI proof received',
               dedupeKey: `upi-proof:${path}`,
             });
-          } else if (path.includes('refund')) {
-            toast.warning('A student requested a course refund.', {
-              title: 'Refund request received',
-              dedupeKey: `refund-req:${path}`,
-            });
           }
         }
       }
@@ -525,8 +516,6 @@ export default function App() {
         active={section}
         onSelect={navigateAdminSection}
         admin={authStatus.admin}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         headerOverride={headerOverride}
         drawerOpen={adminDrawerOpen}
         onDrawerOpenChange={setAdminDrawerOpen}
@@ -547,9 +536,15 @@ export default function App() {
           />
         )}
         {section === 'students' && <StudentsView refreshSignal={signals.students} />}
-        {section === 'courses' && <CoursesView refreshSignal={signals.courses} />}
-        {section === 'payments' && <PaymentsView refreshSignal={signals.payments} />}
-        {section === 'coupons' && <CouponsView refreshSignal={signals.payments} />}
+        {section === 'courses' && (
+          <CoursesView refreshSignal={signals.courses} onHeaderChange={setHeaderOverride} />
+        )}
+        {section === 'payments' && (
+          <PaymentsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
+        )}
+        {section === 'coupons' && (
+          <CouponsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />
+        )}
         {section === 'communities' && (
           <CommunitiesView
             refreshSignal={signals.communities + signals.exams}
@@ -559,7 +554,6 @@ export default function App() {
           />
         )}
         {section === 'announcements' && <AnnouncementsView refreshSignal={signals.announcements} />}
-        {section === 'results' && <ResultsAnalyticsView refreshSignal={signals.results} />}
         {section === 'notifications' && <NotificationsView refreshSignal={signals.notifications} />}
         {(section === 'bot_settings' || section === 'settings' || section === 'profile') && (
           <SettingsView mode={section} onBrandUpdated={handleBrandUpdated} refreshSignal={signals.settings} />

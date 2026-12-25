@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildUpiPaymentUri,
+  isAdminVisiblePayment,
   normalizePaymentStatus,
   parseBankStatementCsv,
   reconcileBankTransactions,
@@ -186,4 +187,50 @@ test('extractTextBankTransactions parses PDF text credit lines', () => {
   assert.equal(parsed.rows[0].utr, '123456789012');
   assert.equal(parsed.rows[0].amountInr, 499);
   assert.equal(parsed.skippedDebits, 1);
+});
+
+test('isAdminVisiblePayment hides unverified pre-checkout drafts and shows verified or Razorpay-received payments', () => {
+  // Pre-verification drafts created when sliding "Slide to Pay" must stay hidden
+  assert.equal(
+    isAdminVisiblePayment({ status: 'WAITING_FOR_PAYMENT', paymentGateway: 'razorpay' }),
+    false,
+  );
+  assert.equal(
+    isAdminVisiblePayment({ status: 'INITIATED', paymentGateway: 'razorpay' }),
+    false,
+  );
+  assert.equal(
+    isAdminVisiblePayment({ status: 'WAITING_FOR_PAYMENT', paymentGateway: 'razorpay', razorpayPaymentId: 'pay_AbC123' }),
+    false,
+  );
+  // Razorpay orders without a real pay_* ID should not appear in admin even if pending/failed
+  assert.equal(
+    isAdminVisiblePayment({ status: 'UNDER_VERIFICATION', paymentGateway: 'razorpay', razorpayPaymentId: '' }),
+    false,
+  );
+  assert.equal(
+    isAdminVisiblePayment({ status: 'FAILED', paymentGateway: 'razorpay' }),
+    false,
+  );
+  // Verified Razorpay payment and refund lifecycle must appear
+  assert.equal(
+    isAdminVisiblePayment({ status: 'VERIFIED', paymentGateway: 'razorpay', razorpayPaymentId: 'pay_Pz9kL4mNq82' }),
+    true,
+  );
+  assert.equal(
+    isAdminVisiblePayment({ status: 'REFUND_REQUESTED', paymentGateway: 'razorpay', razorpayPaymentId: 'pay_Pz9kL4mNq82' }),
+    true,
+  );
+  // Real Razorpay payment ID awaiting capture or under review must appear for reconciliation
+  assert.equal(
+    isAdminVisiblePayment({ status: 'UNDER_VERIFICATION', paymentGateway: 'razorpay', razorpayPaymentId: 'pay_Pz9kL4mNq82' }),
+    true,
+  );
+  assert.equal(
+    isAdminVisiblePayment({ status: 'REVIEW_REQUIRED', paymentGateway: 'razorpay', razorpayPaymentId: 'pay_Pz9kL4mNq82' }),
+    true,
+  );
+  // Free / 100% coupon confirmed orders appear only when VERIFIED
+  assert.equal(isAdminVisiblePayment({ status: 'VERIFIED', paymentGateway: 'coupon_100' }), true);
+  assert.equal(isAdminVisiblePayment({ status: 'FAILED', paymentGateway: 'coupon_100' }), false);
 });

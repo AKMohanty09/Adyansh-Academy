@@ -24,6 +24,8 @@ import {
   Play,
   Target,
   CheckCircle2,
+  Share2,
+  Copy,
 } from 'lucide-react';
 import { publicApi, setStudentToken, studentApi } from '../../lib/api';
 import { SubjectIcon } from '../SubjectIcon';
@@ -34,17 +36,26 @@ import { StudentAvatar } from '../StudentAvatar';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { PracticeRoom } from './PracticeRoom';
 import { AutoMarqueeTitle } from './AutoMarqueeTitle';
+import { RichCourseDescription } from './RichCourseDescription';
 import { StoreCourseCard } from './StoreCourseCard';
 import { StudentBottomNav } from './StudentBottomNav';
 import { CheckoutPage } from './CheckoutPage';
 import { PaymentStatusView } from './PaymentStatusView';
 import { computeExpiryVisuals } from '../../utils/expiry';
+import {
+  computeCourseDiscount,
+  formatCoursePrice,
+  formatValidityLabel,
+  getCourseBatchStatus,
+} from '../../utils/courseCard';
+import { buildCourseSharePayload } from '../../utils/courseShare';
 import { resolveMiniAppBackAction, useHardwareBackNavigation } from '../../utils/backNavigation';
 import { toast } from '../../utils/toastStore';
 import { navigateToPath } from '../../utils/legalRoutes';
 import { buildMiniAppPath, parseAppRoute } from '../../utils/appRoutes';
 import {
   getPaymentStatusMeta,
+  isAdminVisiblePayment,
   normalizePaymentStatus,
 } from '../../utils/upiReconciliation';
 import type { Chapter, Course, McqSet, PaymentOrder, PublicBrandInfo, Student, Subject } from '../../shared/types';
@@ -261,16 +272,10 @@ export function StudentMiniApp({
       setActivePracticeSetId(null);
     }
   }, [pathname, search]);
-  const [headerOverflowing, setHeaderOverflowing] = useState(false);
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const filterDropdownRef = useRef<HTMLDivElement | null>(null);
-  const headerTitleContainerRef = useRef<HTMLDivElement | null>(null);
-  const headerTitleTextRef = useRef<HTMLSpanElement | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-
-  // Refund state
-  const [refundOrder, setRefundOrder] = useState<OrderRecord | null>(null);
-  const [refundReason, setRefundReason] = useState('');
-  const [refundBusy, setRefundBusy] = useState(false);
 
   useEffect(() => {
     // Authenticate exclusively via verified Telegram WebApp initData
@@ -344,24 +349,11 @@ export function StudentMiniApp({
     [selectedStoreCourseId, catalog],
   );
 
-  // Detect overflow on Course Detail header title so long names auto-scroll smoothly
+  // Reset share sheet when changing course or tab
   useEffect(() => {
-    const checkOverflow = () => {
-      const container = headerTitleContainerRef.current;
-      const text = headerTitleTextRef.current;
-      if (!container || !text) {
-        setHeaderOverflowing(false);
-        return;
-      }
-      setHeaderOverflowing(text.scrollWidth > container.clientWidth + 2);
-    };
-    const raf = requestAnimationFrame(checkOverflow);
-    window.addEventListener('resize', checkOverflow);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('resize', checkOverflow);
-    };
-  }, [selectedStoreCourse?.name, tab]);
+    setShareSheetOpen(false);
+    setLinkCopied(false);
+  }, [selectedStoreCourse?.id, tab]);
 
   // Keep remaining-days countdown synced across midnight or when returning to the app
   useEffect(() => {
@@ -386,7 +378,6 @@ export function StudentMiniApp({
   const miniAppBackAction = resolveMiniAppBackAction({
     studentLoggedIn: Boolean(student),
     practiceActive: Boolean(activePracticeSetId),
-    hasRefundModal: Boolean(refundOrder),
     hasCheckoutModal: false,
     hasLeaderboard: Boolean(activeLeaderboardSetId),
     hasContentBack: hasMiniAppContentBack,
@@ -566,29 +557,6 @@ export function StudentMiniApp({
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const submitRefundRequest = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!refundOrder) return;
-    if (refundReason.trim().length < 5) {
-      toast.error('Please enter a short reason for your refund request.');
-      return;
-    }
-    setRefundBusy(true);
-    try {
-      await studentApi.post(`/api/student/payments/${refundOrder.id}/request-refund`, {
-        reason: refundReason.trim(),
-      });
-      toast.success('Refund request submitted. Our team will review it shortly.');
-      setRefundOrder(null);
-      setRefundReason('');
-      await loadAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to submit refund request.');
-    } finally {
-      setRefundBusy(false);
-    }
-  };
-
   const navItems: Array<{ id: MiniTab; label: string; icon: typeof Home }> = [
     { id: 'courses', label: 'My Courses', icon: BookOpen },
     { id: 'home', label: 'Home', icon: Home },
@@ -652,9 +620,7 @@ export function StudentMiniApp({
   }
 
   miniAppBackCallbackRef.current = () => {
-    if (miniAppBackAction === 'close_refund') {
-      setRefundOrder(null);
-    } else if (miniAppBackAction === 'close_leaderboard') {
+    if (miniAppBackAction === 'close_leaderboard') {
       exitLeaderboard();
     } else if (miniAppBackAction === 'content_back') {
       handleBack?.();
@@ -701,8 +667,8 @@ export function StudentMiniApp({
   };
 
   return (
-    <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
-      {!activeLeaderboardSetId && (
+    <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${activePaymentOrderId ? 'pb-0' : isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
+      {!activeLeaderboardSetId && !activePaymentOrderId && (
         <header className="sticky top-0 z-30 h-16 px-4 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {handleBack ? (
@@ -718,19 +684,10 @@ export function StudentMiniApp({
               <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
             )}
             {isStoreDetailOpen ? (
-              <div
-                ref={headerTitleContainerRef}
-                className="title-marquee-container min-w-0 flex-1"
-                data-auto-scroll={headerOverflowing ? 'true' : undefined}
-                title={headerTitle}
-              >
-                <span
-                  ref={headerTitleTextRef}
-                  className="title-marquee-text font-display font-bold text-base text-slate-900 dark:text-on-surface"
-                >
-                  {headerTitle}
-                </span>
-              </div>
+              <AutoMarqueeTitle
+                text={headerTitle}
+                className="font-display font-bold text-base text-slate-900 dark:text-on-surface"
+              />
             ) : (
               <span className="font-display font-bold text-base truncate">{headerTitle}</span>
             )}
@@ -750,14 +707,28 @@ export function StudentMiniApp({
             </nav>
           )}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle theme"
-              className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high transition-colors"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
+            {isStoreDetailOpen && selectedStoreCourse ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkCopied(false);
+                  setShareSheetOpen(true);
+                }}
+                aria-label="Share course"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high text-slate-800 dark:text-on-surface transition-colors cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label="Toggle theme"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high transition-colors"
+              >
+                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+              </button>
+            )}
           </div>
         </header>
       )}
@@ -782,13 +753,25 @@ export function StudentMiniApp({
           onExit={exitPracticeRoom}
         />
       ) : activePaymentOrderId ? (
-        <main className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8">
+        <main className="min-h-screen w-full flex items-center justify-center px-4 py-6 sm:p-8">
           <PaymentStatusView
             orderId={activePaymentOrderId}
+            brand={brand}
             onVerifiedRefresh={loadAll}
             onGoToMyCourses={async () => {
               await loadAll();
               switchTab('courses');
+            }}
+            onStartLearning={async (courseId) => {
+              await loadAll();
+              const found = catalog.find((c) => c.id === courseId);
+              if (found) {
+                setActivePaymentOrderId(null);
+                void openCourse({ ...found, hasAccess: true });
+              } else {
+                setActivePaymentOrderId(null);
+                switchTab('courses');
+              }
             }}
             onRetryPayment={(courseId) => {
               setActivePaymentOrderId(null);
@@ -971,7 +954,7 @@ export function StudentMiniApp({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
                   {filteredCourses.map((c) => (
                     <StoreCourseCard
                       key={c.id}
@@ -983,6 +966,10 @@ export function StudentMiniApp({
                         navigateToPath(buildMiniAppPath({ view: 'course_detail', courseId }));
                         window.scrollTo({ top: 0, behavior: 'auto' });
                       }}
+                      onBuy={() => {
+                        setFilterOpen(false);
+                        void openCourse(c);
+                      }}
                     />
                   ))}
                 </div>
@@ -991,23 +978,23 @@ export function StudentMiniApp({
           );
         })()}
 
-        {/* HOME: COURSE DETAIL PAGE (Bottom nav replaced by sticky Slide-to-Buy bar) */}
+        {/* HOME: COURSE DETAIL PAGE (Bottom nav replaced by sticky Buy Now bar) */}
         {tab === 'home' && selectedStoreCourse && (() => {
-          const startDateLabel = (() => {
-            const src = selectedStoreCourse.startDate || selectedStoreCourse.createdAt;
-            const ms = src ? new Date(src).getTime() : NaN;
-            if (!Number.isFinite(ms)) return 'Available Now';
-            return new Date(ms).toLocaleDateString('en-IN', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
-          })();
+          const batchStatus = getCourseBatchStatus(
+            selectedStoreCourse.startDate,
+            selectedStoreCourse.createdAt,
+            clockNowMs,
+          );
+          const validityLabel = formatValidityLabel(selectedStoreCourse.validityDays, 'full');
+          const hasOfferBanner = Boolean(
+            selectedStoreCourse.offerBannerHeading?.trim() ||
+              selectedStoreCourse.offerBannerSubheading?.trim(),
+          );
 
           return (
-            <div className="max-w-3xl mx-auto space-y-5 animate-surface-enter">
-              {/* Course Thumbnail */}
-              <div className="aspect-[16/9] w-full rounded-[16px] border border-slate-200 dark:border-outline-variant bg-slate-100 dark:bg-surface-high overflow-hidden">
+            <div className="max-w-3xl mx-auto space-y-4 animate-surface-enter">
+              {/* 1. Course Image */}
+              <div className="aspect-[16/9] w-full rounded-[16px] border border-slate-200 dark:border-outline-variant bg-surface-lowest overflow-hidden">
                 {selectedStoreCourse.thumbnailUrl ? (
                   <img
                     src={selectedStoreCourse.thumbnailUrl}
@@ -1022,48 +1009,55 @@ export function StudentMiniApp({
                 )}
               </div>
 
-              {/* Title & Price */}
-              <div className="flex items-start justify-between gap-3">
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-on-surface leading-snug">
-                  {selectedStoreCourse.name}
-                </h1>
-                <span className="shrink-0 px-3 py-1.5 rounded-[10px] bg-[var(--brand-soft)] border border-[var(--brand-border)] font-mono text-sm font-bold text-[var(--brand-text)] tabular-nums">
-                  {selectedStoreCourse.isFree ? 'Free' : `₹${selectedStoreCourse.priceInr}`}
-                </span>
-              </div>
-
-              {/* Start Date & Validity Info Cards */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-1">
+              {/* 2. Course Start Date (left) & Validity (right) */}
+              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container">
+                <div className="min-w-0 space-y-0.5">
                   <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-outline">
                     <Calendar className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                    <span>Start Date</span>
+                    <span>{batchStatus ? batchStatus.label : 'Start Date'}</span>
                   </p>
-                  <p className="font-mono text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
-                    {startDateLabel}
+                  <p className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums truncate">
+                    {batchStatus ? batchStatus.combinedLabel : 'Available Now'}
                   </p>
                 </div>
 
-                <div className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-1">
-                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-outline">
+                <div className="text-right shrink-0 space-y-0.5">
+                  <p className="inline-flex items-center justify-end gap-1.5 text-[11px] font-medium text-slate-500 dark:text-outline">
                     <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
                     <span>Validity</span>
                   </p>
-                  <p className="font-mono text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
-                    {selectedStoreCourse.validityDays} {selectedStoreCourse.validityDays === 1 ? 'Day' : 'Days'}
+                  <p className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                    {validityLabel}
                   </p>
                 </div>
               </div>
 
-              {/* Full Course Description */}
-              <section className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-2">
-                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
-                  About this Course
-                </h2>
-                <p className="text-sm leading-relaxed text-slate-600 dark:text-on-surface-variant whitespace-pre-line">
-                  {selectedStoreCourse.description || 'Complete structured learning batch with subjects, chapters, and MCQ practice tests. Your validity countdown starts from the day you enroll.'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-outline pt-1">
+              {/* Offer Banner (if configured in Admin) */}
+              {hasOfferBanner && (
+                <div className="rounded-[12px] bg-[#FFF1E6] dark:bg-[#FCEADB] px-3.5 py-2.5 flex items-center gap-2.5 min-w-0">
+                  {selectedStoreCourse.offerBannerHeading?.trim() && (
+                    <span className="shrink-0 px-2 py-0.5 rounded-[5px] bg-[#EA5E13] text-white text-[11px] font-bold leading-tight whitespace-nowrap">
+                      {selectedStoreCourse.offerBannerHeading.trim()}
+                    </span>
+                  )}
+                  {selectedStoreCourse.offerBannerSubheading?.trim() && (
+                    <span className="text-[12.5px] font-semibold text-[#231912] leading-snug">
+                      {selectedStoreCourse.offerBannerSubheading.trim()}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* 3. Full Rich HTML Course Description */}
+              <section className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface leading-snug">
+                  {selectedStoreCourse.name}
+                </h1>
+                <RichCourseDescription
+                  html={selectedStoreCourse.description}
+                  emptyFallback="Complete structured learning batch with subjects, chapters, and MCQ practice tests. Your validity countdown starts from the day you enroll."
+                />
+                <p className="text-xs text-slate-500 dark:text-outline pt-2 border-t border-slate-100 dark:border-outline-variant">
                   Validity countdown begins on the date you enroll.
                 </p>
               </section>
@@ -1448,11 +1442,14 @@ export function StudentMiniApp({
                 <Receipt className="w-4 h-4 text-[var(--brand-text)]" />
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-on-surface">Purchase History</h2>
               </div>
-              {orders.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-outline">No course purchases recorded yet.</p>
-              ) : (
+              {(() => {
+                const visibleOrders = orders.filter((o) => isAdminVisiblePayment(o));
+                if (visibleOrders.length === 0) {
+                  return <p className="text-xs text-slate-500 dark:text-outline">No verified course purchases yet.</p>;
+                }
+                return (
                 <div className="divide-y divide-slate-100 dark:divide-outline-variant">
-                  {orders.map((o) => {
+                  {visibleOrders.map((o) => {
                     const isSending = sendingReceiptId === o.id;
                     const isSent = Boolean(sentReceiptIds[o.id]);
                     const normStatus = normalizePaymentStatus(o.status);
@@ -1468,7 +1465,7 @@ export function StudentMiniApp({
                             ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900'
                             : meta.tone === 'info'
                               ? 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900'
-                              : 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-surface-high border-slate-200 dark:border-outline-variant';
+                              : 'text-slate-700 dark:text-on-surface-variant bg-slate-100 dark:bg-surface-high border-slate-200 dark:border-outline-variant';
 
                     return (
                       <div key={o.id} className="space-y-2.5 text-xs py-3.5">
@@ -1488,7 +1485,6 @@ export function StudentMiniApp({
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-outline font-mono">
                               {o.paidDate ? `${o.paidDate}${o.paidTime ? ` ${o.paidTime}` : ''}` : o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
-                              {o.refundReference ? ` · Refund Ref: ${o.refundReference}` : ''}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
@@ -1516,27 +1512,15 @@ export function StudentMiniApp({
                               </button>
                             )}
                             {isVerified && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={isSending}
-                                  onClick={() => sendReceiptToTelegram(o.id)}
-                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)] hover:opacity-90 font-semibold disabled:opacity-50 transition-all"
-                                >
-                                  {isSent ? <Check className="w-3.5 h-3.5" /> : <Send className="w-3 h-3" />}
-                                  {isSending ? 'Sending...' : isSent ? 'Sent to Chat' : 'Send Receipt'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRefundOrder(o);
-                                    setRefundReason('');
-                                  }}
-                                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-slate-700 dark:text-on-surface font-medium transition-colors"
-                                >
-                                  Request Refund
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                disabled={isSending}
+                                onClick={() => sendReceiptToTelegram(o.id)}
+                                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)] hover:opacity-90 font-semibold disabled:opacity-50 transition-all"
+                              >
+                                {isSent ? <Check className="w-3.5 h-3.5" /> : <Send className="w-3 h-3" />}
+                                {isSending ? 'Sending...' : isSent ? 'Sent to Chat' : 'Send Receipt'}
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1551,16 +1535,12 @@ export function StudentMiniApp({
                             Note: {o.reviewReason}
                           </div>
                         )}
-                        {normStatus === 'REFUND_REJECTED' && o.refundRejectedReason && (
-                          <div className="p-2.5 rounded-[10px] border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-950/20 text-[11px] text-red-800 dark:text-red-300">
-                            Refund Declined: {o.refundRejectedReason}
-                          </div>
-                        )}
                       </div>
                     );
                   })}
                 </div>
-              )}
+                );
+              })()}
             </section>
           </div>
           )
@@ -1568,103 +1548,220 @@ export function StudentMiniApp({
       </main>
       )}
 
-      {/* Refund Request Modal */}
-      {refundOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-          <form
-            onSubmit={submitRefundRequest}
-            role="dialog"
-            aria-modal="true"
-            className="w-full max-w-md rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-5 space-y-4 shadow-xl"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">Request Refund</h3>
-                <p className="text-xs text-slate-500 dark:text-outline font-mono mt-0.5">
-                  {refundOrder.courseName} · {refundOrder.orderCode} · ₹{refundOrder.expectedAmount}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRefundOrder(null)}
-                aria-label="Close refund dialog"
-                className="w-8 h-8 rounded-[8px] border border-slate-200 dark:border-outline-variant inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-on-surface"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div>
-              <label htmlFor="refund-reason-input" className="block text-xs font-medium mb-1.5 text-slate-700 dark:text-on-surface-variant">
-                Reason for refund request
-              </label>
-              <textarea
-                id="refund-reason-input"
-                required
-                minLength={5}
-                maxLength={500}
-                rows={3}
-                value={refundReason}
-                onChange={(e) => setRefundReason(e.target.value)}
-                placeholder="Explain briefly why you are requesting a refund..."
-                className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-900 dark:text-on-surface"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRefundOrder(null)}
-                className="h-9 px-4 rounded-[10px] border border-slate-300 dark:border-outline-variant text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={refundBusy}
-                className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-50 text-[var(--brand-on-primary)] text-xs font-semibold"
-              >
-                {refundBusy ? 'Submitting...' : 'Submit Request'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Share Course Sheet (WhatsApp / Telegram / Copy Link / Native Share) */}
+      {shareSheetOpen && selectedStoreCourse && (() => {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const payload = buildCourseSharePayload(selectedStoreCourse, brand.platformName, origin);
+        const discount = computeCourseDiscount(
+          selectedStoreCourse.isFree,
+          selectedStoreCourse.priceInr,
+          selectedStoreCourse.originalPriceInr,
+        );
 
-      {/* Sticky Course Action Bottom Bar (Buy Now / Go to Course / Free Enroll) */}
-      {isStoreDetailOpen && selectedStoreCourse && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 px-4 py-3 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
-          <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-outline truncate">
-                {selectedStoreCourse.hasAccess ? 'Enrolled & Active' : 'Course Price'}
-              </p>
-              <p className="font-mono text-lg font-bold text-slate-900 dark:text-on-surface tabular-nums">
-                {selectedStoreCourse.hasAccess
-                  ? 'Active'
-                  : selectedStoreCourse.isFree
-                    ? 'Free'
-                    : `₹${selectedStoreCourse.priceInr}`}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={buyBusy}
-              onClick={() => openCourse(selectedStoreCourse)}
-              className="h-12 px-6 sm:px-8 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-55 text-[var(--brand-on-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors shadow-lg shadow-black/15 cursor-pointer"
+        const copyShareText = async () => {
+          try {
+            await navigator.clipboard.writeText(payload.text);
+            setLinkCopied(true);
+            toast.success('Course details & link copied.');
+          } catch {
+            toast.error('Could not copy link. Please copy manually.');
+          }
+        };
+
+        const triggerNativeShare = async () => {
+          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+              await navigator.share({
+                title: payload.title,
+                text: payload.text,
+                url: payload.url,
+              });
+              setShareSheetOpen(false);
+            } catch {
+              // User cancelled share dialog
+            }
+          } else {
+            await copyShareText();
+          }
+        };
+
+        return (
+          <div
+            onClick={() => setShareSheetOpen(false)}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-0 sm:p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Share course"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md rounded-t-[24px] sm:rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl animate-surface-enter"
             >
-              {selectedStoreCourse.hasAccess ? (
-                <>
-                  <span>Go to Course</span>
-                  <ChevronRight className="w-4 h-4" />
-                </>
-              ) : selectedStoreCourse.isFree ? (
-                <span>{buyBusy ? 'Enrolling...' : 'Enroll Free'}</span>
-              ) : (
-                <span>Buy Now</span>
-              )}
-            </button>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                    Share Course
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-outline truncate mt-0.5">
+                    Includes preview image, title, price &amp; link
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareSheetOpen(false)}
+                  aria-label="Close share dialog"
+                  className="w-9 h-9 rounded-[10px] border border-slate-200 dark:border-outline-variant inline-flex items-center justify-center text-slate-500 dark:text-outline hover:text-slate-900 dark:hover:text-on-surface cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Preview Card */}
+              <div className="p-2.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-high/60 flex items-center gap-3">
+                <div className="w-24 aspect-[16/9] rounded-[9px] overflow-hidden bg-surface-lowest shrink-0">
+                  {selectedStoreCourse.thumbnailUrl ? (
+                    <img
+                      src={selectedStoreCourse.thumbnailUrl}
+                      alt={selectedStoreCourse.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-outline">
+                      <BookOpen className="w-5 h-5" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface line-clamp-1">
+                    {selectedStoreCourse.name}
+                  </p>
+                  <p className="font-mono text-xs font-semibold text-slate-700 dark:text-on-surface-variant tabular-nums">
+                    {formatCoursePrice(selectedStoreCourse.isFree, selectedStoreCourse.priceInr)}
+                    {discount.hasDiscount && discount.originalPrice !== null && (
+                      <span className="ml-1.5 text-slate-400 dark:text-outline line-through font-normal">
+                        {formatCoursePrice(false, discount.originalPrice)}
+                      </span>
+                    )}
+                    {discount.hasDiscount && (
+                      <span className="ml-1.5 text-emerald-700 dark:text-success">
+                        {discount.discountPercent}% OFF
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                <a
+                  href={payload.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Share on WhatsApp
+                </a>
+                <a
+                  href={payload.telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-11 px-4 rounded-[12px] bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Send className="w-4 h-4" />
+                  Share on Telegram
+                </a>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={copyShareText}
+                    className="h-11 px-3 rounded-[12px] border border-slate-300 dark:border-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high text-slate-800 dark:text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {linkCopied ? <Check className="w-4 h-4 text-emerald-500 dark:text-success" /> : <Copy className="w-4 h-4" />}
+                    {linkCopied ? 'Copied' : 'Copy Details'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={triggerNativeShare}
+                    className="h-11 px-3 rounded-[12px] border border-slate-300 dark:border-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high text-slate-800 dark:text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    More Apps
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Sticky Course Action Bottom Bar (Matches reference screenshot) */}
+      {isStoreDetailOpen && selectedStoreCourse && (() => {
+        const discount = computeCourseDiscount(
+          selectedStoreCourse.isFree,
+          selectedStoreCourse.priceInr,
+          selectedStoreCourse.originalPriceInr,
+        );
+        const priceLabel = selectedStoreCourse.hasAccess
+          ? 'Active'
+          : formatCoursePrice(selectedStoreCourse.isFree, selectedStoreCourse.priceInr);
+        const mrpLabel =
+          !selectedStoreCourse.hasAccess && discount.hasDiscount && discount.originalPrice !== null
+            ? formatCoursePrice(false, discount.originalPrice)
+            : null;
+
+        return (
+          <div className="fixed bottom-0 left-0 right-0 z-40 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
+              <div className="min-w-0 shrink-0">
+                <div className="flex items-baseline gap-2 leading-none">
+                  <span className="font-display text-[20px] font-extrabold text-slate-900 dark:text-on-surface tabular-nums tracking-[-0.02em]">
+                    {priceLabel}
+                  </span>
+                  {mrpLabel && (
+                    <span className="font-mono text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
+                      {mrpLabel}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 pt-1 border-t-2 border-dotted border-slate-300 dark:border-surface-variant">
+                  {selectedStoreCourse.hasAccess ? (
+                    <p className="text-[12px] font-bold text-emerald-700 dark:text-success">
+                      Enrolled &amp; Active
+                    </p>
+                  ) : discount.hasDiscount ? (
+                    <p className="text-[12.5px] font-bold text-emerald-700 dark:text-success tabular-nums">
+                      {discount.discountPercent}% OFF
+                    </p>
+                  ) : (
+                    <p className="text-[12px] font-semibold text-slate-500 dark:text-outline">
+                      {selectedStoreCourse.isFree ? 'Free Access' : 'Full Access'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={buyBusy}
+                onClick={() => openCourse(selectedStoreCourse)}
+                className="flex-1 max-w-[62%] h-12 px-5 rounded-[14px] bg-slate-900 hover:bg-slate-800 text-white dark:bg-[var(--app-cta-bg)] dark:hover:bg-[var(--app-cta-hover)] dark:text-[var(--app-cta-text)] disabled:opacity-55 text-[15px] font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
+              >
+                {selectedStoreCourse.hasAccess ? (
+                  <>
+                    <span>Go to Course</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </>
+                ) : selectedStoreCourse.isFree ? (
+                  <span>{buyBusy ? 'Enrolling...' : 'Enroll Free'}</span>
+                ) : (
+                  <span>Buy Now</span>
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Floating Official 1st Attempt Bottom Popup (reappears every time student enters a chapter) */}
       {isChapterPopupVisible && (
@@ -1673,7 +1770,7 @@ export function StudentMiniApp({
           aria-live="polite"
           className="fixed bottom-4 left-3 right-3 z-40 max-w-2xl mx-auto animate-toast-up"
         >
-          <div className="relative overflow-hidden rounded-[16px] border border-[var(--brand-primary)]/45 bg-white/95 dark:bg-[#12212C]/95 backdrop-blur-md shadow-2xl shadow-black/25 dark:shadow-black/50 p-3.5 flex items-start gap-3">
+          <div className="relative overflow-hidden rounded-[16px] border border-[var(--brand-primary)]/45 bg-white/95 dark:bg-surface-container/95 backdrop-blur-md shadow-2xl shadow-black/25 dark:shadow-black/60 p-3.5 flex items-start gap-3">
             <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[var(--brand-primary)]" />
             <div className="w-9 h-9 rounded-[11px] bg-[var(--brand-soft)] border border-[var(--brand-border)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
               <Award className="w-4.5 h-4.5" />
@@ -1703,7 +1800,6 @@ export function StudentMiniApp({
         <StudentBottomNav
           activeTab={tab}
           onSelect={switchTab}
-          enrolledCount={catalog.filter((c) => c.hasAccess).length}
         />
       )}
     </div>

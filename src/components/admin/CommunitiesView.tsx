@@ -358,7 +358,30 @@ export function CommunitiesView({
         onBack: () => setSetupOpen(false),
       });
     } else {
-      updateHeader(null);
+      updateHeader({
+        title: 'Telegram Groups',
+        actions: (
+          <>
+            <button
+              type="button"
+              onClick={() => loadRef.current()}
+              aria-label="Refresh Telegram groups"
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant text-xs font-semibold text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openSetupModalRef.current()}
+              className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>Setup Course Group</span>
+            </button>
+          </>
+        ),
+      });
     }
   }, [activeGroup?.id, activeGroup?.groupName, subPage, setupOpen, handleBackToHub]);
 
@@ -398,6 +421,15 @@ export function CommunitiesView({
     });
     setSetupOpen(true);
   };
+
+  const loadRef = useRef(() => {
+    load().catch(() => {});
+  });
+  loadRef.current = () => {
+    load().catch(() => {});
+  };
+  const openSetupModalRef = useRef(openSetupModal);
+  openSetupModalRef.current = openSetupModal;
 
   const handlePhotoUpload = async (
     e: ChangeEvent<HTMLInputElement>,
@@ -1672,32 +1704,6 @@ export function CommunitiesView({
 
   return (
     <div className="space-y-6">
-      {/* Top Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-2xl font-bold tracking-tight">Telegram Groups</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Configure group profile, protection, enrollment verification, temporary invites, broadcasts &amp; scheduled posts from one place.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => load().catch(() => {})}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant text-xs font-semibold hover:bg-slate-100 dark:hover:bg-surface-high transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </button>
-          <button
-            type="button"
-            onClick={openSetupModal}
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold transition-colors"
-          >
-            <Plus className="w-4 h-4" /> Setup Course Group
-          </button>
-        </div>
-      </div>
-
       {!botConfigured && (
         <div className="p-4 rounded-[14px] border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 flex items-start gap-3 text-xs text-amber-950 dark:text-amber-200">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
@@ -1767,7 +1773,7 @@ export function CommunitiesView({
 
       {/* Group Cards Grid */}
       {loading && communities.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading Telegram groups..." />
+        <AppPreloader variant="admin_groups" fullScreen={false} message="Loading Telegram groups..." />
       ) : communities.length === 0 ? (
         <div className="p-10 rounded-[20px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center mx-auto">

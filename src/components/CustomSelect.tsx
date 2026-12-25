@@ -268,7 +268,7 @@ export function CustomSelect({
               width: coords.width,
               zIndex: 150,
             }}
-            className={`rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#12212C] shadow-[0_14px_38px_-10px_rgba(2,16,26,0.38)] dark:shadow-[0_18px_42px_-8px_rgba(0,0,0,0.68)] overflow-hidden animate-surface-enter ${
+            className={`rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container shadow-[0_14px_38px_-10px_rgba(2,16,26,0.38)] dark:shadow-[0_18px_42px_-8px_rgba(0,0,0,0.72)] overflow-hidden animate-surface-enter ${
               coords.openUp ? 'origin-bottom' : 'origin-top'
             }`}
           >
@@ -285,7 +285,7 @@ export function CustomSelect({
                       setActiveIndex(0);
                     }}
                     placeholder={searchPlaceholder}
-                    className="w-full h-8 pl-8 pr-7 text-xs rounded-[9px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-[#0B1821] text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
+                    className="w-full h-8 pl-8 pr-7 text-xs rounded-[9px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
                   />
                   {query && (
                     <button
@@ -386,7 +386,7 @@ export function CustomSelect({
           SIZE_CLASSES[size]
         } ${
           open
-            ? 'border-[var(--brand-primary)] bg-white dark:bg-[#12212C] text-slate-900 dark:text-on-surface'
+            ? 'border-[var(--brand-primary)] bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface'
             : 'border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest hover:bg-slate-50 dark:hover:bg-surface-high/60 text-slate-900 dark:text-on-surface'
         } ${buttonClassName}`}
       >

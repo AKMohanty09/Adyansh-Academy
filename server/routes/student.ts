@@ -5,15 +5,18 @@ import { verifyToken } from '../security.ts';
 import { computeRemainingSeconds, scoreAttempt } from '../../src/utils/examEngine.ts';
 import { calendarDaysLeft } from '../../src/utils/expiry.ts';
 import {
-  createSingleUseInviteLink,
   escapeTelegramHtml,
   getTelegramChatMember,
   isValidTelegramInviteUrl,
-  sendTelegramDocument,
   sendTelegramDocumentBuffer,
   sendTelegramMessage,
 } from '../telegram.ts';
-import { generateEnrollmentReceiptPdfBuffer } from '../pdfReport.ts';
+import { dispatchCourseActivationTelegram } from '../courseActivationTelegram.ts';
+import {
+  buildEnrollmentReceiptPdfInput,
+  buildTelegramReceiptCaption,
+  generateEnrollmentReceiptPdfBuffer,
+} from '../pdfReport.ts';
 import { buildGroupQuizLeaderboard } from '../liveQuizRunner.ts';
 import {
   buildMcqSetLeaderboardPayload,
@@ -22,6 +25,7 @@ import {
 } from '../mcqLeaderboard.ts';
 import {
   generatePaymentReference,
+  isAdminVisiblePayment,
   normalizePaymentStatus,
 } from '../../src/utils/upiReconciliation.ts';
 import {
@@ -47,6 +51,7 @@ import {
 } from '../razorpay.ts';
 import {
   computeCheckoutBill,
+  getAvailableCouponsForCourse,
   normalizeCouponCode,
   toPaise,
   validateCouponForCourse,
@@ -170,8 +175,12 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     }));
 
     const orders = db.payments
-      .filter((p) => p.studentId === studentId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .filter((p) => p.studentId === studentId && isAdminVisiblePayment(p))
+      .sort((a, b) =>
+        String(b.verificationTimestamp || b.verifiedAt || b.updatedAt || b.createdAt).localeCompare(
+          String(a.verificationTimestamp || a.verifiedAt || a.updatedAt || a.createdAt),
+        ),
+      )
       .map((p) => ({
         id: p.id,
         orderCode: p.orderCode,
@@ -639,9 +648,12 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     const exams = db.examinations
       .filter((e) => e.status !== 'draft')
       .map((e) => {
-        const eligible = e.eligibilityType === 'all_students' || store.hasActiveEnrollment(studentId, e.courseId);
         const course = db.courses.find((c) => c.id === e.courseId);
         const comm = db.communities.find((c) => c.courseId === e.courseId && c.isEnabled);
+        const isVerifiedGroupMember = comm
+          ? db.memberships.some((m) => m.communityId === comm.id && m.studentId === studentId && m.status === 'active')
+          : false;
+        const eligible = store.hasActiveEnrollment(studentId, e.courseId) || isVerifiedGroupMember;
         const sentPolls = db.telegramQuizPolls.filter((p) => p.examinationId === e.id);
         const quizAnswers = db.telegramQuizAnswers.filter((a) => a.examinationId === e.id && a.studentId === studentId);
         const savedSession = db.examSessions.find(
@@ -701,8 +713,12 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     const db = store.read();
     const studentId = getStudentId(req);
     const orders = db.payments
-      .filter((p) => p.studentId === studentId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .filter((p) => p.studentId === studentId && isAdminVisiblePayment(p))
+      .sort((a, b) =>
+        String(b.verificationTimestamp || b.verifiedAt || b.updatedAt || b.createdAt).localeCompare(
+          String(a.verificationTimestamp || a.verifiedAt || a.updatedAt || a.createdAt),
+        ),
+      )
       .map((p) => {
         const courseName = db.courses.find((c) => c.id === p.courseId)?.name || 'Course';
         const normalizedStatus = normalizePaymentStatus(p.status);
@@ -750,6 +766,12 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       coursePriceInr: course.isFree ? 0 : course.priceInr,
       taxRatePercent,
     });
+    const availableCoupons = getAvailableCouponsForCourse({
+      course,
+      coupons: db.coupons || [],
+      studentId,
+      payments: db.payments,
+    });
 
     res.json({
       course: {
@@ -767,6 +789,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         mobile: student.mobile || '',
       },
       bill,
+      availableCoupons,
       gateway: {
         razorpayConfigured: isRazorpayConfigured(),
         keyId: isRazorpayConfigured() ? getPublicRazorpayKeyId() : '',
@@ -968,6 +991,25 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       broadcast('payment:updated', { orderId: order.id, status: 'VERIFIED' });
       broadcast('enrollment:granted', { studentId, courseId: course.id, orderId: order.id });
       broadcast('course:updated', { courseId: course.id });
+
+      // Send ONE unified Telegram message (course thumbnail, receipt details, PDF download & Telegram group link)
+      if (student.telegramId) {
+        try {
+          await dispatchCourseActivationTelegram({
+            student,
+            course,
+            enrollment: enr,
+            payment: order,
+            enrollmentSourceOverride: course.isFree ? 'free' : 'payment',
+            paymentStatusOverride: course.isFree ? 'FREE ENROLLMENT' : 'VERIFIED',
+            issuedAtOverride: nowIso,
+            persistInviteMutation: true,
+          });
+        } catch {
+          // Non-fatal Telegram delivery error
+        }
+      }
+
       res.status(201).json({
         freeActivated: true,
         order: { ...order, courseName: course.name, courseThumbnailUrl: course.thumbnailUrl },
@@ -1523,7 +1565,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       let inviteUrl: string | undefined;
       const enrolledAtMs = Date.now();
       if (!existing) {
-        db.enrollments.push({
+        const enr: CourseEnrollment = {
           id: uid('enr'),
           studentId,
           courseId: course.id,
@@ -1531,77 +1573,28 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
           grantedAt: new Date(enrolledAtMs).toISOString(),
           expiresAt: new Date(enrolledAtMs + course.validityDays * 86_400_000).toISOString(),
           status: 'active',
-        });
-        const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-        if (comm && student) {
-          const inv = await createSingleUseInviteLink(
-            comm.telegramGroupId,
-            Math.floor(Date.now() / 1000) + 7 * 86400,
-            student.name,
-          );
-          if (inv.ok && inv.inviteUrl) {
-            inviteUrl = inv.inviteUrl;
-            db.inviteLinks.unshift({
-              id: uid('inv'),
-              communityId: comm.id,
-              studentId: student.id,
-              inviteUrl: inv.inviteUrl,
-              memberLimit: 1,
-              expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
-              isRevoked: false,
-              createdAt: new Date().toISOString(),
-            });
-          } else if (isValidTelegramInviteUrl(comm.inviteUrl)) {
-            inviteUrl = comm.inviteUrl.trim();
-          }
-          const brandName = db.settings.platformName || 'Adyansh Academy';
-          if (inviteUrl) {
-            await sendTelegramMessage(
-              student.telegramId,
-              `<b>${escapeTelegramHtml(brandName)} — Enrolled in ${escapeTelegramHtml(course.name)}!</b>\nTap below to join the course Telegram group:`,
-              { inline_keyboard: [[{ text: 'Join Course Group', url: inviteUrl }]] },
-            );
-          }
-        }
+        };
+        db.enrollments.push(enr);
         const saved = await store.saveNow();
         if (!saved.ok) {
+          db.enrollments = db.enrollments.filter((e) => e.id !== enr.id);
           res.status(500).json({ error: saved.error || 'Failed to enroll in Supabase.' });
           return;
         }
         if (student) {
-          const enr = db.enrollments.find((e) => e.studentId === studentId && e.courseId === course.id);
-          if (enr) {
-            try {
-              const receiptNo = `ENR-${enr.id.slice(0, 8).toUpperCase()}`;
-              const receiptBuf = await generateEnrollmentReceiptPdfBuffer({
-                platformName: db.settings.platformName || 'Adyansh Academy',
-                logoUrl: db.settings.logoUrl,
-                brandColor: db.settings.brandColor,
-                brandTagline: db.settings.brandTagline,
-                supportContact: db.settings.supportContact,
-                receiptNumber: receiptNo,
-                issuedAtIso: enr.grantedAt,
-                studentName: student.name,
-                telegramUsername: student.telegramUsername,
-                telegramId: student.telegramId,
-                courseName: course.name,
-                enrollmentSource: 'free',
-                amountPaidInr: 0,
-                paymentStatus: 'Free Enrollment',
-                grantedAtIso: enr.grantedAt,
-                expiresAtIso: enr.expiresAt,
-                validityDays: course.validityDays,
-                communityName: comm?.groupName,
-              });
-              await sendTelegramDocument({
-                chatId: student.telegramId,
-                buffer: receiptBuf,
-                filename: `${receiptNo}_Receipt.pdf`,
-                caption: `🧾 <b>${escapeTelegramHtml(db.settings.platformName || 'Adyansh Academy')} Enrollment Receipt</b> · ${escapeTelegramHtml(course.name)}`,
-              });
-            } catch {
-              // Non-fatal
-            }
+          try {
+            const activation = await dispatchCourseActivationTelegram({
+              student,
+              course,
+              enrollment: enr,
+              enrollmentSourceOverride: 'free',
+              paymentStatusOverride: 'FREE ENROLLMENT',
+              issuedAtOverride: enr.grantedAt,
+              persistInviteMutation: true,
+            });
+            inviteUrl = activation.inviteUrl;
+          } catch {
+            // Non-fatal Telegram delivery error
           }
         }
       }
@@ -1612,56 +1605,6 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     res.status(410).json({
       error: 'Legacy UPI QR payments have been retired. Please complete checkout via Razorpay.',
     });
-  });
-
-  // Student refund request for a verified payment order
-  router.post('/payments/:orderId/request-refund', async (req, res) => {
-    const parsed = z.object({
-      reason: z.string().min(5, 'Please provide a brief reason for your refund request.').max(500),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Refund reason is required.' });
-      return;
-    }
-    const db = store.read();
-    const studentId = getStudentId(req);
-    const order = db.payments.find((p) => p.id === req.params.orderId && p.studentId === studentId);
-    if (!order) {
-      res.status(404).json({ error: 'Order not found.' });
-      return;
-    }
-    if (normalizePaymentStatus(order.status) !== 'VERIFIED') {
-      res.status(409).json({ error: 'Refunds can only be requested for verified payments.' });
-      return;
-    }
-    const nowIso = new Date().toISOString();
-    order.status = 'REFUND_REQUESTED';
-    order.refundReason = parsed.data.reason.trim();
-    order.refundRequestedAt = nowIso;
-    order.updatedAt = nowIso;
-    order.logs.push({
-      id: uid('plog'),
-      action: 'REFUND_REQUESTED',
-      actor: 'Student',
-      note: order.refundReason,
-      reason: order.refundReason,
-      at: nowIso,
-    });
-
-    await notifyStudentPaymentEvent({
-      studentId,
-      type: 'refund_requested',
-      title: `Refund Requested · ${order.orderCode}`,
-      body: `Your refund request for order ${order.orderCode} has been received and is awaiting admin review.`,
-    });
-
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to save refund request.' });
-      return;
-    }
-    broadcast('payment:updated', { paymentId: order.id, status: order.status });
-    res.json({ order });
   });
 
   router.get('/enrollments/:courseId/receipt', async (req, res) => {
@@ -1676,30 +1619,19 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     }
     const payment = enr.paymentOrderId ? db.payments.find((p) => p.id === enr.paymentOrderId) : undefined;
     const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    const receiptNo = payment?.orderCode || `ENR-${enr.id.slice(0, 8).toUpperCase()}`;
-    const buffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: db.settings.platformName || 'ExamSphere',
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: receiptNo,
-      issuedAtIso: enr.grantedAt,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: enr.source,
-      amountPaidInr: payment?.expectedAmount ?? (enr.source === 'payment' ? course.priceInr : 0),
-      utrReference: payment?.utrReference || undefined,
-      paymentStatus: enr.source === 'free' ? 'Free Enrollment' : 'Active',
-      grantedAtIso: enr.grantedAt,
-      expiresAtIso: enr.expiresAt,
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
+    const receiptInput = buildEnrollmentReceiptPdfInput({
+      settings: db.settings,
+      student,
+      course,
+      enrollment: enr,
+      payment,
+      community: comm,
+      paymentStatusOverride: enr.source === 'free' ? 'FREE ENROLLMENT' : 'VERIFIED & ACTIVE',
+      issuedAtOverride: enr.grantedAt,
     });
+    const buffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${receiptNo}_Receipt.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${receiptInput.receiptNumber}_Receipt.pdf"`);
     res.send(buffer);
   });
 
@@ -1721,27 +1653,16 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       (e) => e.paymentOrderId === order.id || (e.studentId === studentId && e.courseId === course.id),
     );
     const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    const buffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: db.settings.platformName || 'ExamSphere',
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: order.orderCode,
-      issuedAtIso: order.verifiedAt || order.updatedAt || order.createdAt,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: 'payment',
-      amountPaidInr: order.expectedAmount,
-      utrReference: order.utrReference || undefined,
-      paymentStatus: order.status.replace('_', ' '),
-      grantedAtIso: enr?.grantedAt || order.createdAt,
-      expiresAtIso: enr?.expiresAt || new Date(Date.now() + course.validityDays * 86_400_000).toISOString(),
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
+    const receiptInput = buildEnrollmentReceiptPdfInput({
+      settings: db.settings,
+      student,
+      course,
+      enrollment: enr,
+      payment: order,
+      community: comm,
+      enrollmentSourceOverride: 'payment',
     });
+    const buffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${order.orderCode}_Receipt.pdf"`);
     res.send(buffer);
@@ -1769,28 +1690,17 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       (e) => e.paymentOrderId === order.id || (e.studentId === studentId && e.courseId === course.id),
     );
     const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
-    const buffer = await generateEnrollmentReceiptPdfBuffer({
-      platformName: db.settings.platformName || 'Adyansh Academy',
-      logoUrl: db.settings.logoUrl,
-      brandColor: db.settings.brandColor,
-      brandTagline: db.settings.brandTagline,
-      supportContact: db.settings.supportContact,
-      receiptNumber: order.orderCode,
-      issuedAtIso: order.verifiedAt || order.updatedAt || order.createdAt,
-      studentName: student.name,
-      telegramUsername: student.telegramUsername,
-      telegramId: student.telegramId,
-      courseName: course.name,
-      enrollmentSource: 'payment',
-      amountPaidInr: order.expectedAmount,
-      utrReference: order.utrReference || undefined,
-      paymentStatus: order.status.replace('_', ' '),
-      grantedAtIso: enr?.grantedAt || order.createdAt,
-      expiresAtIso: enr?.expiresAt || new Date(Date.now() + course.validityDays * 86_400_000).toISOString(),
-      validityDays: course.validityDays,
-      communityName: comm?.groupName,
+    const receiptInput = buildEnrollmentReceiptPdfInput({
+      settings: db.settings,
+      student,
+      course,
+      enrollment: enr,
+      payment: order,
+      community: comm,
+      enrollmentSourceOverride: 'payment',
     });
-    const caption = `🧾 <b>Payment Receipt — ${escapeTelegramHtml(course.name)}</b>\nOrder: <code>${escapeTelegramHtml(order.orderCode)}</code>\nAmount: <b>₹${order.expectedAmount}</b>`;
+    const buffer = await generateEnrollmentReceiptPdfBuffer(receiptInput);
+    const caption = buildTelegramReceiptCaption(receiptInput);
     const sent = await sendTelegramDocumentBuffer(
       student.telegramId,
       `${order.orderCode}_Receipt.pdf`,

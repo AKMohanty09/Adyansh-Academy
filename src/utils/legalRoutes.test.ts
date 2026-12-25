@@ -18,6 +18,7 @@ test('parseLegalPageFromPath maps canonical and alias routes accurately', () => 
   assert.equal(parseLegalPageFromPath('/privacy'), 'privacy');
   assert.equal(parseLegalPageFromPath('/privacy-policy'), 'privacy');
   assert.equal(parseLegalPageFromPath('/refund-policy'), 'refund');
+  assert.equal(parseLegalPageFromPath('/no-refund-policy'), 'refund');
   assert.equal(parseLegalPageFromPath('/refund'), 'refund');
   assert.equal(parseLegalPageFromPath('/shipping-policy'), 'shipping');
   assert.equal(parseLegalPageFromPath('/delivery'), 'shipping');

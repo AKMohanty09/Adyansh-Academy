@@ -156,6 +156,102 @@ export function computeCouponDiscountAmount(originalAmount: number, coupon: Coup
   return roundCurrency(Math.min(base, rawDiscount));
 }
 
+export interface AvailableCheckoutCoupon {
+  id: string;
+  code: string;
+  description: string;
+  scope: 'all_courses' | 'specific_courses';
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  maxDiscountInr?: number;
+  minOrderAmountInr?: number;
+  expiresAt?: string;
+  eligibleForOrder: boolean;
+  ineligibleReason?: string;
+  estimatedSavingsInr: number;
+}
+
+/**
+ * Returns only active, non-expired coupons that apply to the given course OR the entire app.
+ * Coupons allotted strictly to other batches are never returned.
+ */
+export function getAvailableCouponsForCourse(input: {
+  course: Pick<Course, 'id' | 'isFree' | 'priceInr'>;
+  coupons: Coupon[];
+  studentId: string;
+  payments: PaymentOrder[];
+  nowMs?: number;
+}): AvailableCheckoutCoupon[] {
+  if (input.course.isFree || Number(input.course.priceInr) <= 0) {
+    return [];
+  }
+
+  const nowMs = input.nowMs ?? Date.now();
+  const orderPrice = roundCurrency(Math.max(0, Number(input.course.priceInr || 0)));
+  const results: AvailableCheckoutCoupon[] = [];
+
+  for (const coupon of input.coupons || []) {
+    if (!coupon.isActive) continue;
+
+    // Exclude coupons scoped strictly to other batches
+    if (coupon.scope === 'specific_courses') {
+      const allowed = new Set(coupon.applicableCourseIds || []);
+      if (!allowed.has(input.course.id)) continue;
+    }
+
+    // Exclude coupons not yet started or already expired
+    if (coupon.startsAt) {
+      const startMs = new Date(coupon.startsAt).getTime();
+      if (Number.isFinite(startMs) && nowMs < startMs) continue;
+    }
+    if (coupon.expiresAt) {
+      const endMs = new Date(coupon.expiresAt).getTime();
+      if (Number.isFinite(endMs) && nowMs > endMs) continue;
+    }
+
+    // Exclude globally exhausted or student-exhausted coupons
+    const totalLimit = Number(coupon.usageLimitTotal || 0);
+    if (totalLimit > 0 && countCouponUsage(coupon, input.payments) >= totalLimit) {
+      continue;
+    }
+    const perStudentLimit = Number(coupon.usageLimitPerStudent || 0);
+    if (perStudentLimit > 0 && countCouponUsage(coupon, input.payments, input.studentId) >= perStudentLimit) {
+      continue;
+    }
+
+    const minOrder = roundCurrency(Math.max(0, Number(coupon.minOrderAmountInr || 0)));
+    const meetsMinOrder = minOrder <= 0 || orderPrice >= minOrder;
+    const estimatedSavingsInr = computeCouponDiscountAmount(orderPrice, coupon);
+
+    results.push({
+      id: coupon.id,
+      code: normalizeCouponCode(coupon.code),
+      description: coupon.description || '',
+      scope: coupon.scope,
+      discountType: coupon.discountType,
+      discountValue: coupon.discountValue,
+      ...(typeof coupon.maxDiscountInr === 'number' && coupon.maxDiscountInr > 0
+        ? { maxDiscountInr: coupon.maxDiscountInr }
+        : {}),
+      ...(minOrder > 0 ? { minOrderAmountInr: minOrder } : {}),
+      ...(coupon.expiresAt ? { expiresAt: coupon.expiresAt } : {}),
+      eligibleForOrder: meetsMinOrder,
+      ...(!meetsMinOrder
+        ? { ineligibleReason: `Add ₹${roundCurrency(minOrder - orderPrice)} more to use this code` }
+        : {}),
+      estimatedSavingsInr,
+    });
+  }
+
+  // Show usable coupons first, sorted by highest savings
+  results.sort((a, b) => {
+    if (a.eligibleForOrder !== b.eligibleForOrder) return a.eligibleForOrder ? -1 : 1;
+    return b.estimatedSavingsInr - a.estimatedSavingsInr;
+  });
+
+  return results;
+}
+
 export function computeCheckoutBill(params: {
   coursePriceInr: number;
   coupon?: Coupon | null;

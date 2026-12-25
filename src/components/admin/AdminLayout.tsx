@@ -7,13 +7,10 @@ import {
   Tag,
   MessageSquare,
   Megaphone,
-  BarChart3,
   Bell,
   Bot,
   Settings,
   UserCog,
-  Sun,
-  Moon,
   Menu,
   X,
   LogOut,
@@ -26,6 +23,7 @@ export interface AdminHeaderOverride {
   parent?: string;
   title: string;
   onBack?: () => void;
+  actions?: ReactNode;
 }
 
 export type AdminSection =
@@ -36,7 +34,6 @@ export type AdminSection =
   | 'coupons'
   | 'communities'
   | 'announcements'
-  | 'results'
   | 'notifications'
   | 'bot_settings'
   | 'settings'
@@ -50,7 +47,6 @@ export const ADMIN_NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: typ
   { id: 'coupons', label: 'Coupons & Discounts', icon: Tag },
   { id: 'communities', label: 'Telegram Groups', icon: MessageSquare },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'results', label: 'Results & Analytics', icon: BarChart3 },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'bot_settings', label: 'Telegram Bot Settings', icon: Bot },
   { id: 'settings', label: 'General Settings', icon: Settings },
@@ -62,8 +58,6 @@ interface AdminLayoutProps {
   active: AdminSection;
   onSelect: (section: AdminSection) => void;
   admin: { name: string; email: string; role: string; avatarUrl: string };
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
   onSignOut: () => void;
   headerOverride?: AdminHeaderOverride | null;
   drawerOpen?: boolean;
@@ -76,8 +70,6 @@ export function AdminLayout({
   active,
   onSelect,
   admin,
-  theme,
-  onToggleTheme,
   onSignOut,
   headerOverride,
   drawerOpen: controlledDrawerOpen,
@@ -230,16 +222,11 @@ export function AdminLayout({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle color theme"
-              className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high transition-colors duration-[120ms]"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
-          </div>
+          {headerOverride?.actions && (
+            <div className="flex items-center gap-2 shrink-0">
+              {headerOverride.actions}
+            </div>
+          )}
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1200px] w-full mx-auto">

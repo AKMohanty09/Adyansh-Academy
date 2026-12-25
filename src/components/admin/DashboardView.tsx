@@ -455,7 +455,7 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
               Recent Course Purchases
             </h3>
             <p className="text-xs text-slate-500 dark:text-on-surface-variant mt-0.5">
-              Latest 5 course payment orders
+              Latest 5 verified or Razorpay-received payments
             </p>
           </div>
           <button
@@ -463,13 +463,13 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
             onClick={() => onNavigate('payments')}
             className="text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Verify queue
+            View all
           </button>
         </div>
         <div className="overflow-x-auto">
           {recentPurchases.length === 0 ? (
             <p className="px-5 py-6 text-sm text-slate-500 dark:text-outline">
-              No course purchase orders recorded yet.
+              No verified payments received yet.
             </p>
           ) : (
             <table className="w-full text-sm">

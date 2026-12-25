@@ -9,7 +9,7 @@
   --font-karla: "Instrument Sans", system-ui, sans-serif;
   --font-mono: "Spline Sans Mono", ui-monospace, monospace;
 
-  /* Adyansh Academy — Semantic Color Tokens (Dark-Mode-First Slate-Navy & Warm Amber) */
+  /* Adyansh Academy — Semantic Color Tokens (Course-Card-Matched Carbon Obsidian & Warm Amber) */
   --color-primary: #FFC880;
   --color-on-primary: #452B00;
   --color-primary-container: #F5A623;
@@ -17,41 +17,41 @@
 
   --color-secondary: #AFC9EA;
   --color-on-secondary: #18324D;
-  --color-secondary-container: #324B67;
-  --color-on-secondary-container: #D1E4FF;
+  --color-secondary-container: #252F3D;
+  --color-on-secondary-container: #DCE7F5;
 
   --color-tertiary: #FFC2CE;
   --color-on-tertiary: #66002B;
   --color-tertiary-container: #FF98B1;
   --color-on-tertiary-container: #3F0018;
 
-  --color-success: #6EE7B7;
-  --color-on-success: #022C22;
-  --color-success-container: #064E3B;
+  --color-success: #7CD692;
+  --color-on-success: #04210F;
+  --color-success-container: #0B3A21;
   --color-on-success-container: #D1FAE5;
 
   --color-error: #FFB4AB;
   --color-on-error: #690005;
-  --color-error-container: #93000A;
+  --color-error-container: #5C141A;
   --color-on-error-container: #FFDAD6;
 
-  --color-surface: #05151F;
-  --color-surface-dim: #05151F;
-  --color-surface-bright: #2C3B47;
-  --color-surface-lowest: #02101A;
-  --color-surface-low: #0E1D28;
-  --color-surface-container: #12212C;
-  --color-surface-high: #1D2C37;
-  --color-surface-highest: #283642;
-  --color-surface-variant: #3A4855;
+  --color-surface: #07090C;
+  --color-surface-dim: #07090C;
+  --color-surface-bright: #2B3340;
+  --color-surface-lowest: #050608;
+  --color-surface-low: #0A0D11;
+  --color-surface-container: #0D1014;
+  --color-surface-high: #161B22;
+  --color-surface-highest: #1F252E;
+  --color-surface-variant: #2F3744;
 
-  --color-on-surface: #D5E4F4;
-  --color-on-surface-variant: #B9C8D7;
-  --color-outline: #8393A0;
-  --color-outline-variant: #283642;
+  --color-on-surface: #F3F5F8;
+  --color-on-surface-variant: #B8C1CC;
+  --color-outline: #8B95A3;
+  --color-outline-variant: #252A32;
 
-  --color-inverse-surface: #D5E4F4;
-  --color-inverse-on-surface: #23323E;
+  --color-inverse-surface: #F3F5F8;
+  --color-inverse-on-surface: #111317;
   --color-inverse-primary: #835500;
 
   /* Harmonize Tailwind slate ramp with Adyansh Academy slate-navy tonal layers */
@@ -112,17 +112,20 @@
   --brand-border: rgba(255, 200, 128, 0.34);
   --brand-text: #FFC880;
 
-  /* Adyansh Academy dark-mode tonal layers */
-  --app-bg: #05151F;
-  --app-surface-lowest: #02101A;
-  --app-surface-low: #0E1D28;
-  --app-surface: #12212C;
-  --app-surface-high: #1D2C37;
-  --app-border: #283642;
-  --app-text: #D5E4F4;
-  --app-text-muted: #B9C8D7;
+  /* Adyansh Academy dark-mode tonal layers (Course Card Carbon Obsidian foundation) */
+  --app-bg: #07090C;
+  --app-surface-lowest: #050608;
+  --app-surface-low: #0A0D11;
+  --app-surface: #0D1014;
+  --app-surface-high: #161B22;
+  --app-border: #252A32;
+  --app-text: #F3F5F8;
+  --app-text-muted: #B8C1CC;
   --app-accent-secondary: #AFC9EA;
   --app-accent-tertiary: #FFC2CE;
+  --app-cta-bg: #E5E7EB;
+  --app-cta-hover: #FFFFFF;
+  --app-cta-text: #111317;
 }
 
 body {
@@ -209,13 +212,20 @@ h4,
 }
 
 @keyframes marqueeScroll {
-  0%,
-  15% {
+  0% {
     transform: translateX(0);
   }
-  85%,
   100% {
-    transform: translateX(min(0px, calc(-100% + 100cqi)));
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes marqueeOneWay {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
   }
 }
 
@@ -316,62 +326,205 @@ h4,
   max-width: none;
   overflow: visible;
   text-overflow: clip;
-  animation: marqueeScroll 5.5s linear infinite alternate;
+  animation: marqueeOneWay 11s linear infinite;
+}
+
+.title-marquee-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: marqueeOneWay 11s linear infinite;
+}
+
+.title-marquee-container[data-auto-scroll="true"]:hover .title-marquee-track {
+  animation-play-state: paused;
 }
 
 @keyframes shimmerSweep {
   0% {
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    transform: translateX(100%);
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 .shimmer {
   position: relative;
   overflow: hidden;
-  background-color: rgba(148, 163, 184, 0.22);
+  background-color: #e4ebf2;
 }
 
 .dark .shimmer {
-  background-color: #1d2c37;
+  background-color: #161b22;
 }
 
 .shimmer::after {
   content: '';
   position: absolute;
   inset: 0;
-  transform: translateX(-100%);
+  transform: translate3d(-100%, 0, 0);
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.55) 50%,
-    transparent 100%
+    105deg,
+    transparent 16%,
+    rgba(255, 255, 255, 0.78) 46%,
+    rgba(245, 166, 35, 0.1) 56%,
+    transparent 84%
   );
-  animation: shimmerSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+  animation: shimmerSweep 1.45s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 .dark .shimmer::after {
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(175, 201, 234, 0.14) 50%,
-    transparent 100%
+    105deg,
+    transparent 16%,
+    rgba(243, 245, 248, 0.1) 46%,
+    rgba(245, 166, 35, 0.06) 56%,
+    transparent 84%
+  );
+}
+
+.shimmer-surface {
+  position: relative;
+  overflow: hidden;
+  background-color: #edf2f7;
+}
+
+.dark .shimmer-surface {
+  background-color: #0d1014;
+}
+
+.shimmer-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 80%
+  );
+  will-change: transform;
+  animation: shimmerSweep 1.75s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.dark .shimmer-surface::after {
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(243, 245, 248, 0.055) 50%,
+    transparent 80%
   );
 }
 
 @keyframes preloaderRail {
   0% {
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    transform: translateX(300%);
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@keyframes orbitSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitReverseSlow {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes checkDraw {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes circleDraw {
+  from {
+    stroke-dashoffset: 220;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes statusRingPop {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.82);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+@keyframes subtlePulseGlow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.06);
   }
 }
 
 .animate-preloader-rail {
+  will-change: transform;
   animation: preloaderRail 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-orbit-slow {
+  transform-origin: center;
+  will-change: transform;
+  animation: orbitSlow 9s linear infinite;
+}
+
+.animate-orbit-reverse {
+  transform-origin: center;
+  will-change: transform;
+  animation: orbitReverseSlow 13s linear infinite;
+}
+
+.animate-circle-draw {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: circleDraw 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-check-draw {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: checkDraw 380ms 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-status-ring {
+  will-change: transform, opacity;
+  animation: statusRingPop 1.8s ease-out infinite;
+}
+
+.animate-pulse-glow {
+  will-change: transform, opacity;
+  animation: subtlePulseGlow 3.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -380,12 +533,23 @@ h4,
   .animate-surface-enter,
   .animate-drawer-in,
   .animate-preloader-rail,
+  .animate-orbit-slow,
+  .animate-orbit-reverse,
+  .animate-status-ring,
+  .animate-pulse-glow,
   .shimmer::after,
   .title-marquee-container:hover .title-marquee-text,
   .title-marquee-container:focus-within .title-marquee-text,
   .title-marquee-container[data-scrolling="true"] .title-marquee-text,
-  .title-marquee-container[data-auto-scroll="true"] .title-marquee-text {
+  .title-marquee-container[data-auto-scroll="true"] .title-marquee-text,
+  .title-marquee-track {
     animation: none;
+  }
+
+  .animate-circle-draw,
+  .animate-check-draw {
+    animation: none;
+    stroke-dashoffset: 0;
   }
 }
 

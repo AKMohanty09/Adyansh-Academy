@@ -21,7 +21,7 @@ test('mapRealtimeEventToChannels maps every core event to relevant views', () =>
   assert.ok(mapRealtimeEventToChannels('community:updated').includes('communities'));
   assert.ok(mapRealtimeEventToChannels('announcement:created').includes('announcements'));
   assert.ok(mapRealtimeEventToChannels('scheduled_posts:updated').includes('communities'));
-  assert.ok(mapRealtimeEventToChannels('exam:session_update').includes('results'));
+  assert.ok(mapRealtimeEventToChannels('exam:session_update').includes('exams'));
   assert.ok(mapRealtimeEventToChannels('settings:updated').includes('settings'));
   assert.deepEqual(mapRealtimeEventToChannels('realtime:reconnected'), ALL_REALTIME_CHANNELS);
   assert.deepEqual(mapRealtimeEventToChannels('unknown:event'), []);

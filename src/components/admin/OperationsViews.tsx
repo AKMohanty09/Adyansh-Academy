@@ -4,7 +4,6 @@ import {
   Check,
   Clock,
   Copy,
-  Download,
   ImagePlus,
   Palette,
   RefreshCw,
@@ -23,7 +22,6 @@ import type {
   AnnouncementRecipientScope,
   Course,
   CourseEnrollment,
-  LeaderboardEntry,
   NotificationRecord,
   PlatformSettings,
   PublicBrandInfo,
@@ -256,12 +254,6 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold tracking-tight">Bot Announcements &amp; Scheduling</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Deliver private 1-to-1 Telegram bot messages (with optional image) immediately or on a schedule to any student audience segment.
-        </p>
-      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form onSubmit={submit} className="lg:col-span-7 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
@@ -636,10 +628,6 @@ export function SupportView({ refreshSignal }: { refreshSignal: number }) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold tracking-tight">Help & Support Inbox</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Replies sync directly to the student in Telegram and the Mini App.</p>
-      </div>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
           {tickets.map((t) => (
@@ -704,85 +692,6 @@ export function SupportView({ refreshSignal }: { refreshSignal: number }) {
   );
 }
 
-// ---- Results & Analytics ----
-export function ResultsAnalyticsView({ refreshSignal = 0 }: { refreshSignal?: number }) {
-  const [results, setResults] = useState<Array<{
-    examId: string; title: string; courseName: string; status: string; participants: number; avgPercentage: number; highestScore: number; maxMarks: number; leaderboard: LeaderboardEntry[];
-  }>>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    adminApi
-      .get<{ examResults: typeof results }>('/api/admin/analytics/results')
-      .then((r) => setResults(r.examResults))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [refreshSignal]);
-
-  const exportCsv = (exam: typeof results[number]) => {
-    const lines = [
-      'rank,student,score,max_marks,percentage,accuracy,time_seconds',
-      ...exam.leaderboard.map((l) => `${l.rank},"${l.displayName}",${l.finalScore},${l.maxMarks},${l.percentage},${l.accuracy},${l.timeTakenSeconds}`),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${exam.examId}-leaderboard.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold tracking-tight">Results & Leaderboards</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Backend-calculated examination rankings with deterministic tie-breakers.</p>
-      </div>
-      {loading && results.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading exam results..." />
-      ) : null}
-      {results.map((ex) => (
-        <section key={ex.examId} className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-xs text-slate-500">{ex.courseName} · {ex.participants} participants · Avg {ex.avgPercentage}% · Highest {ex.highestScore}/{ex.maxMarks}</p>
-              <h3 className="font-display text-base font-semibold mt-0.5">{ex.title}</h3>
-            </div>
-            <button type="button" onClick={() => exportCsv(ex)} className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 self-start">
-              <Download className="w-3.5 h-3.5" /> Export CSV
-            </button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/50">
-                <tr>
-                  <th className="text-left px-3 py-2">Rank</th>
-                  <th className="text-left px-3 py-2">Candidate</th>
-                  <th className="text-right px-3 py-2">Score</th>
-                  <th className="text-right px-3 py-2">Percentage</th>
-                  <th className="text-right px-3 py-2">Accuracy</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {ex.leaderboard.map((row) => (
-                  <tr key={row.studentId}>
-                    <td className="px-3 py-2 font-mono font-semibold tabular-nums">#{row.rank}</td>
-                    <td className="px-3 py-2 font-medium">{row.displayName}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{row.finalScore}/{row.maxMarks}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{row.percentage}%</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{row.accuracy}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
-    </div>
-  );
-}
-
 // ---- Question Performance Analytics ----
 export function QuestionAnalyticsView({ onEditSet }: { onEditSet: (setId: string) => void }) {
   const [rows, setRows] = useState<Array<{
@@ -804,11 +713,7 @@ export function QuestionAnalyticsView({ onEditSet }: { onEditSet: (setId: string
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-2xl font-bold tracking-tight">Question Performance Analytics</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">Identify confusing or low-accuracy questions without altering historical exam snapshots.</p>
-        </div>
+      <div className="flex justify-end">
         <CustomSelect
           size="sm"
           value={diffFilter}
@@ -825,7 +730,7 @@ export function QuestionAnalyticsView({ onEditSet }: { onEditSet: (setId: string
         />
       </div>
       {loading && rows.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading question analytics..." />
+        <AppPreloader variant="admin_analytics_table" fullScreen={false} message="Loading question analytics..." />
       ) : (
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="overflow-x-auto">
@@ -883,10 +788,6 @@ export function NotificationsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold tracking-tight">Notification Queue & Delivery Log</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Exam reminders, payment confirmations, expiry notices, and support replies.</p>
-      </div>
       {loading && items.length === 0 ? (
         <AppPreloader variant="admin_list" fullScreen={false} message="Loading notifications..." />
       ) : (
@@ -1163,12 +1064,6 @@ export function SettingsView({
   if (mode === 'bot_settings') {
     return (
       <div className="space-y-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold tracking-tight">Telegram Bot & Mini App Settings</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Works with your current hosted URL now and lets you swap to a production domain anytime. Secret bot tokens stay strictly server-side.
-          </p>
-        </div>
         {/^https?:\/\/(localhost|127\.0\.0\.1|ais-dev-)/i.test(effectiveBaseUrl) && (
           <div className="p-4 rounded-[12px] bg-amber-50 dark:bg-primary/10 border border-amber-200 dark:border-primary/30 text-xs text-amber-900 dark:text-primary space-y-1">
             <p className="font-semibold">Private Preview URL Detected — Action Needed for Mini App Launch</p>
@@ -1322,10 +1217,6 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold tracking-tight">General, Payment & Examination Settings</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Configure platform branding, UPI instructions, default marking schemes, and inspect audit logs.</p>
-      </div>
       {database && (
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
           <div className="space-y-0.5 min-w-0">
@@ -1512,7 +1403,7 @@ export function SettingsView({
             <h3 className="font-display text-sm font-semibold">Business Owner Identity &amp; Support Contact (Individual)</h3>
           </div>
           <p className="text-xs text-slate-500">
-            Single source of truth for your legal owner name (use your exact full legal name from KYC documents), support email, phone number, address, and support hours. Changes update the Global Footer, all dedicated public pages (About Us, Contact Us, Terms, Privacy, Refund, Delivery), PDF receipts, and Telegram bot support automatically.
+            Single source of truth for your legal owner name (use your exact full legal name from KYC documents), support email, phone number, address, and support hours. Changes update the Global Footer, all dedicated public pages (About Us, Contact Us, Terms, Privacy, No Refund Policy, Delivery), PDF receipts, and Telegram bot support automatically.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

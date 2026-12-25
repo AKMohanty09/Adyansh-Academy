@@ -42,7 +42,6 @@ export function resolvePracticeBackAction(params: {
 
 export type MiniAppBackResolution =
   | 'noop'
-  | 'close_refund'
   | 'close_checkout'
   | 'close_leaderboard'
   | 'content_back'
@@ -52,14 +51,12 @@ export type MiniAppBackResolution =
 export function resolveMiniAppBackAction(params: {
   studentLoggedIn: boolean;
   practiceActive: boolean;
-  hasRefundModal: boolean;
   hasCheckoutModal: boolean;
   hasLeaderboard: boolean;
   hasContentBack: boolean;
   tab: 'home' | 'courses' | 'profile';
 }): MiniAppBackResolution {
   if (!params.studentLoggedIn || params.practiceActive) return 'noop';
-  if (params.hasRefundModal) return 'close_refund';
   if (params.hasCheckoutModal) return 'close_checkout';
   if (params.hasLeaderboard) return 'close_leaderboard';
   if (params.hasContentBack) return 'content_back';

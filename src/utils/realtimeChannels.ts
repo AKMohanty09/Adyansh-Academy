@@ -7,8 +7,7 @@ export type RealtimeChannel =
   | 'communities'
   | 'announcements'
   | 'notifications'
-  | 'settings'
-  | 'results';
+  | 'settings';
 
 export type RealtimeChannelSignals = Record<RealtimeChannel, number>;
 
@@ -22,7 +21,6 @@ export const ALL_REALTIME_CHANNELS: RealtimeChannel[] = [
   'announcements',
   'notifications',
   'settings',
-  'results',
 ];
 
 export function createInitialRealtimeSignals(): RealtimeChannelSignals {
@@ -36,7 +34,6 @@ export function createInitialRealtimeSignals(): RealtimeChannelSignals {
     announcements: 0,
     notifications: 0,
     settings: 0,
-    results: 0,
   };
 }
 
@@ -44,16 +41,16 @@ export function mapRealtimeEventToChannels(event: string): RealtimeChannel[] {
   switch (event) {
     case 'student:updated':
     case 'students:updated':
-      return ['dashboard', 'students', 'communities', 'announcements', 'results'];
+      return ['dashboard', 'students', 'communities', 'announcements'];
     case 'course:updated':
     case 'curriculum:updated':
       return ['dashboard', 'courses', 'students', 'exams', 'communities', 'announcements'];
     case 'exam:state':
     case 'exam:session_update':
     case 'exam:announcement':
-      return ['dashboard', 'exams', 'results', 'students'];
+      return ['dashboard', 'exams', 'students'];
     case 'practice:leaderboard_updated':
-      return ['dashboard', 'results', 'courses', 'students'];
+      return ['dashboard', 'courses', 'students'];
     case 'payment:updated':
       return ['dashboard', 'payments', 'students', 'courses', 'notifications'];
     case 'community:updated':

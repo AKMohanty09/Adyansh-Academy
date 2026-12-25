@@ -34,7 +34,7 @@ const VARIANT_META: Record<
     role: 'status',
     label: 'Success',
     cardClass:
-      'border-emerald-200/90 dark:border-emerald-800/70 bg-white/95 dark:bg-[#0F1F28]/95',
+      'border-emerald-200/90 dark:border-emerald-800/70 bg-white/95 dark:bg-surface-container/95',
     iconWrapClass:
       'bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400',
     barClass: 'bg-emerald-500 dark:bg-emerald-400',
@@ -46,7 +46,7 @@ const VARIANT_META: Record<
     role: 'alert',
     label: 'Error',
     cardClass:
-      'border-red-200/90 dark:border-red-900/75 bg-white/95 dark:bg-[#1E1419]/95',
+      'border-red-200/90 dark:border-red-900/75 bg-white/95 dark:bg-surface-container/95',
     iconWrapClass:
       'bg-red-50 dark:bg-red-950/70 border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400',
     barClass: 'bg-red-600 dark:bg-red-400',
@@ -58,7 +58,7 @@ const VARIANT_META: Record<
     role: 'alert',
     label: 'Attention',
     cardClass:
-      'border-amber-200/90 dark:border-amber-800/70 bg-white/95 dark:bg-[#1B1B15]/95',
+      'border-amber-200/90 dark:border-amber-800/70 bg-white/95 dark:bg-surface-container/95',
     iconWrapClass:
       'bg-amber-50 dark:bg-amber-950/70 border border-amber-200/80 dark:border-amber-800/60 text-amber-600 dark:text-amber-400',
     barClass: 'bg-amber-500 dark:bg-amber-400',
@@ -70,7 +70,7 @@ const VARIANT_META: Record<
     role: 'status',
     label: 'Update',
     cardClass:
-      'border-slate-200/95 dark:border-outline-variant bg-white/95 dark:bg-[#101F2A]/95',
+      'border-slate-200/95 dark:border-outline-variant bg-white/95 dark:bg-surface-container/95',
     iconWrapClass:
       'bg-[var(--brand-soft)] border border-[var(--brand-border)] text-[var(--brand-text)]',
     barClass: 'bg-[var(--brand-primary)]',
@@ -82,7 +82,7 @@ const VARIANT_META: Record<
     role: 'status',
     label: 'In progress',
     cardClass:
-      'border-slate-200/95 dark:border-outline-variant bg-white/95 dark:bg-[#101F2A]/95',
+      'border-slate-200/95 dark:border-outline-variant bg-white/95 dark:bg-surface-container/95',
     iconWrapClass:
       'bg-slate-100 dark:bg-surface-high border border-slate-200 dark:border-outline-variant text-[var(--brand-text)]',
     barClass: 'bg-[var(--brand-primary)]',
@@ -337,7 +337,7 @@ export function ToastViewport() {
           <button
             type="button"
             onClick={() => clearToasts()}
-            className="pointer-events-auto h-7 px-2.5 rounded-[9px] border border-slate-200 dark:border-outline-variant bg-white/95 dark:bg-[#101F2A]/95 backdrop-blur-md shadow-md text-[11px] font-semibold text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface transition-colors cursor-pointer"
+            className="pointer-events-auto h-7 px-2.5 rounded-[9px] border border-slate-200 dark:border-outline-variant bg-white/95 dark:bg-surface-container/95 backdrop-blur-md shadow-md text-[11px] font-semibold text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface transition-colors cursor-pointer"
           >
             Dismiss all ({visibleActiveCount})
           </button>

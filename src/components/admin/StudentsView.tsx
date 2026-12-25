@@ -431,7 +431,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
 
       {/* Student Cards Grid (10 items per page) */}
       {loading && students.length === 0 ? (
-        <AppPreloader variant="admin_list" fullScreen={false} message="Loading students..." />
+        <AppPreloader variant="admin_students" fullScreen={false} message="Loading students..." />
       ) : paginated.items.length === 0 ? (
         <div className="p-10 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center space-y-2">
           <p className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
@@ -717,8 +717,8 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
 
             {/* Overlay Scrollable Content */}
             {profileLoading || !selected ? (
-              <div className="p-6 flex-1 overflow-y-auto">
-                <AppPreloader variant="admin_list" fullScreen={false} message="Loading student profile..." />
+              <div className="p-5 sm:p-6 flex-1 overflow-y-auto">
+                <AppPreloader variant="admin_student_profile" fullScreen={false} message="Loading student profile..." />
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">

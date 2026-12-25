@@ -57,7 +57,7 @@ export function LegalPageView({
     contact: 'Official contact channels, business address, support hours, and grievance procedure.',
     terms: 'Terms of service governing platform access, course validity, digital content, and user conduct.',
     privacy: 'How student account information and payment verification details are collected, used, and protected.',
-    refund: 'Digital course cancellation, refund eligibility, payment confirmation, and failed payment handling.',
+    refund: 'Strict non-refundable digital educational services policy, order finality, and failed-payment bank reconciliation.',
     shipping: 'Delivery terms for digital courses, practice tests, live quizzes, and learning resources.',
   };
 
@@ -260,7 +260,7 @@ export function LegalPageView({
         {page === 'contact' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
             <p>
-              For course inquiries, payment confirmation issues, refund requests, technical support, or grievances, please reach out through any of the official channels listed below.
+              For course inquiries, payment confirmation issues, technical support, or grievances, please reach out through any of the official channels listed below.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -443,15 +443,15 @@ export function LegalPageView({
                 4. Payment Confirmation &amp; Failed Payments
               </h2>
               <p>
-                Course fees are displayed in Indian Rupees (INR). Course access is activated only after payment verification is completed. In the event of a failed, duplicate, or debited-but-pending transaction, please refer to our{' '}
+                Course fees are displayed in Indian Rupees (INR). Course access is activated only after payment verification is completed. All courses are non-refundable digital services; please refer to our{' '}
                 <a
                   href="/refund-policy"
                   onClick={(e) => handleLinkClick(e, '/refund-policy')}
                   className="text-[var(--brand-text)] underline font-semibold"
                 >
-                  Refund &amp; Cancellation Policy
+                  No Refund &amp; Cancellation Policy
                 </a>{' '}
-                and share your order code and 12-digit UTR/RRN reference with support for reconciliation.
+                for full details and failed-transaction reconciliation guidance.
               </p>
             </section>
 
@@ -460,7 +460,7 @@ export function LegalPageView({
                 5. Intellectual Property &amp; Acceptable Use
               </h2>
               <p>
-                All course materials, MCQ question banks, explanations, PDFs, live quiz content, and platform branding belong to {brand.platformName} ({identity.ownerName}). Unauthorized sharing, screen-recording, copying, resale, or redistribution of course content or Telegram invite links is prohibited and may lead to suspension or revocation of access without refund.
+                All course materials, MCQ question banks, explanations, PDFs, live quiz content, and platform branding belong to {brand.platformName} ({identity.ownerName}). Unauthorized sharing, screen-recording, copying, resale, or redistribution of course content or Telegram invite links is prohibited and may lead to suspension or revocation of access without any refund.
               </p>
             </section>
 
@@ -568,80 +568,73 @@ export function LegalPageView({
           </div>
         )}
 
-        {/* REFUND & CANCELLATION POLICY */}
+        {/* NO REFUND & CANCELLATION POLICY */}
         {page === 'refund' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
             <p className="text-xs font-mono text-slate-500 dark:text-outline">
               Last updated: 2026
             </p>
             <p>
-              This policy explains how cancellations, refund requests, payment confirmations, and failed payments are handled on <strong>{brand.platformName}</strong> (operated by <strong>{identity.ownerName}</strong>, Business Type: Individual).
+              This policy explains the strict non-refundable and non-cancellable nature of digital course purchases, order finality, and failed-payment handling on <strong>{brand.platformName}</strong> (operated by <strong>{identity.ownerName}</strong>, Business Type: Individual).
             </p>
 
             <section className="space-y-2">
               <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface">
-                1. Digital Educational Services &amp; Cancellation
+                1. All Digital Course Sales Are Final — Strictly No Refunds
               </h2>
               <p>
-                All courses, practice tests, live quiz series, and study group memberships offered on {brand.platformName} are digital educational services delivered electronically. Once a paid course enrollment is activated and digital access has been granted, standard order cancellations are not applicable except under the eligible refund conditions described below.
+                All courses, batches, MCQ test series, PDF study materials, live Telegram group quizzes, and community access offered on {brand.platformName} are <strong>100% digital educational services</strong> delivered electronically immediately upon payment verification. Once a payment is completed and enrollment is unlocked, <strong>all sales are strictly final, non-cancellable, and non-refundable</strong>.
               </p>
             </section>
 
             <section className="space-y-2">
               <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface">
-                2. Refund Eligibility
+                2. Non-Cancellable &amp; Non-Transferable Enrollment Terms
               </h2>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong>Duplicate Payment:</strong> If you were charged more than once for the same course order, the duplicate verified payment will be refunded in full.
+                  <strong>No Change-of-Mind or Partial Refunds:</strong> We do not issue full or partial refunds after purchase—including for change of mind, incorrect batch selection, non-usage of course content, exam schedule changes, or unused course validity days.
                 </li>
                 <li>
-                  <strong>Technical Non-Delivery:</strong> If a verified payment fails to unlock your course access due to a technical issue on our platform that cannot be resolved by support, you are eligible for a refund.
+                  <strong>Review Before Purchasing:</strong> Students are advised to carefully review the course title, start date, validity period, description, and pricing on the course details page prior to completing checkout.
                 </li>
                 <li>
-                  <strong>Request Window:</strong> Eligible refund requests should be raised within <strong>3 days</strong> of the payment date via the student app or official support email.
-                </li>
-                <li>
-                  <strong>Processing Timeline:</strong> Approved refunds are processed back to the original payment source within <strong>5–7 business days</strong>. Actual credit timing depends on the receiving bank or UPI provider.
+                  <strong>Account-Bound Access:</strong> Paid enrollments are tied exclusively to the verified Telegram student account used during purchase and cannot be transferred, exchanged, or split across accounts.
                 </li>
               </ul>
             </section>
 
             <section className="space-y-2">
               <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface">
-                3. Payment Confirmation &amp; Failed Payment Handling
+                3. Failed or Pending Gateway Transactions (No Course Activation)
               </h2>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong>Order Verification:</strong> Course orders transition through pending verification until the payment amount and reference (UTR/RRN) match our payment records. Once confirmed, course access is activated and a digital PDF receipt is issued.
+                  <strong>Course Unlocks Only Upon Capture:</strong> Course access is granted strictly after Razorpay confirms that payment has been successfully captured. Unpaid, cancelled, or failed checkout attempts do not activate any enrollment.
                 </li>
                 <li>
-                  <strong>Debited but Pending / Failed Payment:</strong> If money is debited from your bank account or UPI app but your order still displays as pending or failed, do not make a duplicate payment immediately. Submit your 12-digit UTR/RRN reference and receipt screenshot (if available) or email{' '}
-                  <a href={`mailto:${identity.supportEmail}`} className="text-[var(--brand-text)] underline font-semibold">
-                    {identity.supportEmail}
-                  </a>{' '}
-                  with your Order Code.
+                  <strong>Debited Without Confirmation:</strong> If your bank account or UPI app was debited during a failed or interrupted gateway session and your course remains locked, do not make a repeat purchase immediately. Wait briefly and verify the order status in <strong>My Account → Purchase History</strong>.
                 </li>
                 <li>
-                  <strong>Auto-Reversal or Manual Reconciliation:</strong> Truly failed bank/UPI transactions are typically reversed automatically by your bank within 3–5 business days. If received in our account, we will either activate the course immediately or initiate a refund per your confirmation.
+                  <strong>Automatic Bank Reversal:</strong> For truly failed or uncaptured transactions, your issuing bank or payment gateway automatically reverses the debited amount within <strong>3–5 business days</strong> as per standard banking settlement cycles. If a gateway-captured payment has not unlocked your course, contact support with your Order Code and Razorpay Payment ID for immediate access activation.
                 </li>
               </ul>
             </section>
 
             <section className="space-y-2">
               <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface">
-                4. How to Submit a Refund Request or Grievance
+                4. Technical Access Support &amp; Grievance Contact
               </h2>
               <p>
-                Submit a refund request directly from your order history in the Telegram Mini App, or email{' '}
+                If you face any difficulty accessing a purchased course, downloading receipts, or joining the linked Telegram study group, contact{' '}
                 <a href={`mailto:${identity.supportEmail}`} className="text-[var(--brand-text)] underline font-semibold">
                   {identity.supportEmail}
                 </a>{' '}
-                with your Order Code, registered phone/Telegram details, payment date, UTR/RRN reference, and reason. Support is available {identity.supportAvailability} at{' '}
+                or call{' '}
                 <a href={cleanPhoneHref} className="text-[var(--brand-text)] underline font-semibold">
                   {identity.supportPhone}
-                </a>
-                .
+                </a>{' '}
+                ({identity.supportAvailability}) with your Order Code and registered Telegram username.
               </p>
             </section>
           </div>

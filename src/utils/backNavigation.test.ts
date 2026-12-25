@@ -94,7 +94,6 @@ describe('Android hardware back navigation resolvers', () => {
       resolveMiniAppBackAction({
         studentLoggedIn: true,
         practiceActive: true,
-        hasRefundModal: false,
         hasCheckoutModal: false,
         hasLeaderboard: false,
         hasContentBack: true,
@@ -106,7 +105,6 @@ describe('Android hardware back navigation resolvers', () => {
       resolveMiniAppBackAction({
         studentLoggedIn: true,
         practiceActive: false,
-        hasRefundModal: false,
         hasCheckoutModal: true,
         hasLeaderboard: false,
         hasContentBack: false,
@@ -118,7 +116,6 @@ describe('Android hardware back navigation resolvers', () => {
       resolveMiniAppBackAction({
         studentLoggedIn: true,
         practiceActive: false,
-        hasRefundModal: false,
         hasCheckoutModal: false,
         hasLeaderboard: false,
         hasContentBack: true,
@@ -130,7 +127,6 @@ describe('Android hardware back navigation resolvers', () => {
       resolveMiniAppBackAction({
         studentLoggedIn: true,
         practiceActive: false,
-        hasRefundModal: false,
         hasCheckoutModal: false,
         hasLeaderboard: false,
         hasContentBack: false,
@@ -142,7 +138,6 @@ describe('Android hardware back navigation resolvers', () => {
       resolveMiniAppBackAction({
         studentLoggedIn: true,
         practiceActive: false,
-        hasRefundModal: false,
         hasCheckoutModal: false,
         hasLeaderboard: false,
         hasContentBack: false,

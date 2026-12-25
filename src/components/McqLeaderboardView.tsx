@@ -26,6 +26,7 @@ interface McqLeaderboardViewProps {
   mode: 'student' | 'admin';
   brandName?: string;
   refreshSignal?: number;
+  hideHeader?: boolean;
   onBack: () => void;
 }
 
@@ -42,6 +43,7 @@ export function McqLeaderboardView({
   mode,
   brandName,
   refreshSignal = 0,
+  hideHeader = false,
   onBack,
 }: McqLeaderboardViewProps) {
   const [data, setData] = useState<McqLeaderboardPayload | null>(null);
@@ -134,7 +136,7 @@ export function McqLeaderboardView({
         const blob = await toBlob(target, {
           pixelRatio: 2,
           cacheBust: true,
-          backgroundColor: isDark ? '#05151F' : '#F4F7FA',
+          backgroundColor: isDark ? '#07090C' : '#F4F7FA',
           filter: (node) => {
             if (node instanceof HTMLElement && node.dataset.shareExclude === 'true') {
               return false;
@@ -231,10 +233,10 @@ export function McqLeaderboardView({
         : 'h-20 sm:h-24';
 
     const pedestalGradient = isFirst
-      ? 'bg-gradient-to-b from-[#F5A623] via-[#C97B0E] to-[#324B67] dark:from-[#F5A623]/90 dark:via-[#9E6208]/85 dark:to-[#12212C]'
+      ? 'bg-gradient-to-b from-[#F5A623] via-[#C97B0E] to-[#324B67] dark:from-[#F5A623]/90 dark:via-[#9E6208]/85 dark:to-[#0D1014]'
       : isSecond
-        ? 'bg-gradient-to-b from-[#AFC9EA] via-[#6B8FB5] to-[#283642] dark:from-[#AFC9EA]/75 dark:via-[#324B67]/85 dark:to-[#0E1D28]'
-        : 'bg-gradient-to-b from-[#FF98B1] via-[#C25E7C] to-[#283642] dark:from-[#FF98B1]/75 dark:via-[#66263A]/85 dark:to-[#0E1D28]';
+        ? 'bg-gradient-to-b from-[#AFC9EA] via-[#6B8FB5] to-[#283642] dark:from-[#AFC9EA]/70 dark:via-[#2B3646]/85 dark:to-[#0A0D11]'
+        : 'bg-gradient-to-b from-[#FF98B1] via-[#C25E7C] to-[#283642] dark:from-[#FF98B1]/70 dark:via-[#5E2437]/85 dark:to-[#0A0D11]';
 
     const ringStyle = isFirst
       ? 'ring-4 ring-primary-container dark:ring-primary'
@@ -313,52 +315,60 @@ export function McqLeaderboardView({
   };
 
   return (
-    <div className="min-h-screen sm:min-h-[70vh] rounded-none sm:rounded-[16px] bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface border-0 sm:border sm:border-slate-200 sm:dark:border-outline-variant">
-      {/* Header (strictly excluded from shared screenshot) */}
-      <header className="sticky top-0 z-20 h-14 px-3 sm:px-5 sm:rounded-t-[16px] bg-white/95 dark:bg-surface-low/95 backdrop-blur-md border-b border-slate-200 dark:border-outline-variant grid grid-cols-3 items-center">
-        <div className="flex items-center justify-start">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back"
-            className="min-w-[44px] h-10 px-2.5 -ml-1.5 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high transition-colors duration-[120ms]"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            <span className="hidden sm:inline text-xs font-semibold">Back</span>
-          </button>
-        </div>
-
-        <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-center truncate">
-          Leaderboard
-        </h1>
-
-        <div className="flex items-center justify-end gap-2">
-          {mode === 'student' ? (
+    <div
+      className={
+        hideHeader
+          ? 'space-y-5'
+          : 'min-h-screen sm:min-h-[70vh] rounded-none sm:rounded-[16px] bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface border-0 sm:border sm:border-slate-200 sm:dark:border-outline-variant'
+      }
+    >
+      {/* Header (omitted when AdminLayout owns the sticky header; excluded from shared screenshots) */}
+      {!hideHeader && (
+        <header className="sticky top-0 z-20 h-14 px-3 sm:px-5 sm:rounded-t-[16px] bg-white/95 dark:bg-surface-low/95 backdrop-blur-md border-b border-slate-200 dark:border-outline-variant grid grid-cols-3 items-center">
+          <div className="flex items-center justify-start">
             <button
               type="button"
-              onClick={handleShare}
-              disabled={loading || !!error || !data || isCapturing}
-              aria-label="Share leaderboard screenshot"
-              className="min-w-[44px] h-10 px-3 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[var(--brand-text)] hover:bg-[var(--brand-soft)] disabled:opacity-40 text-xs font-semibold transition-colors duration-[120ms]"
+              onClick={onBack}
+              aria-label="Back"
+              className="min-w-[44px] h-10 px-2.5 -ml-1.5 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high transition-colors duration-[120ms]"
             >
-              {isCapturing ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : shareFeedback ? (
-                <Check className="w-4 h-4 text-emerald-500 dark:text-success" />
-              ) : (
-                <Share2 className="w-4 h-4" />
-              )}
-              <span className="hidden sm:inline">{shareFeedback || 'Share'}</span>
+              <ArrowLeft className="w-5 h-5" />
+              <span className="hidden sm:inline text-xs font-semibold">Back</span>
             </button>
-          ) : (
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-outline whitespace-nowrap">
-              Read-only
-            </span>
-          )}
-        </div>
-      </header>
+          </div>
 
-      <div className="max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+          <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-center truncate">
+            Leaderboard
+          </h1>
+
+          <div className="flex items-center justify-end gap-2">
+            {mode === 'student' ? (
+              <button
+                type="button"
+                onClick={handleShare}
+                disabled={loading || !!error || !data || isCapturing}
+                aria-label="Share leaderboard screenshot"
+                className="min-w-[44px] h-10 px-3 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[var(--brand-text)] hover:bg-[var(--brand-soft)] disabled:opacity-40 text-xs font-semibold transition-colors duration-[120ms]"
+              >
+                {isCapturing ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : shareFeedback ? (
+                  <Check className="w-4 h-4 text-emerald-500 dark:text-success" />
+                ) : (
+                  <Share2 className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">{shareFeedback || 'Share'}</span>
+              </button>
+            ) : (
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-outline whitespace-nowrap">
+                Read-only
+              </span>
+            )}
+          </div>
+        </header>
+      )}
+
+      <div className={hideHeader ? 'max-w-3xl mx-auto space-y-5' : 'max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5'}>
         {shareFeedback && (
           <p className="text-center text-xs font-semibold text-emerald-700 dark:text-emerald-400">
             {shareFeedback}
@@ -470,7 +480,7 @@ export function McqLeaderboardView({
                 {/* Top 3 Podium Stage */}
                 <section
                   aria-label="Top three podium"
-                  className="rounded-[16px] px-3 sm:px-6 pt-5 pb-0 border border-slate-200 dark:border-outline-variant bg-gradient-to-b from-[#EEF3F8] via-[#E7EEF5] to-white dark:from-[#1D2C37] dark:via-[#12212C] dark:to-[#0E1D28] overflow-hidden"
+                  className="rounded-[16px] px-3 sm:px-6 pt-5 pb-0 border border-slate-200 dark:border-outline-variant bg-gradient-to-b from-[#EEF3F8] via-[#E7EEF5] to-white dark:from-[#161B22] dark:via-[#0D1014] dark:to-[#0A0D11] overflow-hidden"
                 >
                   <div className="grid grid-cols-3 items-end gap-2 sm:gap-4 max-w-lg mx-auto">
                     {renderPodiumSlot(topTwo, 2)}

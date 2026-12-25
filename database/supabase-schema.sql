@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS courses (
 );
 
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS thumbnail_url TEXT;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS original_price_inr NUMERIC(10, 2);
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS offer_banner_heading TEXT;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS offer_banner_subheading TEXT;
 
 CREATE TABLE IF NOT EXISTS course_enrollments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

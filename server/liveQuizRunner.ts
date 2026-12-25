@@ -74,22 +74,90 @@ export function resolveEffectiveSessionId(examId: string, requestedSessionId?: s
   return latest ? latest.id : null;
 }
 
+/**
+ * Resolves the polls and answers for an examination.
+ * - When `requestedSessionId` is explicitly supplied, strictly isolates to that session.
+ * - When omitted (default view), prefers the latest session that actually has polls/answers,
+ *   and falls back to legacy unscoped polls/answers so data never disappears if a newer session
+ *   failed before polling or Supabase stored null `live_exam_session_id`.
+ */
+export function resolveExamPollsAndAnswers(
+  examId: string,
+  requestedSessionId?: string | null,
+) {
+  const db = store.read();
+  const examSessions = (db.liveExamSessions || [])
+    .filter((s) => s.examinationId === examId)
+    .sort((a, b) => {
+      if (b.sessionNumber !== a.sessionNumber) return b.sessionNumber - a.sessionNumber;
+      return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
+    });
+  const allExamPolls = db.telegramQuizPolls.filter((p) => p.examinationId === examId);
+  const allExamAnswers = db.telegramQuizAnswers.filter((a) => a.examinationId === examId);
+
+  const scopeForSession = (sessionId: string | null) => {
+    const polls = allExamPolls
+      .filter((p) => (sessionId ? p.liveExamSessionId === sessionId : !p.liveExamSessionId))
+      .sort((a, b) => a.questionOrder - b.questionOrder);
+    const pollIds = new Set(polls.map((p) => p.telegramPollId));
+    const answers = allExamAnswers.filter((a) =>
+      sessionId
+        ? a.liveExamSessionId === sessionId || (!a.liveExamSessionId && pollIds.has(a.telegramPollId))
+        : !a.liveExamSessionId && (pollIds.size === 0 || pollIds.has(a.telegramPollId)),
+    );
+    return { polls, answers };
+  };
+
+  if (requestedSessionId) {
+    const { polls, answers } = scopeForSession(requestedSessionId);
+    return {
+      effectiveSessionId: requestedSessionId,
+      polls,
+      answers,
+      sessions: examSessions,
+      latestSession: examSessions[0] || null,
+    };
+  }
+
+  // Prefer the latest session that has polls or answers
+  for (const sess of examSessions) {
+    const { polls, answers } = scopeForSession(sess.id);
+    if (polls.length > 0 || answers.length > 0) {
+      return {
+        effectiveSessionId: sess.id,
+        polls,
+        answers,
+        sessions: examSessions,
+        latestSession: examSessions[0] || null,
+      };
+    }
+  }
+
+  // Fall back to legacy/unscoped polls or answers if present
+  const unscoped = scopeForSession(null);
+  if (unscoped.polls.length > 0 || unscoped.answers.length > 0) {
+    return {
+      effectiveSessionId: examSessions[0]?.id || null,
+      polls: unscoped.polls,
+      answers: unscoped.answers,
+      sessions: examSessions,
+      latestSession: examSessions[0] || null,
+    };
+  }
+
+  // Default to latest session (empty state)
+  return {
+    effectiveSessionId: examSessions[0]?.id || null,
+    polls: [] as typeof allExamPolls,
+    answers: [] as typeof allExamAnswers,
+    sessions: examSessions,
+    latestSession: examSessions[0] || null,
+  };
+}
+
 export function buildGroupQuizLeaderboard(exam: LiveExamination, requestedSessionId?: string | null) {
   const db = store.read();
-  const effectiveSessionId = resolveEffectiveSessionId(exam.id, requestedSessionId);
-  const allExamPolls = db.telegramQuizPolls.filter((p) => p.examinationId === exam.id);
-  const scopedPolls = effectiveSessionId
-    ? allExamPolls.filter((p) => p.liveExamSessionId === effectiveSessionId)
-    : allExamPolls.filter((p) => !p.liveExamSessionId);
-  const scopedPollIds = new Set(scopedPolls.map((p) => p.telegramPollId));
-
-  const answers = db.telegramQuizAnswers.filter((a) => {
-    if (a.examinationId !== exam.id) return false;
-    if (effectiveSessionId) {
-      return a.liveExamSessionId === effectiveSessionId || (!a.liveExamSessionId && scopedPollIds.has(a.telegramPollId));
-    }
-    return !a.liveExamSessionId && scopedPollIds.has(a.telegramPollId);
-  });
+  const { polls: scopedPolls, answers } = resolveExamPollsAndAnswers(exam.id, requestedSessionId);
 
   const totalQuestions = Math.max(exam.snapshotQuestions.length, scopedPolls.length, exam.questionCount || 0);
   const maxMarks = totalQuestions * exam.marksPerCorrect;

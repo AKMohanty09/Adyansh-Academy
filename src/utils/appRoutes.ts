@@ -8,7 +8,6 @@ export type AdminRouteSection =
   | 'coupons'
   | 'communities'
   | 'announcements'
-  | 'results'
   | 'notifications'
   | 'bot_settings'
   | 'settings'
@@ -38,8 +37,6 @@ const ADMIN_PATH_MAP: Record<string, AdminRouteSection> = {
   communities: 'communities',
   groups: 'communities',
   announcements: 'announcements',
-  results: 'results',
-  analytics: 'results',
   notifications: 'notifications',
   'bot-settings': 'bot_settings',
   bot: 'bot_settings',
@@ -55,7 +52,6 @@ const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
   coupons: '/admin/coupons',
   communities: '/admin/communities',
   announcements: '/admin/announcements',
-  results: '/admin/results',
   notifications: '/admin/notifications',
   bot_settings: '/admin/bot-settings',
   settings: '/admin/settings',

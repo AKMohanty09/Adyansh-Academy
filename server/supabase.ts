@@ -577,6 +577,7 @@ export async function loadDatabaseFromSupabase(
     supportBotUrl?: string;
     mcqPublishMessageTemplate?: string;
     courseStartDates?: Record<string, string>;
+    courseMeta?: Record<string, { originalPriceInr?: number; offerBannerHeading?: string; offerBannerSubheading?: string }>;
     mcqSetDurations?: Record<string, number>;
     scheduledGroupMessages?: ScheduledGroupMessage[];
     communityMeta?: Record<string, Record<string, unknown>>;
@@ -594,6 +595,7 @@ export async function loadDatabaseFromSupabase(
     if (k !== '__ext' && typeof v === 'boolean') cleanToggles[k] = v;
   }
   const courseStartDates = extMeta.courseStartDates && typeof extMeta.courseStartDates === 'object' ? extMeta.courseStartDates : {};
+  const courseMeta = extMeta.courseMeta && typeof extMeta.courseMeta === 'object' ? extMeta.courseMeta : {};
   const mcqSetDurations = extMeta.mcqSetDurations && typeof extMeta.mcqSetDurations === 'object' ? extMeta.mcqSetDurations : {};
   const scheduledGroupMessages = Array.isArray(extMeta.scheduledGroupMessages) ? extMeta.scheduledGroupMessages : [];
   const communityMeta = extMeta.communityMeta && typeof extMeta.communityMeta === 'object' ? extMeta.communityMeta : {};
@@ -699,20 +701,42 @@ export async function loadDatabaseFromSupabase(
         lastActiveAt: s.last_active_at,
       };
     }) as Student[],
-    courses: coursesRows.map((c) => ({
-      id: c.id,
-      name: c.name,
-      description: c.description || '',
-      thumbnailUrl: c.thumbnail_url || '',
-      isFree: Boolean(c.is_free),
-      priceInr: Number(c.price_inr),
-      validityDays: Number(c.validity_days),
-      startDate: courseStartDates[c.id] || undefined,
-      status: c.status,
-      sortOrder: Number(c.sort_order || 0),
-      createdAt: c.created_at,
-      updatedAt: c.updated_at,
-    })) as Course[],
+    courses: coursesRows.map((c) => {
+      const meta = courseMeta[c.id] || {};
+      const mrpFromCol =
+        c.original_price_inr !== null && c.original_price_inr !== undefined
+          ? Number(c.original_price_inr)
+          : undefined;
+      const originalPriceInr =
+        typeof meta.originalPriceInr === 'number' && meta.originalPriceInr > 0
+          ? meta.originalPriceInr
+          : typeof mrpFromCol === 'number' && Number.isFinite(mrpFromCol) && mrpFromCol > 0
+            ? mrpFromCol
+            : undefined;
+      return {
+        id: c.id,
+        name: c.name,
+        description: c.description || '',
+        thumbnailUrl: c.thumbnail_url || '',
+        isFree: Boolean(c.is_free),
+        priceInr: Number(c.price_inr),
+        originalPriceInr,
+        offerBannerHeading:
+          (typeof meta.offerBannerHeading === 'string' && meta.offerBannerHeading.trim()) ||
+          (typeof c.offer_banner_heading === 'string' && c.offer_banner_heading.trim()) ||
+          undefined,
+        offerBannerSubheading:
+          (typeof meta.offerBannerSubheading === 'string' && meta.offerBannerSubheading.trim()) ||
+          (typeof c.offer_banner_subheading === 'string' && c.offer_banner_subheading.trim()) ||
+          undefined,
+        validityDays: Number(c.validity_days),
+        startDate: courseStartDates[c.id] || undefined,
+        status: c.status,
+        sortOrder: Number(c.sort_order || 0),
+        createdAt: c.created_at,
+        updatedAt: c.updated_at,
+      };
+    }) as Course[],
     enrollments: enrollmentsRows.map((e) => ({
       id: e.id,
       studentId: e.student_id,
@@ -1553,6 +1577,23 @@ class SupabaseSyncer {
             ),
             courseStartDates: Object.fromEntries(
               db.courses.filter((c) => Boolean(c.startDate)).map((c) => [c.id, c.startDate!]),
+            ),
+            courseMeta: Object.fromEntries(
+              db.courses
+                .filter(
+                  (c) =>
+                    typeof c.originalPriceInr === 'number' ||
+                    Boolean(c.offerBannerHeading) ||
+                    Boolean(c.offerBannerSubheading),
+                )
+                .map((c) => [
+                  c.id,
+                  {
+                    originalPriceInr: c.originalPriceInr,
+                    offerBannerHeading: c.offerBannerHeading,
+                    offerBannerSubheading: c.offerBannerSubheading,
+                  },
+                ]),
             ),
             mcqSetDurations: Object.fromEntries(
               db.mcqSets

@@ -42,7 +42,7 @@ export function StudentAvatar({
 
   return (
     <div
-      className={`${sizeClass} rounded-full overflow-hidden shrink-0 inline-flex items-center justify-center bg-gradient-to-br from-[#324B67] via-[#1D2C37] to-[#0E1D28] text-primary font-display font-bold select-none border border-outline-variant/60 ${className}`}
+      className={`${sizeClass} rounded-full overflow-hidden shrink-0 inline-flex items-center justify-center bg-gradient-to-br from-[#242C38] via-[#161B22] to-[#0D1014] text-primary font-display font-bold select-none border border-outline-variant/80 ${className}`}
     >
       {avatarUrl && !failed ? (
         <img

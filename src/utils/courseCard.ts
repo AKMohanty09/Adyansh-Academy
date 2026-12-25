@@ -12,6 +12,14 @@ export interface CourseCoverTone {
   gridRgba: string;
 }
 
+export interface CourseBatchStatus {
+  status: 'ongoing' | 'upcoming';
+  label: 'Ongoing' | 'Upcoming';
+  prefix: 'Started on' | 'Starts on';
+  formattedDate: string;
+  combinedLabel: string;
+}
+
 const COVER_TONES: CourseCoverTone[] = [
   {
     bgFrom: '#0B1D2C',
@@ -54,12 +62,121 @@ export function formatCoursePrice(isFree: boolean, priceInr: number): string {
   return `₹${formatted}`;
 }
 
-export function formatCourseStartLabel(startDate?: string, createdAt?: string): string | null {
-  const src = startDate || createdAt;
+export function computeCourseDiscount(
+  isFree: boolean,
+  priceInr: number,
+  originalPriceInr?: number,
+): {
+  sellingPrice: number;
+  originalPrice: number | null;
+  discountPercent: number;
+  hasDiscount: boolean;
+  savingsAmount: number;
+} {
+  const selling = isFree || !Number.isFinite(priceInr) || priceInr <= 0 ? 0 : Number(priceInr);
+  const mrp =
+    typeof originalPriceInr === 'number' && Number.isFinite(originalPriceInr) && originalPriceInr > 0
+      ? Number(originalPriceInr)
+      : null;
+
+  if (selling === 0 || mrp === null || mrp <= selling) {
+    return {
+      sellingPrice: selling,
+      originalPrice: null,
+      discountPercent: 0,
+      hasDiscount: false,
+      savingsAmount: 0,
+    };
+  }
+
+  const savingsAmount = Number((mrp - selling).toFixed(2));
+  const rawPct = Math.round((savingsAmount / mrp) * 100);
+  const discountPercent = Math.max(1, Math.min(99, rawPct));
+  return {
+    sellingPrice: selling,
+    originalPrice: mrp,
+    discountPercent,
+    hasDiscount: true,
+    savingsAmount,
+  };
+}
+
+function getOrdinalSuffix(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return 'th';
+  switch (day % 10) {
+    case 1:
+      return 'st';
+    case 2:
+      return 'nd';
+    case 3:
+      return 'rd';
+    default:
+      return 'th';
+  }
+}
+
+export function formatOrdinalShortDate(date: Date): string {
+  const day = date.getDate();
+  const month = date.toLocaleString('en-IN', { month: 'short' });
+  const year = String(date.getFullYear()).slice(-2);
+  return `${day}${getOrdinalSuffix(day)} ${month}'${year}`;
+}
+
+function parseLocalStartDate(src?: string): Date | null {
   if (!src) return null;
-  const ms = new Date(src).getTime();
-  if (!Number.isFinite(ms)) return null;
-  return new Date(ms).toLocaleDateString('en-IN', {
+  const trimmed = src.trim();
+  const isoDateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateOnly) {
+    const year = Number(isoDateOnly[1]);
+    const month = Number(isoDateOnly[2]) - 1;
+    const day = Number(isoDateOnly[3]);
+    const d = new Date(year, month, day);
+    return Number.isFinite(d.getTime()) ? d : null;
+  }
+  const d = new Date(trimmed);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+export function getCourseBatchStatus(
+  startDate?: string,
+  createdAt?: string,
+  nowMs: number = Date.now(),
+): CourseBatchStatus | null {
+  const parsed = parseLocalStartDate(startDate) || parseLocalStartDate(createdAt);
+  if (!parsed) return null;
+
+  const startDay = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  const now = new Date(nowMs);
+  const todayDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+  const isUpcoming = startDay > todayDay;
+  const formattedDate = formatOrdinalShortDate(parsed);
+  const status = isUpcoming ? 'upcoming' : 'ongoing';
+  const label = isUpcoming ? 'Upcoming' : 'Ongoing';
+  const prefix = isUpcoming ? 'Starts on' : 'Started on';
+
+  return {
+    status,
+    label,
+    prefix,
+    formattedDate,
+    combinedLabel: `${prefix} ${formattedDate}`,
+  };
+}
+
+export function formatValidityLabel(validityDays: number, style: 'short' | 'full' = 'full'): string {
+  const days = Math.max(1, Math.round(Number(validityDays) || 1));
+  if (style === 'short') {
+    return `${days}d Validity`;
+  }
+  return `${days} ${days === 1 ? 'Day' : 'Days'}`;
+}
+
+export function formatCourseStartLabel(startDate?: string, createdAt?: string): string | null {
+  const parsed = parseLocalStartDate(startDate) || parseLocalStartDate(createdAt);
+  if (!parsed) return null;
+  return parsed.toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',
   });
