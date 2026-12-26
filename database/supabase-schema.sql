@@ -1186,6 +1186,54 @@ CREATE INDEX IF NOT EXISTS idx_categories_is_popular
   ON categories (is_popular, sort_order)
   WHERE is_active = TRUE;
 
+-- 11. Dedicated Course End Date & Multi-Teacher Assignment columns
+ALTER TABLE courses
+  ADD COLUMN IF NOT EXISTS end_date DATE;
+
+ALTER TABLE courses
+  ADD COLUMN IF NOT EXISTS teacher_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE INDEX IF NOT EXISTS idx_courses_teacher_ids
+  ON courses USING GIN (teacher_ids);
+
+-- Safe idempotent backfill from existing assigned_teacher_id
+UPDATE courses
+SET teacher_ids = jsonb_build_array(assigned_teacher_id::text)
+WHERE assigned_teacher_id IS NOT NULL
+  AND (teacher_ids IS NULL OR teacher_ids = '[]'::jsonb);
+
+-- Safe idempotent backfill from platform_settings.notification_toggles.__ext.courseMeta
+UPDATE courses AS c
+SET
+  end_date = CASE
+    WHEN c.end_date IS NULL
+      AND (meta.val ->> 'endDate') ~ '^\d{4}-\d{2}-\d{2}'
+    THEN SUBSTRING(meta.val ->> 'endDate' FROM 1 FOR 10)::date
+    ELSE c.end_date
+  END,
+  teacher_ids = CASE
+    WHEN (c.teacher_ids IS NULL OR c.teacher_ids = '[]'::jsonb)
+      AND jsonb_typeof(meta.val -> 'teacherIds') = 'array'
+      AND jsonb_array_length(meta.val -> 'teacherIds') > 0
+    THEN meta.val -> 'teacherIds'
+    ELSE c.teacher_ids
+  END
+FROM (
+  SELECT kv.key AS course_id, kv.value AS val
+  FROM platform_settings ps,
+       jsonb_each(COALESCE(ps.notification_toggles -> '__ext' -> 'courseMeta', '{}'::jsonb)) AS kv
+  WHERE ps.id = 'global'
+) AS meta
+WHERE c.id::text = meta.course_id
+  AND (
+    (c.end_date IS NULL AND (meta.val ->> 'endDate') ~ '^\d{4}-\d{2}-\d{2}')
+    OR (
+      (c.teacher_ids IS NULL OR c.teacher_ids = '[]'::jsonb)
+      AND jsonb_typeof(meta.val -> 'teacherIds') = 'array'
+      AND jsonb_array_length(meta.val -> 'teacherIds') > 0
+    )
+  );
+
 -- Immediately refresh Supabase PostgREST API schema cache
 NOTIFY pgrst, 'reload schema';
 

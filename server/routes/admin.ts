@@ -4142,8 +4142,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     // Unassign teacher from any courses safely so no course data is lost
     for (const c of db.courses) {
-      if (c.assignedTeacherId === teacher.id) {
-        c.assignedTeacherId = undefined;
+      const hasMulti = Array.isArray(c.teacherIds) && c.teacherIds.includes(teacher.id);
+      if (c.assignedTeacherId === teacher.id || hasMulti) {
+        const remaining = Array.isArray(c.teacherIds)
+          ? c.teacherIds.filter((id) => id !== teacher.id)
+          : [];
+        c.teacherIds = remaining.length > 0 ? remaining : undefined;
+        c.assignedTeacherId = remaining[0] || (c.assignedTeacherId === teacher.id ? undefined : c.assignedTeacherId);
         c.updatedAt = new Date().toISOString();
       }
     }
