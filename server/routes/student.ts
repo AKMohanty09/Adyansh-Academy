@@ -252,6 +252,24 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         const daysLeft = enr?.status === 'active' ? computeDaysLeft(enr.expiresAt) : null;
         const cat = c.categoryId ? (db.categories || []).find((ct) => ct.id === c.categoryId) : undefined;
         const sub = c.subcategoryId ? (db.subcategories || []).find((sc) => sc.id === c.subcategoryId) : undefined;
+        const resolvedTeacherIds = Array.from(
+          new Set([
+            ...(Array.isArray(c.teacherIds) ? c.teacherIds : []),
+            ...(c.assignedTeacherId ? [c.assignedTeacherId] : []),
+          ].filter(Boolean)),
+        );
+        const courseTeachers = resolvedTeacherIds
+          .map((tid) => (db.teachers || []).find((t) => t.id === tid))
+          .filter((t): t is NonNullable<typeof t> => Boolean(t && t.isActive !== false))
+          .map((t) => ({
+            id: t.id,
+            fullName: t.fullName,
+            experience: t.experience || '',
+            shortDescription: t.shortDescription || '',
+            avatarUrl: t.avatarUrl || '',
+            bgColor: t.bgColor || undefined,
+            bgColorDark: t.bgColorDark || undefined,
+          }));
         return {
           ...c,
           courseIsFor: c.courseIsFor ? c.courseIsFor.toUpperCase() : undefined,
@@ -261,6 +279,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
           categoryBgColor: cat?.bgColor || undefined,
           categoryBgColorDark: cat?.bgColorDark || undefined,
           subcategoryName: sub?.name || undefined,
+          teachers: courseTeachers,
           hasAccess,
           isEnrolled: Boolean(enr && enr.status === 'active') || (c.isFree && hasAccess),
           enrollmentStatus: hasAccess ? (enr?.status === 'active' ? 'active' : 'free') : enr?.status || 'locked',

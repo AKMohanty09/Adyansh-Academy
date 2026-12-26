@@ -693,10 +693,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       offerBannerSubheading: z.string().max(140).nullable().optional(),
       validityDays: z.number().int().min(1).max(1825).default(180),
       startDate: z.string().max(40).optional(),
+      endDate: z.string().max(40).nullable().optional(),
       status: z.enum(['draft', 'published', 'archived']).default('published'),
       categoryId: z.string().max(80).nullable().optional(),
       subcategoryId: z.string().max(80).nullable().optional(),
       assignedTeacherId: z.string().max(80).nullable().optional(),
+      teacherIds: z.array(z.string().max(80)).max(25).optional(),
       courseIsFor: z.string().max(100).nullable().optional(),
       faqs: z.array(z.object({
         id: z.string().max(64).optional(),
@@ -748,6 +750,18 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         ? parsed.data.originalPriceInr
         : undefined;
     const db = store.read();
+    const validTeacherIds = Array.from(
+      new Set(
+        (Array.isArray(parsed.data.teacherIds)
+          ? parsed.data.teacherIds
+          : parsed.data.assignedTeacherId
+            ? [parsed.data.assignedTeacherId]
+            : []
+        )
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    );
     const course = {
       id: uid('crs'),
       name: parsed.data.name,
@@ -760,11 +774,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       offerBannerSubheading: parsed.data.offerBannerSubheading?.trim() || undefined,
       validityDays: parsed.data.validityDays,
       startDate: parsed.data.startDate?.trim() || undefined,
+      endDate: parsed.data.endDate?.trim() || undefined,
       status: parsed.data.status,
       sortOrder: db.courses.length + 1,
       categoryId: parsed.data.categoryId || undefined,
       subcategoryId: parsed.data.subcategoryId || undefined,
-      assignedTeacherId: parsed.data.assignedTeacherId || undefined,
+      assignedTeacherId: validTeacherIds[0] || undefined,
+      teacherIds: validTeacherIds.length > 0 ? validTeacherIds : undefined,
       courseIsFor: normalizeCourseIsFor(parsed.data.courseIsFor) || undefined,
       faqs: sanitizeCourseFaqs(parsed.data.faqs),
       createdAt: new Date().toISOString(),
@@ -835,11 +851,13 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       offerBannerSubheading: z.string().max(140).nullable().optional(),
       validityDays: z.number().int().min(1).max(1825).optional(),
       startDate: z.string().max(40).optional(),
+      endDate: z.string().max(40).nullable().optional(),
       status: z.enum(['draft', 'published', 'archived']).optional(),
       sortOrder: z.number().int().optional(),
       categoryId: z.string().max(80).nullable().optional(),
       subcategoryId: z.string().max(80).nullable().optional(),
       assignedTeacherId: z.string().max(80).nullable().optional(),
+      teacherIds: z.array(z.string().max(80)).max(25).optional(),
       courseIsFor: z.string().max(100).nullable().optional(),
       faqs: z.array(z.object({
         id: z.string().max(64).optional(),
@@ -876,9 +894,18 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     Object.assign(course, rest, { updatedAt: new Date().toISOString() });
     if (rawDesc !== undefined) course.description = sanitizeCourseHtml(rawDesc);
     if (parsed.data.startDate !== undefined) course.startDate = parsed.data.startDate.trim() || undefined;
+    if (parsed.data.endDate !== undefined) course.endDate = parsed.data.endDate?.trim() || undefined;
     if (parsed.data.categoryId !== undefined) course.categoryId = parsed.data.categoryId || undefined;
     if (parsed.data.subcategoryId !== undefined) course.subcategoryId = parsed.data.subcategoryId || undefined;
-    if (parsed.data.assignedTeacherId !== undefined) course.assignedTeacherId = parsed.data.assignedTeacherId || undefined;
+    if (parsed.data.teacherIds !== undefined) {
+      const cleaned = Array.from(new Set(parsed.data.teacherIds.map((id) => id.trim()).filter(Boolean)));
+      course.teacherIds = cleaned.length > 0 ? cleaned : undefined;
+      course.assignedTeacherId = cleaned[0] || undefined;
+    } else if (parsed.data.assignedTeacherId !== undefined) {
+      const single = parsed.data.assignedTeacherId || undefined;
+      course.assignedTeacherId = single;
+      course.teacherIds = single ? [single] : undefined;
+    }
     if (parsed.data.courseIsFor !== undefined) course.courseIsFor = normalizeCourseIsFor(parsed.data.courseIsFor) || undefined;
     if (parsed.data.faqs !== undefined) course.faqs = sanitizeCourseFaqs(parsed.data.faqs);
     if (nextCourseThumb !== undefined) course.thumbnailUrl = nextCourseThumb;

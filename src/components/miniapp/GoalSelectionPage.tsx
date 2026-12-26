@@ -315,14 +315,6 @@ export function GoalSelectionPage({
 
             {/* Sheet Header */}
             <div className="px-4 sm:px-6 pt-1 pb-2.5 flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSheetCategory(null)}
-                aria-label="Back to categories"
-                className="h-9 w-9 rounded-[10px] border border-slate-200 dark:border-outline-variant inline-flex items-center justify-center hover:bg-slate-100 dark:hover:bg-surface-high transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
               <h3 className="font-display text-base sm:text-[17px] font-bold text-slate-900 dark:text-on-surface">
                 Select your Exam
               </h3>

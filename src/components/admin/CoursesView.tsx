@@ -29,7 +29,12 @@ import { CustomSelect } from '../CustomSelect';
 import { CalendarPicker } from '../DateTimePickers';
 import { RichCourseHtmlEditor } from './RichCourseHtmlEditor';
 import { DEFAULT_MCQ_PUBLISH_TEMPLATE } from '../../utils/mcqNotification';
-import { computeCourseDiscount, formatCoursePrice } from '../../utils/courseCard';
+import {
+  computeCourseDiscount,
+  formatCoursePrice,
+  normalizeCourseTeacherIds,
+} from '../../utils/courseCard';
+import { resolveTeacherColors } from '../../utils/teacherColors';
 import { stripCourseHtmlToText } from '../../utils/courseHtml';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type {
@@ -104,10 +109,12 @@ export function CoursesView({
     offerBannerSubheading: '',
     validityDays: 180,
     startDate: '',
+    endDate: '',
     status: 'published' as Course['status'],
     categoryId: '',
     subcategoryId: '',
     assignedTeacherId: '',
+    teacherIds: [] as string[],
     enableGroupSetup: false,
     groupName: '',
     groupDescription: '',
@@ -359,10 +366,12 @@ export function CoursesView({
       offerBannerSubheading: '',
       validityDays: 180,
       startDate: new Date().toISOString().slice(0, 10),
+      endDate: '',
       status: 'published',
       categoryId: '',
       subcategoryId: '',
       assignedTeacherId: '',
+      teacherIds: [],
       enableGroupSetup: false,
       groupName: '',
       groupDescription: '',
@@ -391,10 +400,12 @@ export function CoursesView({
       offerBannerSubheading: c.offerBannerSubheading || '',
       validityDays: c.validityDays,
       startDate: c.startDate ? c.startDate.slice(0, 10) : '',
+      endDate: c.endDate ? c.endDate.slice(0, 10) : '',
       status: c.status,
       categoryId: c.categoryId || '',
       subcategoryId: c.subcategoryId || '',
       assignedTeacherId: c.assignedTeacherId || '',
+      teacherIds: normalizeCourseTeacherIds(c.teacherIds, c.assignedTeacherId),
       enableGroupSetup: false,
       groupName: '',
       groupDescription: '',
@@ -449,10 +460,12 @@ export function CoursesView({
         offerBannerSubheading: courseForm.offerBannerSubheading.trim() || null,
         validityDays: Number(courseForm.validityDays),
         startDate: courseForm.startDate.trim() || undefined,
+        endDate: courseForm.endDate.trim() || null,
         status: courseForm.status,
         categoryId: courseForm.categoryId || null,
         subcategoryId: courseForm.categoryId ? courseForm.subcategoryId || null : null,
-        assignedTeacherId: courseForm.assignedTeacherId || null,
+        assignedTeacherId: courseForm.teacherIds[0] || courseForm.assignedTeacherId || null,
+        teacherIds: courseForm.teacherIds,
         courseIsFor: courseForm.courseIsFor.trim().toUpperCase() || null,
         faqs: courseForm.faqs
           .map((item, idx) => ({
@@ -1345,17 +1358,28 @@ export function CoursesView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
-                      Validity (Days)
+                      Course End Date <span className="font-normal text-outline">(optional)</span>
                     </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1825}
-                      value={courseForm.validityDays}
-                      onChange={(e) => setCourseForm({ ...courseForm, validityDays: Number(e.target.value) })}
-                      className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
+                    <CalendarPicker
+                      value={courseForm.endDate}
+                      onChange={(val) => setCourseForm({ ...courseForm, endDate: val })}
+                      placeholder="Select end date"
+                      ariaLabel="Course end date"
                     />
                   </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                    Validity (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1825}
+                    value={courseForm.validityDays}
+                    onChange={(e) => setCourseForm({ ...courseForm, validityDays: Number(e.target.value) })}
+                    className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
@@ -1446,42 +1470,107 @@ export function CoursesView({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
-                    Assigned Teacher
-                  </label>
-                  <div className="flex items-center gap-2.5">
-                    {(() => {
-                      const selTch = (data.teachers || []).find((t) => t.id === courseForm.assignedTeacherId);
-                      return selTch ? (
-                        <div className="w-10 h-10 rounded-[10px] overflow-hidden border border-slate-200 dark:border-outline-variant bg-slate-100 dark:bg-surface-high shrink-0 flex items-center justify-center">
-                          {selTch.avatarUrl ? (
-                            <img src={selTch.avatarUrl} alt={selTch.fullName} className="w-full h-full object-cover" />
-                          ) : (
-                            <span className="text-xs font-bold text-slate-500">
-                              {selTch.fullName.slice(0, 2).toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-                      ) : null;
-                    })()}
-                    <div className="flex-1 min-w-0">
-                      <CustomSelect
-                        value={courseForm.assignedTeacherId}
-                        onChange={(val) => setCourseForm((f) => ({ ...f, assignedTeacherId: val }))}
-                        options={[
-                          { value: '', label: 'Unassigned (Admin only)' },
-                          ...(data.teachers || [])
-                            .filter((t) => t.isActive || t.id === courseForm.assignedTeacherId)
-                            .map((t) => ({
-                              value: t.id,
-                              label: t.isActive ? `${t.fullName} (${t.email})` : `${t.fullName} (Inactive)`,
-                            })),
-                        ]}
-                        ariaLabel="Assigned teacher"
-                      />
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant">
+                      Assigned Teachers ({courseForm.teacherIds.length})
+                    </label>
+                    {courseForm.teacherIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCourseForm((f) => ({ ...f, teacherIds: [], assignedTeacherId: '' }))
+                        }
+                        className="text-[11px] font-semibold text-slate-500 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                      >
+                        Clear all
+                      </button>
+                    )}
                   </div>
+                  <p className="text-[11px] text-slate-500 dark:text-outline">
+                    Select one or more teachers for this course. The first selected teacher also receives Teacher Portal access.
+                  </p>
+                  {courseForm.teacherIds.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {courseForm.teacherIds.map((tid, idx) => {
+                        const tch = (data.teachers || []).find((t) => t.id === tid);
+                        if (!tch) return null;
+                        const colors = resolveTeacherColors(tch);
+                        return (
+                          <div
+                            key={tid}
+                            className="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest"
+                          >
+                            <div
+                              style={{
+                                ['--tint-light' as string]: colors.bgLight,
+                                ['--tint-dark' as string]: colors.bgDark,
+                                ['--tint-border-light' as string]: colors.borderLight,
+                                ['--tint-border-dark' as string]: colors.borderDark,
+                              }}
+                              className="theme-tint-surface w-7 h-7 rounded-[7px] overflow-hidden border shrink-0 flex items-center justify-center"
+                            >
+                              {tch.avatarUrl ? (
+                                <img
+                                  src={tch.avatarUrl}
+                                  alt={tch.fullName}
+                                  className="w-full h-full object-cover object-top"
+                                />
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-700 dark:text-white/90">
+                                  {tch.fullName.slice(0, 2).toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs font-semibold text-slate-800 dark:text-on-surface max-w-[140px] truncate">
+                              {tch.fullName}
+                              {idx === 0 ? ' · Primary' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${tch.fullName}`}
+                              onClick={() =>
+                                setCourseForm((f) => {
+                                  const next = f.teacherIds.filter((id) => id !== tid);
+                                  return { ...f, teacherIds: next, assignedTeacherId: next[0] || '' };
+                                })
+                              }
+                              className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <CustomSelect
+                    value=""
+                    onChange={(val) => {
+                      if (!val) return;
+                      setCourseForm((f) => {
+                        if (f.teacherIds.includes(val)) return f;
+                        const next = [...f.teacherIds, val];
+                        return { ...f, teacherIds: next, assignedTeacherId: next[0] || '' };
+                      });
+                    }}
+                    options={[
+                      {
+                        value: '',
+                        label:
+                          courseForm.teacherIds.length > 0
+                            ? 'Add another teacher...'
+                            : 'Select a teacher to assign...',
+                      },
+                      ...(data.teachers || [])
+                        .filter((t) => (t.isActive || courseForm.teacherIds.includes(t.id)) && !courseForm.teacherIds.includes(t.id))
+                        .map((t) => ({
+                          value: t.id,
+                          label: t.isActive ? `${t.fullName} (${t.email})` : `${t.fullName} (Inactive)`,
+                        })),
+                    ]}
+                    ariaLabel="Add teacher to course"
+                  />
                 </div>
               </section>
 

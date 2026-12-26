@@ -640,7 +640,7 @@ export async function loadDatabaseFromSupabase(
     logoUrlDark?: string;
     mcqPublishMessageTemplate?: string;
     courseStartDates?: Record<string, string>;
-    courseMeta?: Record<string, { originalPriceInr?: number; offerBannerHeading?: string; offerBannerSubheading?: string }>;
+    courseMeta?: Record<string, { originalPriceInr?: number; offerBannerHeading?: string; offerBannerSubheading?: string; endDate?: string; teacherIds?: string[] }>;
     mcqSetDurations?: Record<string, number>;
     scheduledGroupMessages?: ScheduledGroupMessage[];
     communityMeta?: Record<string, Record<string, unknown>>;
@@ -845,6 +845,10 @@ export async function loadDatabaseFromSupabase(
           undefined,
         validityDays: Number(c.validity_days),
         startDate: courseStartDates[c.id] || undefined,
+        endDate:
+          typeof meta.endDate === 'string' && meta.endDate.trim()
+            ? meta.endDate.trim()
+            : undefined,
         status: c.status,
         sortOrder: Number(c.sort_order || 0),
         courseIsFor: typeof c.course_is_for === 'string' && c.course_is_for.trim() ? c.course_is_for.trim().toUpperCase() : undefined,
@@ -852,6 +856,11 @@ export async function loadDatabaseFromSupabase(
         categoryId: c.category_id || undefined,
         subcategoryId: c.subcategory_id || undefined,
         assignedTeacherId: c.assigned_teacher_id || undefined,
+        teacherIds: Array.isArray(meta.teacherIds)
+          ? meta.teacherIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+          : c.assigned_teacher_id
+            ? [c.assigned_teacher_id]
+            : undefined,
         createdAt: c.created_at,
         updatedAt: c.updated_at,
       };
@@ -1995,7 +2004,9 @@ class SupabaseSyncer {
                   (c) =>
                     typeof c.originalPriceInr === 'number' ||
                     Boolean(c.offerBannerHeading) ||
-                    Boolean(c.offerBannerSubheading),
+                    Boolean(c.offerBannerSubheading) ||
+                    Boolean(c.endDate) ||
+                    (Array.isArray(c.teacherIds) && c.teacherIds.length > 0),
                 )
                 .map((c) => [
                   c.id,
@@ -2003,6 +2014,8 @@ class SupabaseSyncer {
                     originalPriceInr: c.originalPriceInr,
                     offerBannerHeading: c.offerBannerHeading,
                     offerBannerSubheading: c.offerBannerSubheading,
+                    endDate: c.endDate,
+                    teacherIds: Array.isArray(c.teacherIds) && c.teacherIds.length > 0 ? c.teacherIds : undefined,
                   },
                 ]),
             ),

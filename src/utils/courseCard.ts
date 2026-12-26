@@ -182,6 +182,34 @@ export function formatCourseStartLabel(startDate?: string, createdAt?: string): 
   });
 }
 
+export function formatCourseEndDateLabel(endDate?: string): string | null {
+  const parsed = parseLocalStartDate(endDate);
+  if (!parsed) return null;
+  return formatOrdinalShortDate(parsed);
+}
+
+export function normalizeCourseTeacherIds(
+  teacherIds?: string[] | null,
+  assignedTeacherId?: string | null,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  if (Array.isArray(teacherIds)) {
+    for (const raw of teacherIds) {
+      const id = String(raw || '').trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  const fallback = String(assignedTeacherId || '').trim();
+  if (fallback && !seen.has(fallback)) {
+    out.push(fallback);
+  }
+  return out;
+}
+
 export function getCourseInitials(name: string): string {
   const cleaned = name.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
   if (!cleaned) return 'AA';

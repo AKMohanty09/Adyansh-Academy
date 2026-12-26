@@ -37,7 +37,7 @@ import { StudentAvatar } from '../StudentAvatar';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { PracticeRoom } from './PracticeRoom';
 import { AutoMarqueeTitle } from './AutoMarqueeTitle';
-import { RichCourseDescription } from './RichCourseDescription';
+import { CourseDetailsPage } from './CourseDetailsPage';
 import { StoreCourseCard } from './StoreCourseCard';
 import { StudentBottomNav } from './StudentBottomNav';
 import { CheckoutPage } from './CheckoutPage';
@@ -47,8 +47,6 @@ import { computeExpiryVisuals } from '../../utils/expiry';
 import {
   computeCourseDiscount,
   formatCoursePrice,
-  formatValidityLabel,
-  getCourseBatchStatus,
 } from '../../utils/courseCard';
 import { buildCourseSharePayload } from '../../utils/courseShare';
 import { resolveMiniAppBackAction, useHardwareBackNavigation } from '../../utils/backNavigation';
@@ -60,7 +58,7 @@ import {
   isAdminVisiblePayment,
   normalizePaymentStatus,
 } from '../../utils/upiReconciliation';
-import type { Category, Chapter, Course, McqSet, PaymentOrder, PublicBrandInfo, Student, Subcategory, Subject } from '../../shared/types';
+import type { Category, Chapter, Course, CourseTeacherPublic, McqSet, PaymentOrder, PublicBrandInfo, Student, Subcategory, Subject } from '../../shared/types';
 
 type MiniTab = 'courses' | 'home' | 'profile';
 
@@ -91,6 +89,7 @@ interface CatalogCourse extends Course {
   categoryBgColor?: string;
   categoryBgColorDark?: string;
   subcategoryName?: string;
+  teachers?: CourseTeacherPublic[];
   inviteUrl?: string;
   membershipStatus?: 'invited' | 'active' | 'removed' | 'expired' | 'not_joined' | 'no_group';
   joinedAt?: string | null;
@@ -1159,129 +1158,14 @@ export function StudentMiniApp({
         })()}
 
         {/* HOME: COURSE DETAIL PAGE (Bottom nav replaced by sticky Buy Now bar) */}
-        {tab === 'home' && selectedStoreCourse && (() => {
-          const batchStatus = getCourseBatchStatus(
-            selectedStoreCourse.startDate,
-            selectedStoreCourse.createdAt,
-            clockNowMs,
-          );
-          const validityLabel = formatValidityLabel(selectedStoreCourse.validityDays, 'full');
-          const hasOfferBanner = Boolean(
-            selectedStoreCourse.offerBannerHeading?.trim() ||
-              selectedStoreCourse.offerBannerSubheading?.trim(),
-          );
-
-          return (
-            <div className="max-w-3xl mx-auto space-y-4 animate-surface-enter">
-              {/* 1. Course Image */}
-              <div className="aspect-[16/9] w-full rounded-[16px] border border-slate-200 dark:border-outline-variant bg-surface-lowest overflow-hidden">
-                {selectedStoreCourse.thumbnailUrl ? (
-                  <img
-                    src={selectedStoreCourse.thumbnailUrl}
-                    alt={selectedStoreCourse.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-slate-400 dark:text-outline">
-                    <BookOpen className="w-12 h-12" />
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Course Start Date (left) & Validity (right) */}
-              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container">
-                <div className="min-w-0 space-y-0.5">
-                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-outline">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                    <span>{batchStatus ? batchStatus.label : 'Start Date'}</span>
-                  </p>
-                  <p className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums truncate">
-                    {batchStatus ? batchStatus.combinedLabel : 'Available Now'}
-                  </p>
-                </div>
-
-                <div className="text-right shrink-0 space-y-0.5">
-                  <p className="inline-flex items-center justify-end gap-1.5 text-[11px] font-medium text-slate-500 dark:text-outline">
-                    <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
-                    <span>Validity</span>
-                  </p>
-                  <p className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
-                    {validityLabel}
-                  </p>
-                </div>
-              </div>
-
-              {/* Offer Banner (if configured in Admin) */}
-              {hasOfferBanner && (
-                <div className="rounded-[12px] bg-[#FFF1E6] dark:bg-[#FCEADB] px-3.5 py-2.5 flex items-center gap-2.5 min-w-0">
-                  {selectedStoreCourse.offerBannerHeading?.trim() && (
-                    <span className="shrink-0 px-2 py-0.5 rounded-[5px] bg-[#EA5E13] text-white text-[11px] font-bold leading-tight whitespace-nowrap">
-                      {selectedStoreCourse.offerBannerHeading.trim()}
-                    </span>
-                  )}
-                  {selectedStoreCourse.offerBannerSubheading?.trim() && (
-                    <span className="text-[12.5px] font-semibold text-[#231912] leading-snug">
-                      {selectedStoreCourse.offerBannerSubheading.trim()}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* 3. Full Rich HTML Course Description */}
-              <section className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
-                <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface leading-snug">
-                  {selectedStoreCourse.name}
-                </h1>
-                <RichCourseDescription
-                  html={selectedStoreCourse.description}
-                  emptyFallback="Complete structured learning batch with subjects, chapters, and MCQ practice tests. Your validity countdown starts from the day you enroll."
-                />
-                <p className="text-xs text-slate-500 dark:text-outline pt-2 border-t border-slate-100 dark:border-outline-variant">
-                  Validity countdown begins on the date you enroll.
-                </p>
-              </section>
-
-              {/* 4. Course FAQs Accordion */}
-              {Array.isArray(selectedStoreCourse.faqs) && selectedStoreCourse.faqs.length > 0 && (
-                <section className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
-                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
-                    Frequently Asked Questions
-                  </h2>
-                  <div className="divide-y divide-slate-100 dark:divide-outline-variant rounded-[12px] border border-slate-200 dark:border-outline-variant overflow-hidden">
-                    {selectedStoreCourse.faqs.map((faq) => {
-                      const expanded = openFaqId === faq.id;
-                      return (
-                        <div key={faq.id} className="bg-slate-50/40 dark:bg-surface-lowest/40">
-                          <button
-                            type="button"
-                            aria-expanded={expanded}
-                            onClick={() => setOpenFaqId(expanded ? null : faq.id)}
-                            className="w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-100/70 dark:hover:bg-surface-high/60 transition-colors cursor-pointer"
-                          >
-                            <span className="text-sm font-semibold text-slate-900 dark:text-on-surface leading-snug">
-                              {faq.question}
-                            </span>
-                            <ChevronDown
-                              className={`w-4 h-4 shrink-0 text-slate-500 dark:text-outline transition-transform duration-200 ${
-                                expanded ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </button>
-                          {expanded && (
-                            <div className="px-4 pb-4 pt-0.5 text-xs sm:text-sm text-slate-600 dark:text-on-surface-variant leading-relaxed whitespace-pre-line">
-                              {faq.answer}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-            </div>
-          );
-        })()}
+        {tab === 'home' && selectedStoreCourse && (
+          <CourseDetailsPage
+            course={selectedStoreCourse}
+            clockNowMs={clockNowMs}
+            openFaqId={openFaqId}
+            onToggleFaq={setOpenFaqId}
+          />
+        )}
 
         {/* MY COURSES: HORIZONTAL EXPIRY PROGRESS CARDS */}
         {tab === 'courses' && !hierarchy && (() => {

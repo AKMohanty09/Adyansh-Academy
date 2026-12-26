@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildCourseHighlights,
   computeCourseDiscount,
+  formatCourseEndDateLabel,
   formatCoursePrice,
   formatCourseStartLabel,
   formatValidityLabel,
   getCourseBatchStatus,
   getCourseCoverTone,
   getCourseInitials,
+  normalizeCourseTeacherIds,
 } from './courseCard';
 
 test('formatCoursePrice formats free and INR amounts with Indian grouping', () => {
@@ -123,3 +125,31 @@ test('buildCourseHighlights adapts third slot between MCQs and Validity', () => 
     ],
   );
 });
+
+test('formatCourseEndDateLabel formats valid dates in ordinal form and returns null otherwise', () => {
+  const formatted = formatCourseEndDateLabel('2027-02-27');
+  assert.ok(formatted);
+  assert.ok(formatted.includes('27th'));
+  assert.ok(formatted.includes('27'));
+
+  assert.equal(formatCourseEndDateLabel(undefined), null);
+  assert.equal(formatCourseEndDateLabel(''), null);
+  assert.equal(formatCourseEndDateLabel('not-a-date'), null);
+});
+
+test('normalizeCourseTeacherIds deduplicates, trims, preserves order, and appends fallback', () => {
+  assert.deepEqual(
+    normalizeCourseTeacherIds([' t1 ', 't2', 't1', ''], 't3'),
+    ['t1', 't2', 't3'],
+  );
+  assert.deepEqual(
+    normalizeCourseTeacherIds(['t1', 't2'], 't1'),
+    ['t1', 't2'],
+  );
+  assert.deepEqual(
+    normalizeCourseTeacherIds(undefined, 't-primary'),
+    ['t-primary'],
+  );
+  assert.deepEqual(normalizeCourseTeacherIds(null, ''), []);
+});
+

@@ -25,6 +25,7 @@ import { ActionSpinner } from '../ActionLoaderViewport';
 import { CalendarPicker } from '../DateTimePickers';
 import type { AdminHeaderOverride } from './AdminLayout';
 import {
+  TEACHER_PALETTES,
   pickUniqueTeacherPalette,
   resolveTeacherColors,
 } from '../../utils/teacherColors';
@@ -545,6 +546,43 @@ export function TeachersView({ refreshSignal = 0, onHeaderChange }: TeachersView
                   Remove Photo
                 </button>
               )}
+              <div className="pt-3 border-t border-slate-100 dark:border-outline-variant space-y-2 text-left">
+                <p className="text-[11px] font-semibold text-slate-700 dark:text-on-surface-variant">
+                  Photo Background Color
+                </p>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {TEACHER_PALETTES.map((palette) => {
+                    const selected = form.bgColor.toUpperCase() === palette.bgLight.toUpperCase();
+                    return (
+                      <button
+                        key={palette.id}
+                        type="button"
+                        title={palette.label}
+                        aria-label={`Use ${palette.label} background`}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            bgColor: palette.bgLight.toUpperCase(),
+                            bgColorDark: palette.bgDark.toUpperCase(),
+                          }))
+                        }
+                        style={{
+                          background: `linear-gradient(135deg, ${palette.bgLight} 50%, ${palette.bgDark} 50%)`,
+                        }}
+                        className={`h-7 w-full rounded-[8px] border transition-all cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-[var(--brand-primary)] ring-offset-1 border-[var(--brand-primary)]'
+                            : 'border-slate-300 dark:border-outline-variant hover:scale-105'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <p className="text-[10.5px] text-slate-500 dark:text-outline">
+                  Remembered everywhere this teacher&apos;s photo appears (light &amp; dark themes).
+                </p>
+              </div>
             </div>
           </section>
 

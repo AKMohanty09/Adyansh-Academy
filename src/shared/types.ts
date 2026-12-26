@@ -80,6 +80,16 @@ export interface CourseFaqItem {
   answer: string;
 }
 
+export interface CourseTeacherPublic {
+  id: string;
+  fullName: string;
+  experience: string;
+  shortDescription: string;
+  avatarUrl: string;
+  bgColor?: string;
+  bgColorDark?: string;
+}
+
 export interface Course {
   id: string;
   name: string;
@@ -94,11 +104,13 @@ export interface Course {
   offerBannerSubheading?: string;
   validityDays: number;
   startDate?: string;
+  endDate?: string;
   status: CourseStatus;
   sortOrder: number;
   categoryId?: string;
   subcategoryId?: string;
   assignedTeacherId?: string;
+  teacherIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
