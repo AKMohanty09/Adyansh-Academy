@@ -387,7 +387,7 @@ export function TeacherAnnouncementsView({
   };
 
   if (loading) {
-    return <AppPreloader variant="admin_list" fullScreen={false} message="Loading announcements..." />;
+    return <AppPreloader variant="admin_announcements" fullScreen={false} message="Loading announcements..." />;
   }
 
   if (courses.length === 0) {

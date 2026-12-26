@@ -383,7 +383,7 @@ export function CategoriesView({ refreshSignal = 0, onHeaderChange }: Categories
   }, [data, search, statusFilter]);
 
   if (loading || !data) {
-    return <AppPreloader variant="admin_list" fullScreen={false} message="Loading categories..." />;
+    return <AppPreloader variant="admin_categories" fullScreen={false} message="Loading categories..." />;
   }
 
   const totalSubs = data.subcategories.length;

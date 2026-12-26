@@ -5,7 +5,9 @@ import { verifyToken } from '../security.ts';
 import { computeRemainingSeconds, scoreAttempt } from '../../src/utils/examEngine.ts';
 import { calendarDaysLeft } from '../../src/utils/expiry.ts';
 import {
+  createSingleUseInviteLink,
   escapeTelegramHtml,
+  exportTelegramChatInviteLink,
   getTelegramChatMember,
   isValidTelegramInviteUrl,
   sendTelegramDocumentBuffer,
@@ -17,7 +19,6 @@ import {
   buildTelegramReceiptCaption,
   generateEnrollmentReceiptPdfBuffer,
 } from '../pdfReport.ts';
-import { buildGroupQuizLeaderboard } from '../liveQuizRunner.ts';
 import {
   buildMcqSetLeaderboardPayload,
   buildStudentAvatarProxyUrl,
@@ -99,6 +100,8 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
 
   const resolveStudentInviteUrl = (comm: TelegramCommunity | undefined, studentId: string): string | undefined => {
     if (!comm) return undefined;
+    // Prefer the stable primary group invite link (never burns out on a Telegram link preview)
+    if (isValidTelegramInviteUrl(comm.inviteUrl)) return comm.inviteUrl.trim();
     const db = store.read();
     const now = Date.now();
     const newestValid = db.inviteLinks
@@ -112,7 +115,6 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     if (newestValid) return newestValid.inviteUrl;
-    if (isValidTelegramInviteUrl(comm.inviteUrl)) return comm.inviteUrl.trim();
     return undefined;
   };
 
@@ -149,8 +151,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     const myOfficialPractice = db.practiceAttempts.filter(
       (a) => a.studentId === studentId && a.result && a.isOfficial !== false,
     );
-    const myExams = db.examSessions.filter((s) => s.studentId === studentId && s.result);
-    const allResults = [...myOfficialPractice.map((a) => a.result!), ...myExams.map((s) => s.result!)];
+    const allResults = myOfficialPractice.map((a) => a.result!);
 
     const totalCorrect = allResults.reduce((a, r) => a + r.correct, 0);
     const totalIncorrect = allResults.reduce((a, r) => a + r.incorrect, 0);
@@ -209,7 +210,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       orders,
       performance: {
         practiceAttempts: myOfficialPractice.length,
-        liveExams: myExams.length,
+        liveExams: 0,
         avgScore,
         bestScore,
         overallAccuracy,
@@ -217,14 +218,7 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         totalIncorrect,
         topicPerformance,
       },
-      recentExams: myExams.slice(0, 6).map((s) => ({
-        sessionId: s.id,
-        examId: s.examinationId,
-        examTitle: db.examinations.find((e) => e.id === s.examinationId)?.title || 'Exam',
-        result: s.result,
-        rank: s.rank,
-        submittedAt: s.submittedAt,
-      })),
+      recentExams: [],
       notifications: db.notifications.filter((n) => !n.studentId || n.studentId === studentId).slice(0, 10),
     });
   });
@@ -664,71 +658,64 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
     res.json(payload);
   });
 
-  // ---- Telegram Group Live Quizzes (Conducted exclusively inside linked Telegram groups) ----
-  router.get('/exams', (req, res) => {
-    const db = store.read();
+  // ---- On-demand fresh Telegram Group Join Link for Enrolled Students ----
+  router.post('/courses/:courseId/group-invite', async (req, res) => {
     const studentId = getStudentId(req);
-    const exams = db.examinations
-      .filter((e) => e.status !== 'draft')
-      .map((e) => {
-        const course = db.courses.find((c) => c.id === e.courseId);
-        const comm = db.communities.find((c) => c.courseId === e.courseId && c.isEnabled);
-        const isVerifiedGroupMember = comm
-          ? db.memberships.some((m) => m.communityId === comm.id && m.studentId === studentId && m.status === 'active')
-          : false;
-        const eligible = store.hasActiveEnrollment(studentId, e.courseId) || isVerifiedGroupMember;
-        const sentPolls = db.telegramQuizPolls.filter((p) => p.examinationId === e.id);
-        const quizAnswers = db.telegramQuizAnswers.filter((a) => a.examinationId === e.id && a.studentId === studentId);
-        const savedSession = db.examSessions.find(
-          (s) => s.examinationId === e.id && s.studentId === studentId && Boolean(s.result),
+    store.purgeExpiredEnrollments(studentId);
+    const db = store.read();
+    const course = db.courses.find((c) => c.id === req.params.courseId && c.status !== 'archived');
+    if (!course) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    if (!store.hasActiveEnrollment(studentId, course.id)) {
+      res.status(403).json({ error: 'Enroll in this course to access the Telegram group.' });
+      return;
+    }
+    const comm = db.communities.find((c) => c.courseId === course.id && c.isEnabled);
+    if (!comm) {
+      res.status(404).json({ error: 'No Telegram group is linked to this course yet.' });
+      return;
+    }
+    const student = db.students.find((s) => s.id === studentId);
+    let inviteUrl = isValidTelegramInviteUrl(comm.inviteUrl) ? comm.inviteUrl.trim() : '';
+    if (!inviteUrl && comm.telegramGroupId?.trim()) {
+      const exported = await exportTelegramChatInviteLink(comm.telegramGroupId);
+      if (exported.ok && exported.inviteUrl) {
+        inviteUrl = exported.inviteUrl;
+        comm.inviteUrl = exported.inviteUrl;
+        await store.saveNow();
+      } else {
+        const expireUnix = Math.floor(Date.now() / 1000) + 7 * 86_400;
+        const created = await createSingleUseInviteLink(
+          comm.telegramGroupId,
+          expireUnix,
+          student?.name || 'Student',
+          null,
         );
-        const totalQuestions = e.snapshotQuestions.length || e.questionCount || savedSession?.result?.totalQuestions || 0;
-        const ranked = buildGroupQuizLeaderboard(e);
-        const myRow = ranked.find((r) => r.studentId === studentId) || null;
-        const maxMarks = myRow?.maxMarks ?? totalQuestions * e.marksPerCorrect;
-        const resolvedInvite = eligible ? resolveStudentInviteUrl(comm, studentId) || '' : '';
-
-        return {
-          id: e.id,
-          title: e.title,
-          description: e.description,
-          courseName: course?.name || 'Course',
-          durationMinutes: e.durationMinutes,
-          timePerQuestionSeconds: e.timePerQuestionSeconds ?? 30,
-          totalQuestions,
-          sentPolls: sentPolls.length,
-          totalParticipants: ranked.length,
-          maxMarks,
-          marksPerCorrect: e.marksPerCorrect,
-          negativeMarking: e.negativeMarking,
-          scheduledStartAt: e.scheduledStartAt,
-          scheduledEndAt: e.scheduledEndAt,
-          status: e.status,
-          eligible,
-          community: comm
-            ? {
-                groupName: comm.groupName,
-                inviteUrl: resolvedInvite,
-              }
-            : null,
-          myAnsweredCount: quizAnswers.length || savedSession?.result?.attempted || 0,
-          myCorrectCount: myRow?.correct ?? savedSession?.result?.correct ?? 0,
-          myScore: myRow ? myRow.finalScore : savedSession?.result ? savedSession.result.finalScore : null,
-          myRank: myRow ? myRow.rank : savedSession?.rank ?? null,
-        };
+        if (created.ok && created.inviteUrl) {
+          inviteUrl = created.inviteUrl;
+          db.inviteLinks.unshift({
+            id: uid('inv'),
+            communityId: comm.id,
+            studentId,
+            inviteUrl,
+            memberLimit: 0,
+            expiresAt: new Date(expireUnix * 1000).toISOString(),
+            isRevoked: false,
+            createdAt: new Date().toISOString(),
+          });
+          await store.saveNow();
+        }
+      }
+    }
+    if (!inviteUrl) {
+      res.status(502).json({
+        error: 'The course Telegram group invite link is temporarily unavailable. Please contact support.',
       });
-    res.json({ exams });
-  });
-
-  const groupOnlyQuizError = 'Live quizzes run exclusively inside the course Telegram group via bot polls. Please open your Telegram group to participate.';
-  router.post('/exams/:examId/join', (_req, res) => {
-    res.status(403).json({ error: groupOnlyQuizError });
-  });
-  router.post('/exams/:examId/answer', (_req, res) => {
-    res.status(403).json({ error: groupOnlyQuizError });
-  });
-  router.post('/exams/:examId/submit', (_req, res) => {
-    res.status(403).json({ error: groupOnlyQuizError });
+      return;
+    }
+    res.json({ ok: true, inviteUrl, groupName: comm.groupName });
   });
 
   // ---- Student Payments & Orders (Razorpay Checkout) ----
@@ -993,6 +980,24 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       if (!check.valid || !check.coupon) {
         res.status(400).json({ error: check.error || 'Applied coupon is no longer valid.' });
         return;
+      }
+      // Prevent one student from creating multiple concurrent active pending orders with a per-student limited coupon
+      const perStudentLimit = Number(check.coupon.usageLimitPerStudent || 0);
+      if (perStudentLimit > 0) {
+        const activePendingWithCoupon = db.payments.filter(
+          (p) =>
+            p.studentId === studentId &&
+            (p.status === 'WAITING_FOR_PAYMENT' || p.status === 'UNDER_VERIFICATION') &&
+            !isRazorpayOrderExpired(p) &&
+            (p.couponId === check.coupon!.id ||
+              normalizeCouponCode(p.couponCode || '') === normalizeCouponCode(check.coupon!.code)),
+        ).length;
+        if (activePendingWithCoupon >= perStudentLimit) {
+          res.status(409).json({
+            error: 'You already have an active pending order using this coupon. Complete or wait for it to expire first.',
+          });
+          return;
+        }
       }
       appliedCoupon = check.coupon;
     }

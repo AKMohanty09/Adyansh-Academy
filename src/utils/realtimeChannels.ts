@@ -76,8 +76,6 @@ export function mapRealtimeEventToChannels(event: string): RealtimeChannel[] {
       return ['categories', 'courses', 'dashboard'];
     case 'teacher:updated':
       return ['teachers', 'courses', 'dashboard'];
-    case 'live_quiz:lock_updated':
-      return ['exams', 'dashboard'];
     case 'realtime:reconnected':
     case 'sync:all':
       return [...ALL_REALTIME_CHANNELS];

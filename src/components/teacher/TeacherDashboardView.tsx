@@ -2,18 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
-  CalendarClock,
   FileText,
   Layers,
-  Lock,
   Megaphone,
-  Radio,
   Users,
 } from 'lucide-react';
 import { teacherApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
-import type { Announcement, LiveExamination, LiveQuizGlobalLock } from '../../shared/types';
+import type { Announcement } from '../../shared/types';
 import type { TeacherNavSection } from './TeacherLayout';
 
 interface AssignedCourseCard {
@@ -26,23 +23,18 @@ interface AssignedCourseCard {
   categoryIconUrl?: string;
   categoryBgColor?: string;
   subcategoryName?: string;
-  upcomingExamAt?: string | null;
 }
 
 interface DashboardPayload {
   stats: {
     totalAssignedCourses: number;
     totalEnrolledStudents: number;
-    upcomingExaminations: number;
     totalSubjects: number;
     totalChapters: number;
-    upcomingLiveSessions: number;
   };
   courses: AssignedCourseCard[];
-  upcomingExams: Array<LiveExamination & { courseName: string }>;
   recentAnnouncements: Announcement[];
   recentActivities: Array<{ id: string; action: string; details: string; createdAt: string }>;
-  globalLock: LiveQuizGlobalLock;
 }
 
 interface TeacherDashboardViewProps {
@@ -68,7 +60,7 @@ export function TeacherDashboardView({
   }, [refreshSignal]);
 
   if (loading || !data) {
-    return <AppPreloader variant="admin_dashboard" fullScreen={false} message="Loading overview..." />;
+    return <AppPreloader variant="teacher_dashboard" fullScreen={false} message="Loading overview..." />;
   }
 
   const statCards = [
@@ -76,31 +68,12 @@ export function TeacherDashboardView({
     { label: 'Enrolled Students', value: data.stats.totalEnrolledStudents, icon: Users },
     { label: 'Subjects', value: data.stats.totalSubjects, icon: Layers },
     { label: 'Chapters', value: data.stats.totalChapters, icon: FileText },
-    { label: 'Upcoming Exams', value: data.stats.upcomingExaminations, icon: CalendarClock },
-    { label: 'Live Sessions', value: data.stats.upcomingLiveSessions, icon: Radio },
   ];
 
   return (
     <div className="space-y-6">
-      {data.globalLock?.isLocked && (
-        <div className="p-4 rounded-[14px] border border-amber-300 dark:border-amber-700/70 bg-amber-50/80 dark:bg-amber-950/30 flex items-start gap-3">
-          <Lock className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="min-w-0 flex-1 text-xs">
-            <p className="font-bold text-amber-900 dark:text-amber-200">
-              Global Live MCQ Session Active
-            </p>
-            <p className="text-amber-800 dark:text-amber-300/90 mt-0.5">
-              &ldquo;{data.globalLock.activeExamTitle || 'Live Quiz'}&rdquo;
-              {data.globalLock.courseName ? ` · ${data.globalLock.courseName}` : ''}
-              {data.globalLock.ownerName ? ` (started by ${data.globalLock.ownerName})` : ''}.
-              Only one live MCQ session can run across the platform at a time.
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* Metrics Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {statCards.map((s) => {
           const Icon = s.icon;
           return (
@@ -193,11 +166,6 @@ export function TeacherDashboardView({
                         {c.subcategoryName ? ` · ${c.subcategoryName}` : ''}
                       </span>
                     </div>
-                  )}
-                  {c.upcomingExamAt && (
-                    <p className="text-[11.5px] font-medium text-[var(--brand-text)] mt-auto pt-1 tabular-nums">
-                      Next Live Exam: {new Date(c.upcomingExamAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                    </p>
                   )}
                 </div>
               </button>

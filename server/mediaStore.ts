@@ -546,15 +546,12 @@ export interface PrivateAttachmentRecord {
 const localPrivateAttachments = new Map<string, PrivateAttachmentRecord>();
 const MAX_LOCAL_PRIVATE_ATTACHMENTS = 100;
 
-function isAllowedPrivateMime(buffer: Buffer, declaredMime: string): string | null {
+function isAllowedPrivateMime(buffer: Buffer, _declaredMime: string): string | null {
   const imgMime = detectImageMimeFromMagicBytes(buffer);
   if (imgMime) return imgMime;
   // PDF magic bytes: %PDF-
   if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
     return 'application/pdf';
-  }
-  if (declaredMime === 'text/plain' && !buffer.includes(0)) {
-    return 'text/plain';
   }
   return null;
 }

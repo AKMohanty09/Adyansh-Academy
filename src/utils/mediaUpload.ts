@@ -58,6 +58,10 @@ function resizeFileToDataUrl(
           reject(new Error('Canvas is unavailable in this browser.'));
           return;
         }
+        if (opts.outputMime === 'image/jpeg') {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
         let output =

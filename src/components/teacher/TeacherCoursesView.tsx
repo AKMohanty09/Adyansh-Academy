@@ -26,6 +26,7 @@ import { CustomSelect } from '../CustomSelect';
 import { DEFAULT_SUBJECT_ICON_PATH, UNIFORM_SUBJECT_ICON_BG } from '../../utils/subjectIcons';
 import { TeacherAnnouncementsView } from './TeacherAnnouncementsView';
 import type { TeacherHeaderOverride } from './TeacherLayout';
+import type { ParsedCsvRow } from '../../utils/examEngine';
 import type {
   Chapter,
   McqSet,
@@ -167,6 +168,14 @@ export function TeacherCoursesView({
     difficulty: 'medium' as Question['difficulty'],
     topicTag: 'General',
   });
+
+  // Bulk CSV Question Import modal state
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkPreviewRows, setBulkPreviewRows] = useState<ParsedCsvRow[] | null>(null);
+  const [bulkSummary, setBulkSummary] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkValidCount, setBulkValidCount] = useState(0);
 
   const onHeaderChangeRef = useRef(onHeaderChange);
   onHeaderChangeRef.current = onHeaderChange;
@@ -686,7 +695,7 @@ export function TeacherCoursesView({
 
   // Single shimmer while opening a course workspace
   if (loadingWorkspace || !workspace) {
-    return <AppPreloader variant="admin_courses" fullScreen={false} message="Opening course workspace..." />;
+    return <AppPreloader variant="teacher_workspace" fullScreen={false} message="Opening course workspace..." />;
   }
 
   const courseSubjects = workspace.subjects;
@@ -715,7 +724,20 @@ export function TeacherCoursesView({
               {setQuestions.length} question(s) · +{activeSet.marksPerCorrect} / -{activeSet.negativeMarking} marks · {activeSet.durationMinutes} min
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setBulkCsvText('');
+                setBulkPreviewRows(null);
+                setBulkSummary('');
+                setBulkValidCount(0);
+                setBulkOpen(true);
+              }}
+              className="h-9 px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-surface-high"
+            >
+              <Upload className="w-3.5 h-3.5" /> Bulk CSV Import
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -742,27 +764,42 @@ export function TeacherCoursesView({
           <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-10 text-center space-y-3">
             <ListChecks className="w-8 h-8 mx-auto text-slate-400" />
             <p className="font-display text-sm font-semibold">No questions in this set yet</p>
-            <button
-              type="button"
-              onClick={() => {
-                setQForm({
-                  id: '',
-                  questionText: '',
-                  optA: '',
-                  optB: '',
-                  optC: '',
-                  optD: '',
-                  correctOptionIndex: 0,
-                  explanation: '',
-                  difficulty: 'medium',
-                  topicTag: 'General',
-                });
-                setQModal('create');
-              }}
-              className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add First Question
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setQForm({
+                    id: '',
+                    questionText: '',
+                    optA: '',
+                    optB: '',
+                    optC: '',
+                    optD: '',
+                    correctOptionIndex: 0,
+                    explanation: '',
+                    difficulty: 'medium',
+                    topicTag: 'General',
+                  });
+                  setQModal('create');
+                }}
+                className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add First Question
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkCsvText('');
+                  setBulkPreviewRows(null);
+                  setBulkSummary('');
+                  setBulkValidCount(0);
+                  setBulkOpen(true);
+                }}
+                className="h-9 px-4 rounded-[10px] border border-slate-200 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-surface-high"
+              >
+                <Upload className="w-3.5 h-3.5" /> Bulk CSV Import
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-3">
@@ -1723,6 +1760,197 @@ export function TeacherCoursesView({
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {bulkOpen && activeSet && (
+          <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container shadow-xl p-5 sm:p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                    Bulk CSV Question Import
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-outline mt-0.5">
+                    Import multiple MCQs into <span className="font-semibold text-slate-700 dark:text-slate-200">{activeSet.title}</span>. Duplicates and invalid rows are flagged before import.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkOpen(false)}
+                  aria-label="Close bulk import"
+                  className="h-8 w-8 rounded-[8px] hover:bg-slate-100 dark:hover:bg-surface-high inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const csv = [
+                      'question,option_a,option_b,option_c,option_d,correct,explanation,difficulty,topic',
+                      '"If $x^2 - 9 = 0$, the positive root is:",1,2,3,4,C,"Square root of 9 is 3.",easy,Algebra',
+                    ].join('\n');
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'examsphere-mcq-template.csv';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="h-9 px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-surface-high cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download CSV Template
+                </button>
+                <label className="h-9 px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-surface-high cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" /> Upload .csv File
+                  <input
+                    type="file"
+                    accept=".csv,text/csv,text/plain"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      if (file.size > 1_000_000) {
+                        toast.error('CSV file must be 1 MB or smaller.');
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        setBulkCsvText(String(reader.result || ''));
+                        setBulkPreviewRows(null);
+                        setBulkSummary('');
+                        setBulkValidCount(0);
+                      };
+                      reader.onerror = () => toast.error('Could not read the selected CSV file.');
+                      reader.readAsText(file, 'utf-8');
+                    }}
+                  />
+                </label>
+              </div>
+
+              <textarea
+                rows={7}
+                value={bulkCsvText}
+                onChange={(e) => {
+                  setBulkCsvText(e.target.value);
+                  setBulkPreviewRows(null);
+                  setBulkSummary('');
+                  setBulkValidCount(0);
+                }}
+                placeholder={'question,option_a,option_b,option_c,option_d,correct,explanation,difficulty,topic\n"What is 2 + 2?",2,3,4,5,C,"Basic addition.",easy,Arithmetic'}
+                className="w-full p-3 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest font-mono text-xs text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600 dark:text-outline font-medium">
+                  {bulkSummary}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkBusy || bulkCsvText.trim().length < 5}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      setBulkSummary('');
+                      try {
+                        const res = await teacherApi.post<{
+                          rows: ParsedCsvRow[];
+                          validCount: number;
+                          errorCount: number;
+                        }>('/api/teacher/questions/bulk-import', {
+                          mcqSetId: activeSet.id,
+                          csvText: bulkCsvText,
+                          dryRun: true,
+                        });
+                        setBulkPreviewRows(res.rows);
+                        setBulkValidCount(res.validCount);
+                        setBulkSummary(`${res.validCount} valid ready to import · ${res.errorCount} with errors/duplicates.`);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Unable to validate CSV.');
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-[10px] border border-slate-300 dark:border-outline-variant text-xs font-semibold hover:bg-slate-50 dark:hover:bg-surface-high disabled:opacity-50 cursor-pointer"
+                  >
+                    {bulkBusy ? 'Validating...' : 'Validate & Preview'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy || !bulkPreviewRows || bulkValidCount === 0}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const res = await teacherApi.post<{
+                          importedCount: number;
+                          skippedCount: number;
+                        }>('/api/teacher/questions/bulk-import', {
+                          mcqSetId: activeSet.id,
+                          csvText: bulkCsvText,
+                          dryRun: false,
+                        });
+                        toast.success(`Imported ${res.importedCount} valid questions (${res.skippedCount} skipped).`);
+                        setBulkOpen(false);
+                        setBulkCsvText('');
+                        setBulkPreviewRows(null);
+                        setBulkSummary('');
+                        setBulkValidCount(0);
+                        await loadWorkspace(selectedCourseId, true);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Unable to import questions.');
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {bulkBusy ? 'Importing...' : `Import ${bulkValidCount || ''} Valid Row${bulkValidCount === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              </div>
+
+              {bulkPreviewRows && bulkPreviewRows.length > 0 && (
+                <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant overflow-hidden">
+                  <div className="overflow-x-auto max-h-64">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 dark:bg-surface-low border-b border-slate-200 dark:border-outline-variant text-slate-600 dark:text-outline">
+                        <tr>
+                          <th className="py-2 px-3 font-semibold">#</th>
+                          <th className="py-2 px-3 font-semibold">Question</th>
+                          <th className="py-2 px-3 font-semibold">Ans</th>
+                          <th className="py-2 px-3 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
+                        {bulkPreviewRows.map((row) => (
+                          <tr key={row.rowNumber}>
+                            <td className="py-2 px-3 tabular-nums text-slate-500">{row.rowNumber}</td>
+                            <td className="py-2 px-3 max-w-[320px] truncate text-slate-900 dark:text-on-surface">
+                              {row.questionText || '—'}
+                            </td>
+                            <td className="py-2 px-3 font-semibold">
+                              {String.fromCharCode(65 + (row.correctOptionIndex ?? 0))}
+                            </td>
+                            <td className="py-2 px-3">
+                              {row.errors.length === 0 ? (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Valid</span>
+                              ) : (
+                                <span className="text-red-600 dark:text-red-400">{row.errors.join('; ')}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </>

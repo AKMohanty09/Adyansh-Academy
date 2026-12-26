@@ -160,6 +160,7 @@ export function StudentMiniApp({
   const [avatarUrl, setAvatarUrl] = useState<string>('');
   const [sendingReceiptId, setSendingReceiptId] = useState('');
   const [sentReceiptIds, setSentReceiptIds] = useState<Record<string, boolean>>({});
+  const [joiningGroupCourseId, setJoiningGroupCourseId] = useState('');
   const [authState, setAuthState] = useState<'checking' | 'outside_telegram' | 'error'>('checking');
   const [authError, setAuthError] = useState('');
   const [tab, setTab] = useState<MiniTab>(() => {
@@ -802,6 +803,43 @@ export function StudentMiniApp({
     }
   };
 
+  const joinCourseTelegramGroup = async (courseId: string, fallbackUrl?: string) => {
+    setJoiningGroupCourseId(courseId);
+    try {
+      let targetUrl = '';
+      try {
+        const res = await studentApi.post<{ ok: boolean; inviteUrl?: string }>(
+          `/api/student/courses/${encodeURIComponent(courseId)}/group-invite`,
+          {},
+        );
+        targetUrl = res.inviteUrl || '';
+      } catch (err) {
+        if (fallbackUrl && /^https:\/\/t\.me\//i.test(fallbackUrl)) {
+          targetUrl = fallbackUrl;
+        } else {
+          throw err;
+        }
+      }
+      if (!targetUrl) {
+        throw new Error('Group join link is not available right now. Please contact support.');
+      }
+      const tgWebApp = (
+        window as unknown as {
+          Telegram?: { WebApp?: { openTelegramLink?: (url: string) => void } };
+        }
+      ).Telegram?.WebApp;
+      if (tgWebApp?.openTelegramLink && /^https:\/\/t\.me\//i.test(targetUrl)) {
+        tgWebApp.openTelegramLink(targetUrl);
+      } else {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to open Telegram group.');
+    } finally {
+      setJoiningGroupCourseId('');
+    }
+  };
+
   if (goalPageOpen) {
     return (
       <GoalSelectionPage
@@ -1372,7 +1410,38 @@ export function StudentMiniApp({
             <div className="space-y-4 animate-surface-enter">
               {/* LEVEL 1: SUBJECTS */}
               {!activeSubject && (
-                <section>
+                <section className="space-y-4">
+                  {hierarchy.community && (
+                    <div className="p-4 rounded-[16px] border border-[var(--brand-border)] bg-[var(--brand-soft)]/50 dark:bg-surface-container flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-[12px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] flex items-center justify-center shrink-0">
+                          <MessageCircle className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface truncate">
+                            {hierarchy.community.groupName}
+                          </p>
+                          <p className="text-[11.5px] text-slate-600 dark:text-on-surface-variant truncate">
+                            {hierarchy.community.membershipStatus === 'active'
+                              ? 'You are verified inside the official Telegram group.'
+                              : 'Join the official course Telegram group for schedules & updates.'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={joiningGroupCourseId === hierarchy.course.id}
+                        onClick={() =>
+                          joinCourseTelegramGroup(hierarchy.course.id, hierarchy.community?.inviteUrl)
+                        }
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        {joiningGroupCourseId === hierarchy.course.id ? 'Opening...' : 'Join Group'}
+                      </button>
+                    </div>
+                  )}
+
                   {hierarchy.subjects.length === 0 ? (
                     <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center text-xs text-slate-500 dark:text-outline">
                       No subjects added to this course yet.

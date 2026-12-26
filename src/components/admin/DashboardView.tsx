@@ -3,9 +3,8 @@ import {
   ArrowUpRight,
   BookOpen,
   Calendar,
-  Clock,
   IndianRupee,
-  Radio,
+  MessageSquare,
   Users,
 } from 'lucide-react';
 import {
@@ -53,7 +52,6 @@ interface DashboardPayload {
 
 interface DashboardViewProps {
   onNavigate: (section: AdminSection) => void;
-  onOpenLiveQuizzes?: (opts?: { courseId?: string; examId?: string; scheduleNew?: boolean }) => void;
   refreshSignal: number;
 }
 
@@ -129,7 +127,7 @@ function DashboardTooltip({
   );
 }
 
-export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: DashboardViewProps) {
+export function DashboardView({ onNavigate, refreshSignal }: DashboardViewProps) {
   const [days, setDays] = useState<number>(30);
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,11 +205,11 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
       icon: BookOpen,
     },
     {
-      label: 'Live Examinations',
-      value: String(s.liveExams ?? 0),
-      sub: `${s.upcomingExams ?? 0} upcoming · ${s.completedExams ?? 0} completed`,
-      onClick: () => (onOpenLiveQuizzes ? onOpenLiveQuizzes() : onNavigate('communities')),
-      icon: Radio,
+      label: 'Telegram Groups',
+      value: String(s.activeMemberships ?? 0),
+      sub: `${s.totalMcqSets ?? 0} MCQ sets · ${s.totalExamAttempts ?? 0} attempts`,
+      onClick: () => onNavigate('communities'),
+      icon: MessageSquare,
     },
   ];
 
@@ -334,7 +332,7 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
                 Registrations &amp; Exam Participation
               </h3>
               <p className="text-xs text-slate-500 dark:text-on-surface-variant mt-0.5 tabular-nums">
-                {totalPeriodRegs} registrations · {totalPeriodAttempts} CBT &amp; live attempts
+                {totalPeriodRegs} registrations · {totalPeriodAttempts} CBT practice attempts
               </p>
             </div>
             <button
@@ -367,87 +365,7 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
         </section>
       </div>
 
-      {/* Section 2: Active & Upcoming Examinations */}
-      <section className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-outline-variant flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
-              Active &amp; Upcoming Examinations
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-on-surface-variant mt-0.5">
-              Scheduled and live group tests ordered by start time
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => (onOpenLiveQuizzes ? onOpenLiveQuizzes() : onNavigate('communities'))}
-            className="text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Manage all
-          </button>
-        </div>
-        <div className="divide-y divide-slate-100 dark:divide-outline-variant">
-          {data.upcomingExaminations.length === 0 ? (
-            <div className="px-5 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-sm text-slate-500 dark:text-outline">
-                No active or upcoming examinations scheduled yet.
-              </p>
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenLiveQuizzes ? onOpenLiveQuizzes({ scheduleNew: true }) : onNavigate('communities')
-                }
-                className="text-xs font-semibold text-[var(--brand-text)] hover:underline self-start sm:self-auto cursor-pointer"
-              >
-                Schedule examination
-              </button>
-            </div>
-          ) : (
-            data.upcomingExaminations.map((ex) => {
-              const isLive = ex.status === 'live';
-              return (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() =>
-                    onOpenLiveQuizzes
-                      ? onOpenLiveQuizzes({ courseId: ex.courseId, examId: ex.id })
-                      : onNavigate('communities')
-                  }
-                  className="w-full text-left px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-surface-high/50 transition-colors duration-[120ms] cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-on-surface truncate">
-                      {ex.title}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-outline mt-0.5 tabular-nums truncate">
-                      {ex.courseName ? `${ex.courseName} · ` : ''}
-                      {new Date(ex.scheduledStartAt).toLocaleString('en-IN', {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}{' '}
-                      · {ex.timePerQuestionSeconds ?? 30}s/Q
-                      {typeof ex.questionCount === 'number' ? ` · ${ex.questionCount} Qs` : ''}
-                    </p>
-                  </div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 ${
-                      isLive ? 'text-emerald-700 dark:text-success' : 'text-amber-700 dark:text-primary'
-                    }`}
-                  >
-                    {isLive ? <Radio className="w-3.5 h-3.5 shrink-0" /> : <Clock className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{ex.status.replace('_', ' ')}</span>
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {/* Section 3: Recent Course Purchases (Last 5) */}
+      {/* Section 2: Recent Course Purchases (Last 5) */}
       <section className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 dark:border-outline-variant flex items-center justify-between gap-4">
           <div className="min-w-0">

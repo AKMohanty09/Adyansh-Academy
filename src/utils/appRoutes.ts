@@ -18,7 +18,6 @@ export type AdminRouteSection =
 export type TeacherRouteSection =
   | 'dashboard'
   | 'courses'
-  | 'exams'
   | 'announcements'
   | 'profile'
   | 'login'
@@ -77,8 +76,6 @@ const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
 const TEACHER_PATH_MAP: Record<string, TeacherRouteSection> = {
   dashboard: 'dashboard',
   courses: 'courses',
-  exams: 'exams',
-  'live-quizzes': 'exams',
   announcements: 'announcements',
   profile: 'profile',
   login: 'login',
@@ -88,7 +85,6 @@ const TEACHER_PATH_MAP: Record<string, TeacherRouteSection> = {
 const TEACHER_SECTION_PATH: Record<TeacherRouteSection, string> = {
   dashboard: '/teacher/dashboard',
   courses: '/teacher/courses',
-  exams: '/teacher/exams',
   announcements: '/teacher/announcements',
   profile: '/teacher/profile',
   login: '/teacher/login',

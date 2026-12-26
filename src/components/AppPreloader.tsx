@@ -20,11 +20,15 @@ export type ShimmerVariant =
   | 'admin_student_profile'
   | 'admin_coupons'
   | 'admin_groups'
-  | 'admin_live_quizzes'
   | 'admin_mcq_manager'
   | 'admin_analytics_table'
   | 'admin_list'
-  | 'admin_settings';
+  | 'admin_settings'
+  | 'teacher_dashboard'
+  | 'teacher_workspace'
+  | 'admin_categories'
+  | 'admin_teachers'
+  | 'admin_announcements';
 
 interface AppPreloaderProps {
   brand?: Pick<PublicBrandInfo, 'platformName' | 'logoUrl' | 'logoUrlLight' | 'logoUrlDark' | 'brandTagline'>;
@@ -704,32 +708,6 @@ export function AppPreloader({
     );
   }
 
-  if (variant === 'admin_live_quizzes') {
-    return (
-      <div role="status" aria-live="polite" aria-label={message} className="space-y-3.5">
-        {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="p-5 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3.5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-              <div className="space-y-2 flex-1">
-                <SkeletonBlock className="h-3.5 w-44" />
-                <SkeletonBlock className="h-5 w-64 max-w-full" />
-                <SkeletonBlock className="h-3 w-48" />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <SkeletonBlock className="h-9 w-28 rounded-[10px]" />
-                <SkeletonBlock className="h-9 w-24 rounded-[10px]" />
-                <SkeletonBlock className="h-9 w-9 rounded-[10px]" />
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
   if (variant === 'admin_mcq_manager') {
     return (
       <div role="status" aria-live="polite" aria-label={message} className="space-y-6">
@@ -845,6 +823,203 @@ export function AppPreloader({
               <SkeletonBlock className="h-11 w-full rounded-[12px]" />
               <SkeletonBlock className="h-11 w-full rounded-[12px]" />
               <SkeletonBlock className="h-11 w-full rounded-[12px]" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (variant === 'teacher_dashboard') {
+    return (
+      <div role="status" aria-live="polite" aria-label={message} className="space-y-6">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="p-4 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <SkeletonBlock className="h-3.5 w-24" />
+                <SkeletonBlock className="w-8 h-8 rounded-[9px] shrink-0" />
+              </div>
+              <SkeletonBlock className="h-7 w-16" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3">
+          <SkeletonBlock className="h-5 w-40" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden"
+              >
+                <SkeletonBlock className="aspect-[16/9] w-full rounded-none" />
+                <div className="p-4 space-y-2.5">
+                  <SkeletonBlock className="h-4 w-4/5" />
+                  <SkeletonBlock className="h-3 w-3/5" />
+                  <div className="pt-2 flex items-center justify-between">
+                    <SkeletonBlock className="h-3.5 w-20" />
+                    <SkeletonBlock className="h-8 w-20 rounded-[9px]" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {[0, 1].map((i) => (
+            <div
+              key={i}
+              className="p-5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3"
+            >
+              <SkeletonBlock className="h-4 w-44" />
+              {[0, 1, 2].map((r) => (
+                <SkeletonBlock key={r} className="h-11 w-full rounded-[10px]" />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'teacher_workspace') {
+    return (
+      <div role="status" aria-live="polite" aria-label={message} className="space-y-4">
+        <div className="p-4 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <SkeletonBlock className="w-12 h-12 rounded-[12px] shrink-0" />
+            <div className="space-y-2 flex-1 max-w-sm">
+              <SkeletonBlock className="h-4 w-3/4" />
+              <SkeletonBlock className="h-3 w-1/2" />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <SkeletonBlock className="h-9 w-24 rounded-[10px]" />
+            <SkeletonBlock className="h-9 w-24 rounded-[10px]" />
+          </div>
+        </div>
+        <div className="flex gap-2 overflow-hidden">
+          {[0, 1, 2].map((i) => (
+            <SkeletonBlock key={i} className="h-9 w-28 rounded-[10px] shrink-0" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="p-4 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center gap-3.5"
+            >
+              <SkeletonBlock className="w-11 h-11 rounded-[12px] shrink-0" />
+              <div className="space-y-2 flex-1 min-w-0">
+                <SkeletonBlock className="h-4 w-3/4" />
+                <SkeletonBlock className="h-3 w-1/2" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'admin_categories') {
+    return (
+      <div role="status" aria-live="polite" aria-label={message} className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex gap-4">
+            <SkeletonBlock className="h-4 w-28" />
+            <SkeletonBlock className="h-4 w-28" />
+          </div>
+          <SkeletonBlock className="h-9 w-36 rounded-[10px]" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3.5"
+            >
+              <div className="flex items-center gap-3">
+                <SkeletonBlock className="w-12 h-12 rounded-[12px] shrink-0" />
+                <div className="space-y-2 flex-1 min-w-0">
+                  <SkeletonBlock className="h-4 w-3/5" />
+                  <SkeletonBlock className="h-3 w-2/5" />
+                </div>
+                <SkeletonBlock className="h-6 w-14 rounded-[7px] shrink-0" />
+              </div>
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-outline-variant">
+                <SkeletonBlock className="h-6 w-20 rounded-[8px]" />
+                <SkeletonBlock className="h-6 w-24 rounded-[8px]" />
+                <SkeletonBlock className="h-6 w-16 rounded-[8px]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'admin_teachers') {
+    return (
+      <div role="status" aria-live="polite" aria-label={message} className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <SkeletonBlock className="h-10 w-full sm:max-w-xs rounded-[11px]" />
+          <SkeletonBlock className="h-10 w-36 rounded-[11px]" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <SkeletonBlock className="w-11 h-11 rounded-full shrink-0" />
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <SkeletonBlock className="h-4 w-40 max-w-full" />
+                    <SkeletonBlock className="h-3 w-52 max-w-full" />
+                  </div>
+                </div>
+                <SkeletonBlock className="h-5 w-16 rounded-[6px] shrink-0" />
+              </div>
+              <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant">
+                <SkeletonBlock className="h-8 w-24 rounded-[9px]" />
+                <SkeletonBlock className="h-8 w-28 rounded-[9px]" />
+                <SkeletonBlock className="h-8 w-20 rounded-[9px] ml-auto" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'admin_announcements') {
+    return (
+      <div role="status" aria-live="polite" aria-label={message} className="space-y-3">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="p-4 sm:p-5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2 flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <SkeletonBlock className="h-4 w-16 rounded-[6px]" />
+                  <SkeletonBlock className="h-3.5 w-28" />
+                </div>
+                <SkeletonBlock className="h-4 w-3/5" />
+                <SkeletonBlock className="h-3.5 w-4/5" />
+              </div>
+              <SkeletonBlock className="w-16 h-12 rounded-[9px] shrink-0 hidden sm:block" />
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-outline-variant">
+              <SkeletonBlock className="h-3 w-36" />
+              <div className="flex gap-2">
+                <SkeletonBlock className="h-7 w-16 rounded-[8px]" />
+                <SkeletonBlock className="h-7 w-16 rounded-[8px]" />
+              </div>
             </div>
           </div>
         ))}

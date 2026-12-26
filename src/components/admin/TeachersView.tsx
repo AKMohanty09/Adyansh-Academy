@@ -386,7 +386,7 @@ export function TeachersView({ refreshSignal = 0, onHeaderChange }: TeachersView
   }, [teachers, search, statusFilter]);
 
   if (loading) {
-    return <AppPreloader variant="admin_list" fullScreen={false} message="Loading teachers..." />;
+    return <AppPreloader variant="admin_teachers" fullScreen={false} message="Loading teachers..." />;
   }
 
   // ---- CREDENTIAL SUCCESS SCREEN ----

@@ -8,10 +8,16 @@ import {
   verifyPassword,
   verifyToken,
 } from '../security.ts';
-import { getGlobalLiveLock } from '../liveQuizLock.ts';
 import { sanitizeTeacherPublic } from '../teacherAuth.ts';
 import { pickUniqueTeacherPalette } from '../../src/utils/teacherColors.ts';
 import { normalizeCourseIsFor, sanitizeCourseFaqs } from '../../src/utils/courseExtras.ts';
+import {
+  TELEGRAM_DESCRIPTION_MAX,
+  TELEGRAM_HTML_MAX_CAPTION,
+  getTelegramPlainTextLength,
+  htmlToTelegramPlainText,
+  sanitizeTelegramHtml,
+} from '../../src/utils/telegramHtml.ts';
 import { extractAdminTokenFromRequest, verifyCookieMutationOrigin } from '../authCookies.ts';
 import { hasPermission, inferAdminPermission } from '../rbac.ts';
 import { appCache } from '../cache.ts';
@@ -32,6 +38,7 @@ import {
   createSingleUseInviteLink,
   ensureTelegramUpdateTransport,
   escapeTelegramHtml,
+  exportTelegramChatInviteLink,
   fetchTelegramWebhookInfo,
   getBotStatus,
   getTelegramBotIdentity,
@@ -67,7 +74,7 @@ import {
   buildEnrollmentReceiptPdfInput,
   generateEnrollmentReceiptPdfBuffer,
 } from '../pdfReport.ts';
-import { formatGroupLeaderboardHtml, parseCsvQuestions } from '../../src/utils/examEngine.ts';
+import { parseCsvQuestions } from '../../src/utils/examEngine.ts';
 import { MAX_COURSE_DESCRIPTION_LENGTH, sanitizeCourseHtml } from '../../src/utils/courseHtml.ts';
 import { buildDashboardAnalytics } from '../../src/utils/dashboardAnalytics.ts';
 import {
@@ -75,13 +82,6 @@ import {
   computeInviteExpiryUnix,
   resolveCommunitySetupStatus,
 } from '../../src/utils/telegramGroup.ts';
-import {
-  buildGroupQuizLeaderboard,
-  buildStudentExamPdf,
-  liveQuizRunner,
-  postScheduledQuizAnnouncement,
-  resolveExamPollsAndAnswers,
-} from '../liveQuizRunner.ts';
 import {
   buildMcqSetLeaderboardPayload,
   buildStudentAvatarProxyUrl,
@@ -101,8 +101,6 @@ import {
 } from '../upiPayments.ts';
 import type {
   Announcement,
-  ExamSnapshotQuestion,
-  LiveExamination,
   McqSet,
   Question,
   UpiBankStatement,
@@ -171,9 +169,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const blockedStudents = db.students.filter((s) => s.status === 'blocked').length;
     const freeCourses = db.courses.filter((c) => c.isFree && c.status !== 'archived').length;
     const paidCourses = db.courses.filter((c) => !c.isFree && c.status !== 'archived').length;
-    const upcomingExams = db.examinations.filter((e) => ['scheduled', 'registration_open', 'waiting_room'].includes(e.status)).length;
-    const liveExams = db.examinations.filter((e) => e.status === 'live').length;
-    const completedExams = db.examinations.filter((e) => ['completed', 'results_pending', 'results_published'].includes(e.status)).length;
     const adminVisiblePayments = db.payments.filter((p) => isAdminVisiblePayment(p));
     const pendingPayments = adminVisiblePayments.filter((p) => isPendingPaymentStatus(p.status)).length;
     const verifiedPayments = adminVisiblePayments.filter((p) => isVerifiedPaymentStatus(p.status));
@@ -184,10 +179,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const activeMemberships = db.memberships.filter((m) => m.status === 'active').length;
     const pendingTickets = db.supportTickets.filter((t) => ['open', 'in_progress', 'awaiting_student'].includes(t.status)).length;
 
-    const totalExamAttempts = db.examSessions.filter((s) => s.state === 'submitted' || s.state === 'expired').length;
     const totalPracticeAttempts = db.practiceAttempts.filter((a) => a.status === 'submitted').length;
 
-    const { charts, courseWiseCbt, courseWiseLive } = buildDashboardAnalytics(
+    const { charts, courseWiseCbt } = buildDashboardAnalytics(
       {
         courses: db.courses,
         subjects: db.subjects,
@@ -196,9 +190,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         students: db.students,
         payments: adminVisiblePayments,
         practiceAttempts: db.practiceAttempts,
-        examinations: db.examinations,
-        examSessions: db.examSessions,
-        telegramQuizAnswers: db.telegramQuizAnswers,
+        examinations: [],
+        examSessions: [],
+        telegramQuizAnswers: [],
       },
       days,
       now,
@@ -220,38 +214,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         studentName: db.students.find((s) => s.id === p.studentId)?.name || 'Student',
         courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course',
       }));
-    const upcomingExaminations = db.examinations
-      .filter((e) => ['live', 'waiting_room', 'scheduled', 'registration_open'].includes(e.status))
-      .sort((a, b) => {
-        if (a.status === 'live' && b.status !== 'live') return -1;
-        if (b.status === 'live' && a.status !== 'live') return 1;
-        return new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime();
-      })
-      .slice(0, 5)
-      .map((e) => ({
-        id: e.id,
-        title: e.title,
-        status: e.status,
-        courseId: e.courseId,
-        scheduledStartAt: e.scheduledStartAt,
-        durationMinutes: e.durationMinutes,
-        timePerQuestionSeconds: e.timePerQuestionSeconds ?? 30,
-        courseName: db.courses.find((c) => c.id === e.courseId)?.name || 'Course',
-        questionCount: e.snapshotQuestions.length || e.questionCount || 0,
-      }));
-    const recentResults = db.examSessions
-      .filter((s) => s.result)
-      .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''))
-      .slice(0, 5)
-      .map((s) => ({
-        id: s.id,
-        studentName: db.students.find((st) => st.id === s.studentId)?.name || 'Student',
-        examTitle: db.examinations.find((e) => e.id === s.examinationId)?.title || 'Exam',
-        score: s.result!.finalScore,
-        maxMarks: s.result!.maxMarks,
-        percentage: s.result!.percentage,
-        submittedAt: s.submittedAt,
-      }));
     const recentSupport = [...db.supportTickets]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 5)
@@ -272,10 +234,10 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         totalChapters: db.chapters.length,
         totalMcqSets: db.mcqSets.length,
         totalQuestions: db.questions.length,
-        upcomingExams,
-        liveExams,
-        completedExams,
-        totalExamAttempts: totalExamAttempts + totalPracticeAttempts,
+        upcomingExams: 0,
+        liveExams: 0,
+        completedExams: 0,
+        totalExamAttempts: totalPracticeAttempts,
         pendingPayments,
         verifiedPayments: verifiedPayments.length,
         totalRevenue,
@@ -284,11 +246,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       },
       charts,
       courseWiseCbt,
-      courseWiseLive,
+      courseWiseLive: [],
       recentRegistrations,
       recentPurchases,
-      upcomingExaminations,
-      recentResults,
+      upcomingExaminations: [],
+      recentResults: [],
       recentSupport,
     };
     await appCache.set(cacheKey, dashboardPayload, 15);
@@ -335,26 +297,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       }
     }
 
-    const liveExamsByStudent = new Map<string, Set<string>>();
-    for (const s of db.examSessions) {
-      if (s.state === 'submitted' || s.state === 'expired' || s.result) {
-        let set = liveExamsByStudent.get(s.studentId);
-        if (!set) {
-          set = new Set();
-          liveExamsByStudent.set(s.studentId, set);
-        }
-        set.add(s.examinationId);
-      }
-    }
-    for (const a of db.telegramQuizAnswers) {
-      let set = liveExamsByStudent.get(a.studentId);
-      if (!set) {
-        set = new Set();
-        liveExamsByStudent.set(a.studentId, set);
-      }
-      set.add(a.examinationId);
-    }
-
     const activeGroupsByStudent = new Map<string, number>();
     for (const m of db.memberships) {
       if (m.status === 'active') {
@@ -381,19 +323,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       : db.students;
 
     const { items, pagination } = paginateArray(filteredStudents, pg);
-    const enriched = items.map((st) => {
-      const liveExamCount = liveExamsByStudent.get(st.id)?.size || 0;
-      return {
-        ...st,
-        avatarProxyUrl: buildStudentAvatarProxyUrl(st.id),
-        enrollments: enrollmentsByStudent.get(st.id) || [],
-        paymentsCount: paymentsCountByStudent.get(st.id) || 0,
-        examCount: liveExamCount,
-        cbtCount: cbtCountByStudent.get(st.id) || 0,
-        liveExamCount,
-        activeGroupsCount: activeGroupsByStudent.get(st.id) || 0,
-      };
-    });
+    const enriched = items.map((st) => ({
+      ...st,
+      avatarProxyUrl: buildStudentAvatarProxyUrl(st.id),
+      enrollments: enrollmentsByStudent.get(st.id) || [],
+      paymentsCount: paymentsCountByStudent.get(st.id) || 0,
+      examCount: 0,
+      cbtCount: cbtCountByStudent.get(st.id) || 0,
+      liveExamCount: 0,
+      activeGroupsCount: activeGroupsByStudent.get(st.id) || 0,
+    }));
     res.json({ students: enriched, pagination });
   });
 
@@ -417,63 +356,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         };
       });
 
-    const examSessionsFromDb = db.examSessions
-      .filter((s) => s.studentId === student.id)
-      .map((s) => {
-        const exam = db.examinations.find((e) => e.id === s.examinationId);
-        const course = exam ? db.courses.find((c) => c.id === exam.courseId) : undefined;
-        return {
-          ...s,
-          examTitle: exam?.title || 'Examination',
-          courseId: exam?.courseId,
-          courseName: course?.name,
-        };
-      });
-
-    const sessionExamIds = new Set(examSessionsFromDb.map((s) => s.examinationId));
-    // Group Telegram live quiz answers strictly by real LiveExamSession (or legacy unscoped examId)
-    const tgAnswersByKey = new Map<string, { examId: string; sessionId?: string; answers: typeof db.telegramQuizAnswers }>();
-    for (const ans of db.telegramQuizAnswers) {
-      if (ans.studentId !== student.id) continue;
-      if (!ans.liveExamSessionId && sessionExamIds.has(ans.examinationId)) continue;
-      const key = ans.liveExamSessionId ? `sess:${ans.liveExamSessionId}` : `legacy:${ans.examinationId}`;
-      const entry = tgAnswersByKey.get(key) || { examId: ans.examinationId, sessionId: ans.liveExamSessionId, answers: [] };
-      entry.answers.push(ans);
-      tgAnswersByKey.set(key, entry);
-    }
-
-    const extraTelegramSessions = Array.from(tgAnswersByKey.values()).map(({ examId, sessionId, answers }) => {
-      const exam = db.examinations.find((e) => e.id === examId);
-      const liveSess = sessionId ? (db.liveExamSessions || []).find((ls) => ls.id === sessionId) : undefined;
-      const course = exam ? db.courses.find((c) => c.id === exam.courseId) : undefined;
-      const correct = answers.filter((a) => a.isCorrect).length;
-      const totalQ = Math.max(exam?.snapshotQuestions.length || 0, answers.length, 1);
-      const marksPerCorrect = exam?.marksPerCorrect ?? 1;
-      const neg = exam?.negativeMarking ?? 0;
-      const incorrect = answers.length - correct;
-      const finalScore = Number((correct * marksPerCorrect - incorrect * neg).toFixed(2));
-      const maxMarks = Number((totalQ * marksPerCorrect).toFixed(2));
-      const pct = maxMarks > 0 ? Math.max(0, Math.round((finalScore / maxMarks) * 100)) : 0;
-      return {
-        id: sessionId ? `tg_${sessionId}_${student.id}` : `tg_${examId}_${student.id}`,
-        examinationId: examId,
-        liveExamSessionId: sessionId,
-        studentId: student.id,
-        examTitle: liveSess
-          ? `${exam?.title || 'Live Group Quiz'} (Session #${liveSess.sessionNumber})`
-          : exam?.title || 'Live Group Quiz',
-        courseId: exam?.courseId,
-        courseName: course?.name,
-        state: 'submitted' as const,
-        submittedAt: answers[answers.length - 1]?.answeredAt,
-        result: {
-          finalScore,
-          maxMarks,
-          percentage: pct,
-        },
-      };
-    });
-
     res.json({
       student: {
         ...student,
@@ -486,7 +368,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         .filter((p) => p.studentId === student.id && isAdminVisiblePayment(p))
         .map((p) => ({ ...p, courseName: db.courses.find((c) => c.id === p.courseId)?.name || 'Course' })),
       practiceAttempts,
-      examSessions: [...examSessionsFromDb, ...extraTelegramSessions],
+      examSessions: [],
       memberships: db.memberships
         .filter((m) => m.studentId === student.id)
         .map((m) => {
@@ -1708,644 +1590,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ importedCount: imported.length, skippedCount: result.errorCount, rows: result.rows });
   });
 
-  // ---- Telegram Group Live Quizzes (Executed inside Course Groups via Bot Polls) ----
-  router.get('/exams', (req, res) => {
-    const db = store.read();
-    const courseFilter = typeof req.query.courseId === 'string' && req.query.courseId.trim()
-      ? req.query.courseId.trim()
-      : null;
-    const filteredExams = courseFilter
-      ? db.examinations.filter((ex) => ex.courseId === courseFilter)
-      : db.examinations;
-    const enriched = filteredExams.map((ex) => {
-      const comm = db.communities.find((c) => c.courseId === ex.courseId && c.isEnabled);
-      const {
-        polls: sentPolls,
-        answers: pollAnswers,
-        sessions,
-        latestSession,
-      } = resolveExamPollsAndAnswers(ex.id);
-      const participantIds = new Set(pollAnswers.map((a) => a.studentId));
-      const savedResultsCount = db.examSessions.filter(
-        (s) => s.examinationId === ex.id && Boolean(s.result),
-      ).length;
-      const leaderboard = buildGroupQuizLeaderboard(ex);
-      const effectiveParticipants = Math.max(participantIds.size, savedResultsCount, leaderboard.length);
-      const totalQCount = ex.snapshotQuestions.length || ex.questionCount || sentPolls.length || 0;
-      const avgPercentage =
-        leaderboard.length > 0
-          ? Math.round(leaderboard.reduce((sum, r) => sum + r.percentage, 0) / leaderboard.length)
-          : 0;
-      const highestScore =
-        leaderboard.length > 0 ? Math.max(...leaderboard.map((r) => r.finalScore)) : 0;
-      const verifiedGroupMembers = comm
-        ? db.memberships.filter((m) => m.communityId === comm.id && m.status === 'active').length
-        : 0;
-      const enrolledCount = db.enrollments.filter(
-        (e) => e.courseId === ex.courseId && store.hasActiveEnrollment(e.studentId, ex.courseId),
-      ).length;
-      const eligibleCount = comm ? verifiedGroupMembers : enrolledCount;
-      return {
-        ...ex,
-        timePerQuestionSeconds: ex.timePerQuestionSeconds ?? 30,
-        questionCount: totalQCount,
-        courseName: db.courses.find((c) => c.id === ex.courseId)?.name || 'Course',
-        community: comm
-          ? { id: comm.id, groupName: comm.groupName, telegramGroupId: comm.telegramGroupId, inviteUrl: comm.inviteUrl }
-          : null,
-        runner: liveQuizRunner.getState(ex.id),
-        sessionsCount: sessions.length,
-        latestSession,
-        avgPercentage,
-        highestScore,
-        counts: {
-          eligible: eligibleCount,
-          groupMembers: verifiedGroupMembers,
-          enrolledCount,
-          waiting: 0,
-          active: effectiveParticipants,
-          submitted: effectiveParticipants,
-          expired: 0,
-          sentPolls: sentPolls.length,
-          totalPolls: totalQCount,
-          totalAnswers: pollAnswers.length,
-        },
-      };
-    });
-    res.json({ examinations: enriched });
-  });
-
-  router.post('/exams', async (req, res) => {
-    const schema = z.object({
-      title: z.string().min(3).max(160),
-      description: z.string().max(600).default(''),
-      instructions: z.string().max(1000).default(''),
-      courseId: z.string().min(1),
-      durationMinutes: z.number().int().min(1).max(300).default(15),
-      timePerQuestionSeconds: z.number().int().min(5).max(600).default(30),
-      marksPerCorrect: z.number().min(0.25).max(20).default(2),
-      negativeMarking: z.number().min(0).max(10).default(0.66),
-      scheduledStartAt: z.string().min(4),
-      scheduledEndAt: z.string().optional(),
-      eligibilityType: z.enum(['enrolled_only', 'all_students']).optional().default('enrolled_only'),
-      status: z.enum(['draft', 'scheduled', 'registration_open', 'waiting_room', 'live']).default('scheduled'),
-      leaderboardEnabled: z.boolean().default(true),
-      provisionalLeaderboard: z.boolean().default(false),
-      hideStudentNames: z.boolean().default(false),
-      resultReleasePolicy: z.enum(['immediate', 'after_close', 'manual']).default('immediate'),
-      tieBreaker: z.enum(['time_taken', 'correct_count']).default('time_taken'),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid quiz payload.' });
-      return;
-    }
-    const db = store.read();
-    const startDate = new Date(parsed.data.scheduledStartAt);
-    const computedEndIso =
-      parsed.data.scheduledEndAt && parsed.data.scheduledEndAt.trim()
-        ? parsed.data.scheduledEndAt
-        : new Date((Number.isNaN(startDate.getTime()) ? Date.now() : startDate.getTime()) + parsed.data.durationMinutes * 60_000).toISOString();
-
-    // Telegram Live Quizzes never import external MCQ sets; questions are strictly created/uploaded manually after scheduling.
-    const exam: LiveExamination = {
-      id: uid('exam'),
-      title: parsed.data.title.trim(),
-      description: parsed.data.description,
-      instructions: parsed.data.instructions,
-      courseId: parsed.data.courseId,
-      selectedSetIds: [],
-      selectedQuestionIds: [],
-      randomCount: 0,
-      durationMinutes: parsed.data.durationMinutes,
-      timePerQuestionSeconds: parsed.data.timePerQuestionSeconds,
-      questionCount: 0,
-      marksPerCorrect: parsed.data.marksPerCorrect,
-      negativeMarking: parsed.data.negativeMarking,
-      scheduledStartAt: parsed.data.scheduledStartAt,
-      scheduledEndAt: computedEndIso,
-      maxAttempts: 1,
-      eligibilityType: parsed.data.eligibilityType,
-      status: parsed.data.status,
-      leaderboardEnabled: parsed.data.leaderboardEnabled,
-      provisionalLeaderboard: parsed.data.provisionalLeaderboard,
-      hideStudentNames: parsed.data.hideStudentNames,
-      resultReleasePolicy: parsed.data.resultReleasePolicy,
-      tieBreaker: parsed.data.tieBreaker,
-      reminderMinutes: db.settings.defaultReminderMinutes,
-      snapshotLocked: parsed.data.status !== 'draft',
-      snapshotQuestions: [],
-      createdAt: new Date().toISOString(),
-    };
-    db.examinations.unshift(exam);
-    store.addAudit(
-      actor(req),
-      'Telegram Group Quiz Scheduled',
-      'examination',
-      exam.id,
-      `${exam.title} (${exam.timePerQuestionSeconds}s/Q, +${exam.marksPerCorrect}/-${exam.negativeMarking})`,
-    );
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      db.examinations = db.examinations.filter((e) => e.id !== exam.id);
-      res.status(500).json({ error: saved.error || 'Failed to save quiz to Supabase.' });
-      return;
-    }
-
-    let scheduleNotified = false;
-    let scheduleNoticeDetail: string | undefined;
-    if (exam.status === 'scheduled') {
-      const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-      const courseName = db.courses.find((c) => c.id === exam.courseId)?.name || 'Course';
-      if (comm) {
-        const noticeRes = await postScheduledQuizAnnouncement(exam, comm, courseName);
-        scheduleNotified = noticeRes.sent;
-        scheduleNoticeDetail = noticeRes.detail;
-      }
-    }
-
-    broadcast('exam:state', { examId: exam.id, status: exam.status });
-    res.status(201).json({ examination: exam, scheduleNotified, scheduleNoticeDetail });
-  });
-
-  router.post('/exams/:id/status', async (req, res) => {
-    const parsed = z.object({
-      status: z.enum([
-        'draft', 'scheduled', 'registration_open', 'waiting_room',
-        'live', 'completed', 'results_pending', 'results_published', 'cancelled',
-      ]),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid status.' });
-      return;
-    }
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    exam.status = parsed.data.status;
-    if (parsed.data.status !== 'draft') exam.snapshotLocked = true;
-    store.addAudit(actor(req), 'Quiz Status Changed', 'examination', exam.id, `${exam.title} -> ${exam.status}`);
-    await store.saveNow();
-    broadcast('exam:state', { examId: exam.id, status: exam.status });
-    res.json({ examination: exam });
-  });
-
-  // ---- Direct Live Exam Question Upload (Single, Bulk CSV, Delete) ----
-  router.post('/exams/:id/questions', async (req, res) => {
-    const parsed = z.object({
-      questionText: z.string().min(3),
-      options: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1), z.string().min(1)]),
-      correctOptionIndex: z.number().int().min(0).max(3),
-      explanation: z.string().default(''),
-      difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
-      topicTag: z.string().min(1).default('General'),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid question fields.' });
-      return;
-    }
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    if (exam.status === 'results_published' || exam.status === 'cancelled') {
-      res.status(400).json({ error: 'Cannot add questions to a finished quiz.' });
-      return;
-    }
-    const maxOrder = exam.snapshotQuestions.reduce((m, q) => Math.max(m, q.order), 0);
-    const snap: ExamSnapshotQuestion = {
-      id: uid('snap'),
-      sourceQuestionId: '',
-      order: maxOrder + 1,
-      questionText: parsed.data.questionText.trim(),
-      options: parsed.data.options.map((o) => o.trim()) as [string, string, string, string],
-      correctOptionIndex: parsed.data.correctOptionIndex,
-      explanation: parsed.data.explanation.trim(),
-      topicTag: parsed.data.topicTag.trim() || 'General',
-      difficulty: parsed.data.difficulty,
-    };
-    exam.snapshotQuestions.push(snap);
-    exam.questionCount = exam.snapshotQuestions.length;
-    store.addAudit(actor(req), 'Live Quiz Question Added', 'examination', exam.id, `Added Q${snap.order} to ${exam.title}`);
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      exam.snapshotQuestions = exam.snapshotQuestions.filter((q) => q.id !== snap.id);
-      exam.questionCount = exam.snapshotQuestions.length;
-      res.status(500).json({ error: saved.error || 'Failed to save question to Supabase.' });
-      return;
-    }
-    broadcast('exam:session_update', { examId: exam.id });
-    res.status(201).json({ question: snap, questions: exam.snapshotQuestions });
-  });
-
-  router.post('/exams/:id/questions/bulk', async (req, res) => {
-    const parsed = z.object({
-      csvText: z.string().min(5),
-      dryRun: z.boolean().default(false),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'CSV content is required.' });
-      return;
-    }
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    if (exam.status === 'results_published' || exam.status === 'cancelled') {
-      res.status(400).json({ error: 'Cannot upload questions to a finished quiz.' });
-      return;
-    }
-    const existingTexts = exam.snapshotQuestions.map((q) => q.questionText);
-    const result = parseCsvQuestions(parsed.data.csvText, existingTexts);
-    if (parsed.data.dryRun) {
-      res.json(result);
-      return;
-    }
-    let nextOrder = exam.snapshotQuestions.reduce((m, q) => Math.max(m, q.order), 0);
-    const added: ExamSnapshotQuestion[] = [];
-    for (const row of result.rows) {
-      if (row.errors.length > 0) continue;
-      nextOrder += 1;
-      const snap: ExamSnapshotQuestion = {
-        id: uid('snap'),
-        sourceQuestionId: '',
-        order: nextOrder,
-        questionText: row.questionText,
-        options: row.options,
-        correctOptionIndex: row.correctOptionIndex,
-        explanation: row.explanation,
-        topicTag: row.topicTag,
-        difficulty: row.difficulty,
-      };
-      exam.snapshotQuestions.push(snap);
-      added.push(snap);
-    }
-    if (added.length === 0) {
-      res.status(400).json({ error: `No valid non-duplicate questions found in CSV (skipped ${result.errorCount}).` });
-      return;
-    }
-    exam.questionCount = exam.snapshotQuestions.length;
-    store.addAudit(actor(req), 'Live Quiz Bulk Upload', 'examination', exam.id, `Uploaded ${added.length} questions to ${exam.title}`);
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      const addedIds = new Set(added.map((q) => q.id));
-      exam.snapshotQuestions = exam.snapshotQuestions.filter((q) => !addedIds.has(q.id));
-      exam.questionCount = exam.snapshotQuestions.length;
-      res.status(500).json({ error: saved.error || 'Failed to upload questions to Supabase.' });
-      return;
-    }
-    broadcast('exam:session_update', { examId: exam.id });
-    res.json({ importedCount: added.length, skippedCount: result.errorCount, questions: exam.snapshotQuestions });
-  });
-
-  router.delete('/exams/:id/questions/:questionId', async (req, res) => {
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    const target = exam.snapshotQuestions.find((q) => q.id === req.params.questionId);
-    if (!target) {
-      res.status(404).json({ error: 'Question not found.' });
-      return;
-    }
-    const sentOrders = new Set(
-      db.telegramQuizPolls.filter((p) => p.examinationId === exam.id).map((p) => p.questionOrder),
-    );
-    if (sentOrders.has(target.order)) {
-      res.status(400).json({ error: 'Cannot delete a question that has already been polled to the Telegram group.' });
-      return;
-    }
-    const backup = [...exam.snapshotQuestions];
-    const remaining = exam.snapshotQuestions
-      .filter((q) => q.id !== target.id)
-      .sort((a, b) => a.order - b.order);
-    const maxSentOrder = Math.max(0, ...Array.from(sentOrders));
-    let nextUnsentOrder = maxSentOrder;
-    exam.snapshotQuestions = remaining.map((q) => {
-      if (sentOrders.has(q.order)) return q;
-      nextUnsentOrder += 1;
-      return { ...q, order: nextUnsentOrder };
-    });
-    exam.questionCount = exam.snapshotQuestions.length;
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      exam.snapshotQuestions = backup;
-      exam.questionCount = exam.snapshotQuestions.length;
-      res.status(500).json({ error: saved.error || 'Failed to delete question from Supabase.' });
-      return;
-    }
-    broadcast('exam:session_update', { examId: exam.id });
-    res.json({ ok: true, questions: exam.snapshotQuestions });
-  });
-
-  // ---- Telegram Live Quiz Controls (Schedule Notice + Begin + Dice + 3-2-1 + Next Activation + Finish + Student PDFs) ----
-  router.post('/exams/:id/announce-schedule', async (req, res) => {
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-    if (!comm) {
-      res.status(400).json({ error: 'Link a Telegram group to this course in Telegram Communities first.' });
-      return;
-    }
-    const courseName = db.courses.find((c) => c.id === exam.courseId)?.name || 'Course';
-    const sent = await postScheduledQuizAnnouncement(exam, comm, courseName);
-    if (!sent.sent) {
-      res.status(502).json({ error: sent.detail || 'Could not post scheduled notice to Telegram group.' });
-      return;
-    }
-    store.addAudit(actor(req), 'Schedule Notice Sent', 'examination', exam.id, `Announced schedule in ${comm.groupName}`);
-    await store.saveNow();
-    res.json({ ok: true });
-  });
-
-  router.post('/exams/:id/start-live', async (req, res) => {
-    const parsed = z.object({
-      openPeriodSeconds: z.number().int().min(5).max(600).optional(),
-      autoAdvance: z.boolean().default(false),
-      startNewSession: z.boolean().default(false),
-    }).safeParse(req.body || {});
-    const openPeriod = parsed.success ? parsed.data.openPeriodSeconds : undefined;
-    const autoAdvance = parsed.success ? parsed.data.autoAdvance : false;
-    const startNewSession = parsed.success ? parsed.data.startNewSession : false;
-    const out = await liveQuizRunner.startLive({
-      examId: req.params.id,
-      openPeriodSeconds: openPeriod,
-      autoAdvance,
-      startNewSession,
-      actorName: actor(req),
-      actorRole: 'admin',
-      actorId: store.read().admin?.id || 'admin',
-      broadcast,
-    });
-    if (!out.ok) {
-      res.status(out.status || 400).json({ error: out.error || 'Unable to start live quiz.' });
-      return;
-    }
-    res.json({ ok: true, warning: out.warning, activeSession: out.activeSession, runner: out.runner });
-  });
-
-  router.post('/exams/:id/pause-live', (req, res) => {
-    const runner = liveQuizRunner.pause(req.params.id, broadcast);
-    res.json({ ok: true, runner });
-  });
-
-  router.post('/exams/:id/lock-chat', async (req, res) => {
-    const parsed = z.object({ locked: z.boolean() }).safeParse(req.body || {});
-    if (!parsed.success) {
-      res.status(400).json({ error: 'locked boolean is required.' });
-      return;
-    }
-    const out = await liveQuizRunner.setChatLock(req.params.id, parsed.data.locked, broadcast);
-    if (!out.ok) {
-      res.status(400).json({ error: out.error || 'Failed updating chat lock.' });
-      return;
-    }
-    res.json({ ok: true, runner: out.runner });
-  });
-
-  router.post('/exams/:id/send-next-poll', async (req, res) => {
-    const parsed = z.object({
-      openPeriodSeconds: z.number().int().min(5).max(600).optional(),
-    }).safeParse(req.body || {});
-    const openPeriod = parsed.success ? parsed.data.openPeriodSeconds : undefined;
-    const out = await liveQuizRunner.activateNextQuestion({
-      examId: req.params.id,
-      openPeriodSeconds: openPeriod,
-      actorName: actor(req),
-      actorRole: 'admin',
-      actorId: store.read().admin?.id || 'admin',
-      broadcast,
-    });
-    if (!out.ok) {
-      res.status(out.status || 400).json({ error: out.error || 'Failed activating next question.' });
-      return;
-    }
-    res.json({ ok: true, runner: out.runner });
-  });
-
-  router.post('/exams/:id/publish-group-leaderboard', async (req, res) => {
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-    if (!comm) {
-      res.status(400).json({ error: 'No linked Telegram group found for this course.' });
-      return;
-    }
-    const requestedSessionId = typeof req.body?.sessionId === 'string' && req.body.sessionId ? req.body.sessionId : null;
-    const board = buildGroupQuizLeaderboard(exam, requestedSessionId);
-    const msg = formatGroupLeaderboardHtml({
-      examTitle: exam.title,
-      entries: board,
-      isFinal: false,
-      totalQuestions: exam.snapshotQuestions.length || exam.questionCount || 0,
-      limit: 20,
-    });
-    const sent = await sendTelegramMessage(comm.telegramGroupId, msg);
-    if (!sent.sent) {
-      res.status(502).json({ error: sent.detail || 'Could not post leaderboard to Telegram group.' });
-      return;
-    }
-    store.addAudit(actor(req), 'Live Leaderboard Shared', 'examination', exam.id, `Shared interim standings in ${comm.groupName}`);
-    await store.saveNow();
-    res.json({ ok: true, leaderboard: board });
-  });
-
-  router.post('/exams/:id/finish', async (req, res) => {
-    const out = await liveQuizRunner.finishExam({
-      examId: req.params.id,
-      actorName: actor(req),
-      broadcast,
-    });
-    if (!out.ok) {
-      res.status(out.status).json({ error: out.error });
-      return;
-    }
-    res.json({
-      ok: true,
-      leaderboard: out.leaderboard,
-      sentToTelegram: out.sentToTelegram,
-      pdfsSent: out.pdfsSent,
-      pdfsFailed: out.pdfsFailed,
-      pdfErrors: out.pdfErrors,
-      unlockWarning: out.unlockWarning,
-      runner: out.runner,
-    });
-  });
-
-  router.get('/exams/:id/students/:studentId/pdf', async (req, res) => {
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    const requestedSessionId = typeof req.query.sessionId === 'string' && req.query.sessionId ? req.query.sessionId : null;
-    const pdf = await buildStudentExamPdf(exam, req.params.studentId, requestedSessionId);
-    if (!pdf.ok || !pdf.buffer) {
-      res.status(404).json({ error: pdf.error || 'Could not build PDF.' });
-      return;
-    }
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${pdf.filename || 'scorecard.pdf'}"`);
-    res.send(pdf.buffer);
-  });
-
-  router.get('/exams/:id/monitor', async (req, res) => {
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    let transport = getTelegramTransportStatus();
-    if (transport.mode === 'idle') {
-      transport = await ensureTelegramUpdateTransport({
-        onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
-        onMembershipUpdate: (memEvt) => {
-          broadcast('community:updated', memEvt);
-          broadcast('course:updated', memEvt);
-        },
-      });
-    }
-    const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-    const requestedSessionId =
-      typeof req.query.sessionId === 'string' && req.query.sessionId.trim()
-        ? req.query.sessionId.trim()
-        : null;
-    const {
-      effectiveSessionId,
-      polls: sentPolls,
-      answers: pollAnswers,
-      sessions: liveSessions,
-    } = resolveExamPollsAndAnswers(exam.id, requestedSessionId);
-    const selectedSession = effectiveSessionId
-      ? liveSessions.find((s) => s.id === effectiveSessionId) || null
-      : null;
-
-    const byStudent = new Map<string, typeof pollAnswers>();
-    for (const a of pollAnswers) {
-      const list = byStudent.get(a.studentId) || [];
-      list.push(a);
-      byStudent.set(a.studentId, list);
-    }
-    const totalQuestions = Math.max(exam.snapshotQuestions.length, sentPolls.length, exam.questionCount || 0);
-    const leaderboard = buildGroupQuizLeaderboard(exam, requestedSessionId);
-    let sessions = Array.from(byStudent.entries()).map(([studentId, list]) => {
-      const st = db.students.find((s) => s.id === studentId);
-      const boardRow = leaderboard.find((r) => r.studentId === studentId);
-      return {
-        id: studentId,
-        studentName: st?.name || 'Student',
-        telegramId: st?.telegramId || '',
-        state: selectedSession?.status === 'completed' || exam.status === 'results_published' ? 'submitted' : 'active',
-        answeredCount: list.length,
-        totalQuestions,
-        finalScore: boardRow?.finalScore,
-        percentage: boardRow?.percentage,
-        rank: boardRow?.rank,
-      };
-    });
-    if (sessions.length === 0) {
-      const savedSessions = db.examSessions.filter((s) => s.examinationId === exam.id && Boolean(s.result));
-      sessions = savedSessions.map((s) => {
-        const st = db.students.find((stu) => stu.id === s.studentId);
-        const boardRow = leaderboard.find((r) => r.studentId === s.studentId);
-        return {
-          id: s.studentId,
-          studentName: st?.name || 'Student',
-          telegramId: st?.telegramId || '',
-          state: 'submitted' as const,
-          answeredCount: s.result?.attempted ?? 0,
-          totalQuestions: s.result?.totalQuestions ?? totalQuestions,
-          finalScore: boardRow?.finalScore ?? s.result?.finalScore,
-          percentage: boardRow?.percentage ?? s.result?.percentage,
-          rank: boardRow?.rank ?? s.rank,
-        };
-      });
-    }
-    const verifiedGroupMembers = comm
-      ? db.memberships.filter((m) => m.communityId === comm.id && m.status === 'active').length
-      : 0;
-    const enrolledCount = db.enrollments.filter(
-      (e) => e.courseId === exam.courseId && store.hasActiveEnrollment(e.studentId, exam.courseId),
-    ).length;
-    res.json({
-      exam: {
-        ...exam,
-        timePerQuestionSeconds: exam.timePerQuestionSeconds ?? 30,
-        questionCount: totalQuestions,
-      },
-      runner: liveQuizRunner.getState(exam.id),
-      transport,
-      community: comm
-        ? { groupName: comm.groupName, telegramGroupId: comm.telegramGroupId, inviteUrl: comm.inviteUrl }
-        : null,
-      groupMemberCount: verifiedGroupMembers,
-      enrolledCount,
-      liveSessions,
-      activeSessionId: effectiveSessionId,
-      selectedSession,
-      sentPolls,
-      sessions,
-      leaderboard,
-    });
-  });
-
-  router.post('/exams/:id/announce', async (req, res) => {
-    const parsed = z.object({ message: z.string().min(2).max(500) }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Message required.' });
-      return;
-    }
-    const db = store.read();
-    const exam = db.examinations.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Quiz not found.' });
-      return;
-    }
-    const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
-    let sentLive = false;
-    if (comm) {
-      const sendRes = await sendTelegramMessage(
-        comm.telegramGroupId,
-        `<b>Quiz Update: ${exam.title}</b>\n${parsed.data.message}`,
-      );
-      sentLive = sendRes.sent;
-    }
-    db.announcements.unshift({
-      id: uid('ann'),
-      title: `Quiz Update: ${exam.title}`,
-      body: parsed.data.message,
-      targetType: 'course_group',
-      courseId: exam.courseId,
-      status: 'sent',
-      sentAt: new Date().toISOString(),
-      recipientCount: db.enrollments.filter((e) => e.courseId === exam.courseId && e.status === 'active').length,
-      createdAt: new Date().toISOString(),
-    });
-    store.addAudit(actor(req), 'Group Quiz Announcement', 'examination', exam.id, parsed.data.message);
-    await store.saveNow();
-    broadcast('exam:announcement', { examId: exam.id, message: parsed.data.message, at: new Date().toISOString() });
-    res.json({ ok: true, sentToTelegram: sentLive });
-  });
-
   // ---- Payments Management (Razorpay Verification, Manual Review & Audit) ----
   router.get('/payments', (req, res) => {
     const db = store.read();
@@ -2682,17 +1926,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
           latestInviteExpiresAt: latestLink?.expiresAt,
         };
       });
-      const liveExams = db.examinations
-        .filter((ex) => ex.courseId === c.courseId)
-        .map((ex) => ({
-          id: ex.id,
-          title: ex.title,
-          status: ex.status,
-          scheduledStartAt: ex.scheduledStartAt,
-          durationMinutes: ex.durationMinutes,
-          timePerQuestionSeconds: ex.timePerQuestionSeconds ?? 30,
-          questionCount: ex.snapshotQuestions.length || ex.questionCount || 0,
-        }));
       const scheduledPosts = (db.scheduledGroupMessages || [])
         .filter(
           (p) =>
@@ -2713,7 +1946,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         memberships,
         roster,
         inviteLinks: db.inviteLinks.filter((l) => l.communityId === c.id).slice(0, 20),
-        liveExams,
         scheduledPosts,
         addBotUrl: buildTelegramAddBotToGroupUrl(botUsername, `crs_${c.courseId.slice(0, 8)}`),
       };
@@ -2841,11 +2073,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const parsed = z.object({
       groupName: z.string().min(2).max(128).optional(),
       telegramGroupId: z.string().max(40).optional(),
-      description: z.string().max(255).optional(),
+      description: z.string().max(1000).optional(),
       photoUrl: z.string().max(500_000).optional(),
       removePhoto: z.boolean().optional(),
       inviteUrl: z.string().max(300).optional(),
-      welcomeMessage: z.string().max(1500).optional(),
+      welcomeMessage: z.string().max(3500).optional(),
       chatLocked: z.boolean().optional(),
       strictEnrollmentGuard: z.boolean().optional(),
       protectContent: z.boolean().optional(),
@@ -2856,6 +2088,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid group update payload.' });
       return;
+    }
+    if (parsed.data.description !== undefined) {
+      const descLen = htmlToTelegramPlainText(parsed.data.description).length;
+      if (descLen > TELEGRAM_DESCRIPTION_MAX) {
+        res.status(400).json({
+          error: `Group description must be ${TELEGRAM_DESCRIPTION_MAX} characters or fewer after converting HTML to plain text (currently ${descLen}).`,
+        });
+        return;
+      }
     }
     if (parsed.data.inviteUrl?.trim() && !/^https:\/\/t\.me\//i.test(parsed.data.inviteUrl.trim())) {
       res.status(400).json({ error: 'Invite URL must start with https://t.me/' });
@@ -2880,14 +2121,19 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       }
       nextCommPhoto = persistedGroupPhoto.url;
     }
-    const photoChanged = nextCommPhoto !== undefined && nextCommPhoto !== comm.photoUrl;
+    const shouldPushPhoto = !parsed.data.removePhoto && Boolean(nextCommPhoto);
     if (parsed.data.groupName !== undefined) comm.groupName = parsed.data.groupName.trim();
     if (parsed.data.telegramGroupId !== undefined) comm.telegramGroupId = parsed.data.telegramGroupId.trim();
-    if (parsed.data.description !== undefined) comm.description = parsed.data.description.trim();
+    if (parsed.data.description !== undefined) {
+      comm.description = htmlToTelegramPlainText(parsed.data.description, TELEGRAM_DESCRIPTION_MAX);
+    }
     if (parsed.data.removePhoto) comm.photoUrl = undefined;
     else if (nextCommPhoto !== undefined) comm.photoUrl = nextCommPhoto || undefined;
     if (parsed.data.inviteUrl !== undefined) comm.inviteUrl = parsed.data.inviteUrl.trim() || undefined;
-    if (parsed.data.welcomeMessage !== undefined) comm.welcomeMessage = parsed.data.welcomeMessage.trim() || undefined;
+    if (parsed.data.welcomeMessage !== undefined) {
+      const safeWelcome = sanitizeTelegramHtml(parsed.data.welcomeMessage);
+      comm.welcomeMessage = safeWelcome || undefined;
+    }
     if (parsed.data.chatLocked !== undefined) comm.chatLocked = parsed.data.chatLocked;
     if (parsed.data.strictEnrollmentGuard !== undefined) comm.strictEnrollmentGuard = parsed.data.strictEnrollmentGuard;
     if (parsed.data.protectContent !== undefined) comm.protectContent = parsed.data.protectContent;
@@ -2897,7 +2143,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     let applyResult: { applied: string[]; warnings: string[] } = { applied: [], warnings: [] };
     if (comm.telegramGroupId?.trim()) {
       applyResult = await applyTelegramCommunityConfig(comm, {
-        updatePhoto: photoChanged,
+        updatePhoto: shouldPushPhoto,
         removePhoto: Boolean(parsed.data.removePhoto),
         sendWelcome: Boolean(parsed.data.sendWelcomeNow),
       });
@@ -2981,10 +2227,49 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     comm.lastSyncedAt = new Date().toISOString();
     comm.setupStatus = info.botIsAdmin ? 'connected' : 'error';
     comm.lastError = info.botIsAdmin ? undefined : 'Bot must be promoted to Administrator in this group.';
-    if (info.inviteLink && !comm.inviteUrl) comm.inviteUrl = info.inviteLink;
+    const warnings: string[] = [];
+    const applied: string[] = [];
+    if (info.inviteLink && isValidTelegramInviteUrl(info.inviteLink)) {
+      comm.inviteUrl = info.inviteLink;
+    } else if (info.botIsAdmin && !isValidTelegramInviteUrl(comm.inviteUrl)) {
+      const exported = await exportTelegramChatInviteLink(comm.telegramGroupId);
+      if (exported.ok && exported.inviteUrl) {
+        comm.inviteUrl = exported.inviteUrl;
+        applied.push('invite_link');
+      } else if (exported.error) {
+        warnings.push(`Invite link: ${exported.error}`);
+      }
+    }
+    if (info.botIsAdmin && comm.photoUrl?.trim() && req.body?.pushPhoto) {
+      const photoRes = await applyTelegramCommunityConfig(comm, { updatePhoto: true, sendWelcome: false });
+      applied.push(...photoRes.applied);
+      warnings.push(...photoRes.warnings);
+    }
     await store.saveNow();
     broadcast('community:updated', { communityId: comm.id, courseId: comm.courseId });
-    res.json({ community: comm, info });
+    res.json({ community: comm, info, applied, warnings });
+  });
+
+  router.post('/communities/:id/refresh-invite', async (req, res) => {
+    const db = store.read();
+    const comm = db.communities.find((c) => c.id === req.params.id);
+    if (!comm || !comm.telegramGroupId?.trim()) {
+      res.status(400).json({ error: 'Connect a Telegram group first.' });
+      return;
+    }
+    const exported = await exportTelegramChatInviteLink(comm.telegramGroupId);
+    if (!exported.ok || !exported.inviteUrl) {
+      res.status(502).json({
+        error: exported.error || 'Could not generate a fresh group invite link. Make sure the bot has "Invite Users via Link" permission.',
+      });
+      return;
+    }
+    comm.inviteUrl = exported.inviteUrl;
+    comm.lastSyncedAt = new Date().toISOString();
+    store.addAudit(actor(req), 'Primary Group Invite Refreshed', 'community', comm.id, comm.groupName);
+    await store.saveNow();
+    broadcast('community:updated', { communityId: comm.id, courseId: comm.courseId });
+    res.json({ ok: true, inviteUrl: comm.inviteUrl, community: comm });
   });
 
   router.post('/communities/:id/verify-members', async (req, res) => {
@@ -3057,10 +2342,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid message payload.' });
       return;
     }
-    const cleanText = parsed.data.messageText.trim();
+    const cleanText = sanitizeTelegramHtml(parsed.data.messageText || '');
     const cleanImage = (parsed.data.imageUrl || '').trim();
     if (!cleanText && !cleanImage) {
       res.status(400).json({ error: 'Write a message or attach an image.' });
+      return;
+    }
+    if (cleanImage && getTelegramPlainTextLength(cleanText) > TELEGRAM_HTML_MAX_CAPTION) {
+      res.status(400).json({
+        error: `Photo captions support up to ${TELEGRAM_HTML_MAX_CAPTION} characters (currently ${getTelegramPlainTextLength(cleanText)}). Shorten the caption or remove the image.`,
+      });
       return;
     }
     if (cleanImage && !isSafeThumbnailUrl(cleanImage)) {
@@ -3119,7 +2410,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const parsed = z.object({
       studentId: z.string().min(1),
       expiresHours: z.number().min(1).max(168).default(24),
-      memberLimit: z.number().int().min(1).max(10).default(1),
+      memberLimit: z.number().int().min(0).max(100).default(0),
       allowUnenrolled: z.boolean().default(false),
     }).safeParse(req.body);
     if (!parsed.success) {
@@ -3141,39 +2432,63 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     const expireUnix = computeInviteExpiryUnix(parsed.data.expiresHours);
-    const inv = await createSingleUseInviteLink(
-      comm.telegramGroupId,
-      expireUnix,
-      student.name,
-      parsed.data.memberLimit,
-    );
-    const finalInviteUrl =
-      inv.ok && inv.inviteUrl
-        ? inv.inviteUrl
-        : isValidTelegramInviteUrl(comm.inviteUrl)
-          ? comm.inviteUrl.trim()
-          : '';
+    const requestedLimit = parsed.data.memberLimit === 0 ? null : parsed.data.memberLimit;
+    let finalInviteUrl = '';
+    let liveCreated = false;
+    let warning: string | undefined;
+
+    if (comm.telegramGroupId?.trim()) {
+      // For reusable links (memberLimit omitted/0), prefer exporting or reusing primary invite link
+      const inv = await createSingleUseInviteLink(
+        comm.telegramGroupId,
+        expireUnix,
+        student.name,
+        requestedLimit,
+      );
+      if (inv.ok && inv.inviteUrl) {
+        finalInviteUrl = inv.inviteUrl;
+        liveCreated = true;
+      } else {
+        warning = inv.error;
+        if (isValidTelegramInviteUrl(comm.inviteUrl)) {
+          finalInviteUrl = comm.inviteUrl.trim();
+        } else {
+          const exported = await exportTelegramChatInviteLink(comm.telegramGroupId);
+          if (exported.ok && exported.inviteUrl) {
+            finalInviteUrl = exported.inviteUrl;
+            comm.inviteUrl = exported.inviteUrl;
+          }
+        }
+      }
+    } else if (isValidTelegramInviteUrl(comm.inviteUrl)) {
+      finalInviteUrl = comm.inviteUrl.trim();
+    }
+
     if (!finalInviteUrl) {
       res.status(400).json({
-        error: inv.error || 'Telegram could not generate a temporary invite link. Make sure the bot is an admin with "Invite Users via Link" permission.',
+        error: warning || 'Telegram could not generate a group invite link. Make sure the bot is an admin with "Invite Users via Link" permission.',
       });
       return;
     }
-    const warning = !inv.ok ? inv.error : undefined;
+
+    const effectiveMemberLimit = liveCreated ? (requestedLimit || 0) : 0;
     const link = {
       id: uid('inv'),
       communityId: comm.id,
       studentId: student.id,
       inviteUrl: finalInviteUrl,
-      memberLimit: inv.ok ? parsed.data.memberLimit : 0,
+      memberLimit: effectiveMemberLimit,
       expiresAt: new Date(expireUnix * 1000).toISOString(),
       isRevoked: false,
       createdAt: new Date().toISOString(),
     };
     db.inviteLinks.unshift(link);
+    const dmBody = liveCreated && effectiveMemberLimit > 0
+      ? `<b>Course Group Join Link</b>\nTap below to join <b>${escapeTelegramHtml(comm.groupName)}</b>.\nValid for <b>${parsed.data.expiresHours} hour(s)</b> (${effectiveMemberLimit} use${effectiveMemberLimit === 1 ? '' : 's'}).`
+      : `<b>Course Group Join Link</b>\nTap below to join <b>${escapeTelegramHtml(comm.groupName)}</b>.`;
     const sendRes = await sendTelegramMessage(
       student.telegramId,
-      `<b>Temporary Group Join Link</b>\nTap below to join <b>${escapeTelegramHtml(comm.groupName)}</b>.\nThis link expires in <b>${parsed.data.expiresHours} hour(s)</b> and allows <b>${parsed.data.memberLimit}</b> use(s).`,
+      dmBody,
       { inline_keyboard: [[{ text: 'Join Course Group', url: finalInviteUrl }]] },
     );
     const saved = await store.saveNow();
@@ -3185,15 +2500,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     broadcast('community:updated', { communityId: comm.id, courseId: comm.courseId });
     res.status(201).json({
       link,
-      liveSingleUse: inv.ok,
+      liveSingleUse: liveCreated && effectiveMemberLimit === 1,
       sentToTelegram: sendRes.sent,
       warning: warning || (!sendRes.sent ? `Invite created, but bot DM failed: ${sendRes.detail || 'student has not started the bot'}` : undefined),
     });
   });
 
   router.post('/communities/:id/invite-all-enrolled', async (req, res) => {
-    const parsed = z.object({ expiresHours: z.number().min(1).max(168).default(24) }).safeParse(req.body || {});
-    const expiresHours = parsed.success ? parsed.data.expiresHours : 24;
+    const parsed = z.object({ expiresHours: z.number().min(1).max(720).default(168) }).safeParse(req.body || {});
+    const expiresHours = parsed.success ? parsed.data.expiresHours : 168;
     const db = store.read();
     const comm = db.communities.find((c) => c.id === req.params.id);
     if (!comm || !comm.telegramGroupId?.trim()) {
@@ -3208,12 +2523,22 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       .map((e) => db.students.find((s) => s.id === e.studentId))
       .filter((s): s is NonNullable<typeof s> => Boolean(s) && !activeMemberIds.has(s!.id));
 
+    let primaryInvite = isValidTelegramInviteUrl(comm.inviteUrl) ? comm.inviteUrl.trim() : '';
+    if (!primaryInvite) {
+      const exported = await exportTelegramChatInviteLink(comm.telegramGroupId);
+      if (exported.ok && exported.inviteUrl) {
+        primaryInvite = exported.inviteUrl;
+        comm.inviteUrl = exported.inviteUrl;
+      }
+    }
+
     let sentCount = 0;
     let failedCount = 0;
     const expireUnix = computeInviteExpiryUnix(expiresHours);
     for (const student of targetStudents) {
-      const inv = await createSingleUseInviteLink(comm.telegramGroupId, expireUnix, student.name, 1);
-      const url = inv.ok && inv.inviteUrl ? inv.inviteUrl : '';
+      // Create a generous multi-hour course invite (no 1-use preview burnout) or fall back to primary group link
+      const inv = await createSingleUseInviteLink(comm.telegramGroupId, expireUnix, student.name, null);
+      const url = inv.ok && inv.inviteUrl ? inv.inviteUrl : primaryInvite;
       if (!url) {
         failedCount += 1;
         continue;
@@ -3223,14 +2548,14 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         communityId: comm.id,
         studentId: student.id,
         inviteUrl: url,
-        memberLimit: 1,
+        memberLimit: 0,
         expiresAt: new Date(expireUnix * 1000).toISOString(),
         isRevoked: false,
         createdAt: new Date().toISOString(),
       });
       const dm = await sendTelegramMessage(
         student.telegramId,
-        `<b>Join Your Course Group</b>\nHere is your personal single-use link to join <b>${escapeTelegramHtml(comm.groupName)}</b>.\nExpires in <b>${expiresHours} hour(s)</b>.`,
+        `<b>Join Your Course Group</b>\nTap below to join <b>${escapeTelegramHtml(comm.groupName)}</b> and receive all batch messages, schedules &amp; course updates.`,
         { inline_keyboard: [[{ text: 'Join Course Group', url }]] },
       );
       if (dm.sent) sentCount += 1;
@@ -3273,14 +2598,28 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const db = store.read();
     const comm = db.communities.find((c) => c.id === req.params.id);
     const student = db.students.find((s) => s.id === parsed.data.studentId);
+    let warning: string | undefined;
     if (comm && student) {
       const mem = db.memberships.find((m) => m.communityId === comm.id && m.studentId === student.id);
       if (mem) {
         mem.status = 'removed';
         mem.removedAt = new Date().toISOString();
       }
-      await removeGroupMember(comm.telegramGroupId, student.telegramId);
-      store.addAudit(actor(req), 'Community Member Removed', 'community', comm.id, `Removed ${student.name}`);
+      if (comm.telegramGroupId?.trim() && student.telegramId?.trim()) {
+        const kickRes = await removeGroupMember(comm.telegramGroupId, student.telegramId);
+        if (!kickRes.ok) {
+          warning = kickRes.detail
+            ? `Member marked removed locally, but Telegram returned: ${kickRes.detail}`
+            : 'Member marked removed locally, but Telegram did not confirm removal.';
+        }
+      }
+      store.addAudit(
+        actor(req),
+        'Community Member Removed',
+        'community',
+        comm.id,
+        `Removed ${student.name}${warning ? ` (${warning})` : ''}`,
+      );
       const saved = await store.saveNow();
       if (!saved.ok) {
         res.status(500).json({ error: saved.error || 'Failed to remove member.' });
@@ -3288,7 +2627,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       }
       broadcast('community:updated', { communityId: comm.id, courseId: comm.courseId });
     }
-    res.json({ ok: true });
+    res.json({ ok: true, ...(warning ? { warning } : {}) });
   });
 
   router.delete('/communities/:id', async (req, res) => {
@@ -3700,16 +3039,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         else incorrect += 1;
       }
 
-      for (const session of db.examSessions) {
-        const exam = db.examinations.find((e) => e.id === session.examinationId);
-        const snap = exam?.snapshotQuestions.find((sq) => sq.sourceQuestionId === q.id);
-        if (!snap) continue;
-        const ans = session.answers[snap.id];
-        if (!ans || ans.selectedIndex === null) unanswered += 1;
-        else if (ans.selectedIndex === snap.correctOptionIndex) correct += 1;
-        else incorrect += 1;
-      }
-
       const attempts = correct + incorrect;
       const correctPct = attempts > 0 ? Math.round((correct / attempts) * 100) : 0;
       const incorrectPct = attempts > 0 ? Math.round((incorrect / attempts) * 100) : 0;
@@ -4000,7 +3329,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
 
   router.post('/telegram/sync-updates', async (_req, res) => {
     const transport = await ensureTelegramUpdateTransport({
-      onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
       onMembershipUpdate: (memEvt) => {
         broadcast('community:updated', memEvt);
         broadcast('course:updated', memEvt);
@@ -4030,7 +3358,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     await store.saveNow();
     const transport = await ensureTelegramUpdateTransport({
-      onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
       onMembershipUpdate: (memEvt) => {
         broadcast('community:updated', memEvt);
         broadcast('course:updated', memEvt);
@@ -4227,10 +3554,16 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid scheduled post.' });
       return;
     }
-    const cleanText = parsed.data.messageText.trim();
+    const cleanText = sanitizeTelegramHtml(parsed.data.messageText || '');
     const cleanImage = (parsed.data.imageUrl || '').trim();
     if (!cleanText && !cleanImage) {
       res.status(400).json({ error: 'Please provide a message or attach an image.' });
+      return;
+    }
+    if (cleanImage && getTelegramPlainTextLength(cleanText) > TELEGRAM_HTML_MAX_CAPTION) {
+      res.status(400).json({
+        error: `Photo captions support up to ${TELEGRAM_HTML_MAX_CAPTION} characters (currently ${getTelegramPlainTextLength(cleanText)}). Shorten the caption or remove the image.`,
+      });
       return;
     }
     if (cleanImage && !isSafeThumbnailUrl(cleanImage)) {
@@ -4284,11 +3617,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(404).json({ error: 'Scheduled post not found.' });
       return;
     }
+    const safePostText = sanitizeTelegramHtml(post.messageText || '');
     const result = post.imageUrl
-      ? await sendTelegramPhoto(post.chatId, post.imageUrl, post.messageText || undefined, {
+      ? await sendTelegramPhoto(post.chatId, post.imageUrl, safePostText || undefined, {
           protectContent: post.protectContent,
         })
-      : await sendTelegramMessageWithId(post.chatId, post.messageText, undefined, {
+      : await sendTelegramMessageWithId(post.chatId, safePostText, undefined, {
           protectContent: post.protectContent,
         }).then((r) => ({ ok: r.sent, messageId: r.messageId, detail: r.detail }));
     if (result.ok) {
@@ -4360,19 +3694,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     res.json({ ok: true });
-  });
-
-  // ============================================================
-  // GLOBAL LIVE MCQ LOCK MONITOR & EMERGENCY RECOVERY
-  // ============================================================
-  router.get('/live-quiz/lock', async (_req, res) => {
-    const lock = await getGlobalLiveLock();
-    res.json({ lock });
-  });
-
-  router.post('/live-quiz/lock/release', async (req, res) => {
-    const result = await liveQuizRunner.forceReleaseGlobalLock(actor(req), broadcast);
-    res.json(result);
   });
 
   // ============================================================

@@ -69,9 +69,6 @@ const TeacherDashboardView = lazy(() =>
 const TeacherCoursesView = lazy(() =>
   import('./components/teacher/TeacherCoursesView').then((m) => ({ default: m.TeacherCoursesView })),
 );
-const TeacherLiveQuizzesView = lazy(() =>
-  import('./components/teacher/TeacherLiveQuizzesView').then((m) => ({ default: m.TeacherLiveQuizzesView })),
-);
 const TeacherAnnouncementsView = lazy(() =>
   import('./components/teacher/TeacherAnnouncementsView').then((m) => ({ default: m.TeacherAnnouncementsView })),
 );
@@ -100,7 +97,7 @@ const DEFAULT_BRAND: PublicBrandInfo = {
   logoUrlDark: '',
   brandColor: '#F5A623',
   themeMode: 'dark',
-  brandTagline: 'Competitive Exam Prep & Live Quiz Platform',
+  brandTagline: 'Competitive Exam Prep Platform',
   botUsername: '',
   supportContact: DEFAULT_BUSINESS_IDENTITY.supportEmail,
   businessIdentity: DEFAULT_BUSINESS_IDENTITY,
@@ -335,7 +332,7 @@ export default function App() {
           logoUrlDark: info.logoUrlDark ?? '',
           brandColor: !isLegacyDefaultColor && /^#[0-9a-f]{6}$/i.test(info.brandColor || '') ? info.brandColor : '#F5A623',
           themeMode: info.themeMode && info.themeMode !== 'system' ? info.themeMode : 'dark',
-          brandTagline: info.brandTagline || 'Competitive Exam Prep & Live Quiz Platform',
+          brandTagline: info.brandTagline || 'Competitive Exam Prep Platform',
           botUsername: info.botUsername || '',
           supportBotUrl: info.supportBotUrl || '',
           supportContact: info.supportContact || resolvedIdentity.supportEmail,
@@ -545,18 +542,6 @@ export default function App() {
     }
   };
 
-  const handleOpenLiveQuizzes = useCallback(
-    (opts?: { courseId?: string; examId?: string; scheduleNew?: boolean }) => {
-      setCommunityRoute({
-        courseId: opts?.courseId,
-        examId: opts?.examId,
-        scheduleNew: opts?.scheduleNew,
-        subPage: 'quizzes',
-      });
-      navigateAdminSection('communities');
-    },
-    [navigateAdminSection],
-  );
 
   const handleConsumeCommunityRoute = useCallback(() => {
     setCommunityRoute(null);
@@ -661,9 +646,7 @@ export default function App() {
                     ? 'admin_dashboard'
                     : teacherSection === 'courses'
                       ? 'admin_courses'
-                      : teacherSection === 'exams'
-                        ? 'admin_groups'
-                        : 'admin_list'
+                      : 'admin_list'
                 }
                 message="Loading workspace..."
               />
@@ -671,7 +654,7 @@ export default function App() {
           >
             {teacherSection === 'dashboard' && (
               <TeacherDashboardView
-                refreshSignal={signals.courses + signals.exams + signals.announcements}
+                refreshSignal={signals.courses + signals.announcements}
                 onNavigate={navigateTeacherSection}
                 onOpenCourse={(courseId) => {
                   setTeacherCourseTarget(courseId);
@@ -686,9 +669,6 @@ export default function App() {
                 onHeaderChange={setTeacherHeaderOverride}
                 refreshSignal={signals.courses + signals.announcements}
               />
-            )}
-            {teacherSection === 'exams' && (
-              <TeacherLiveQuizzesView refreshSignal={signals.exams} />
             )}
             {teacherSection === 'announcements' && (
               <TeacherAnnouncementsView refreshSignal={signals.announcements} />
@@ -765,7 +745,6 @@ export default function App() {
           {section === 'dashboard' && (
             <DashboardView
               onNavigate={navigateAdminSection}
-              onOpenLiveQuizzes={handleOpenLiveQuizzes}
               refreshSignal={signals.dashboard}
             />
           )}
@@ -787,7 +766,7 @@ export default function App() {
           )}
           {section === 'communities' && (
             <CommunitiesView
-              refreshSignal={signals.communities + signals.exams}
+              refreshSignal={signals.communities}
               onHeaderChange={setHeaderOverride}
               initialRoute={communityRoute}
               onConsumeInitialRoute={handleConsumeCommunityRoute}

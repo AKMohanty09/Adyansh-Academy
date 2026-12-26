@@ -15,7 +15,6 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
-  Timer,
   Trash2,
   Unlock,
   UserCheck,
@@ -29,7 +28,13 @@ import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
 import { DateTimePicker } from '../DateTimePickers';
-import { GroupLiveQuizzesPage } from './GroupLiveQuizzesPage';
+import { TelegramHtmlPreview, TelegramHtmlToolbar } from './TelegramHtmlToolbar';
+import {
+  TELEGRAM_DESCRIPTION_MAX,
+  TELEGRAM_HTML_MAX_CAPTION,
+  getTelegramPlainTextLength,
+  htmlToTelegramPlainText,
+} from '../../utils/telegramHtml';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type {
   Course,
@@ -51,14 +56,6 @@ interface RosterEntry {
   latestInviteExpiresAt?: string;
 }
 
-interface LiveExamRef {
-  id: string;
-  title: string;
-  status: string;
-  scheduledStartAt: string;
-  durationMinutes: number;
-}
-
 interface EnrichedCommunity extends TelegramCommunity {
   courseName: string;
   enrolledCount: number;
@@ -75,7 +72,6 @@ interface EnrichedCommunity extends TelegramCommunity {
   }>;
   roster: RosterEntry[];
   inviteLinks: TelegramInviteLink[];
-  liveExams: LiveExamRef[];
   scheduledPosts: ScheduledGroupMessage[];
   addBotUrl: string;
 }
@@ -92,7 +88,7 @@ interface CommunitiesResponse {
   globalAddBotUrl: string;
 }
 
-type GroupSubPage = 'hub' | 'controls' | 'messages' | 'members' | 'quizzes';
+type GroupSubPage = 'hub' | 'controls' | 'messages' | 'members';
 
 const EXPIRY_OPTIONS = [
   { value: 1, label: '1 hour' },
@@ -125,13 +121,11 @@ const PERMISSION_LABELS: Array<{ key: keyof TelegramBotPermissions; label: strin
   { key: 'canRestrictMembers', label: 'Guard & Remove Members' },
   { key: 'canDeleteMessages', label: 'Delete Messages' },
   { key: 'canPinMessages', label: 'Pin Announcements' },
-  { key: 'canManageChat', label: 'Manage Group & Quizzes' },
+  { key: 'canManageChat', label: 'Manage Group' },
 ];
 
 export interface CommunitiesRouteTarget {
   courseId?: string;
-  examId?: string;
-  scheduleNew?: boolean;
   subPage?: GroupSubPage;
 }
 
@@ -152,7 +146,6 @@ export function CommunitiesView({
   const [botConfigured, setBotConfigured] = useState(false);
   const [botUsername, setBotUsername] = useState('');
   const [loading, setLoading] = useState(true);
-  const [quizInitialAction, setQuizInitialAction] = useState<{ examId?: string; scheduleNew?: boolean } | null>(null);
   const onHeaderChangeRef = useRef(onHeaderChange);
   onHeaderChangeRef.current = onHeaderChange;
   const onConsumeInitialRouteRef = useRef(onConsumeInitialRoute);
@@ -166,7 +159,7 @@ export function CommunitiesView({
     groupName: '',
     description: '',
     photoUrl: '',
-    welcomeMessage: 'Welcome to the official course group! Live quizzes, schedules, and announcements will be posted right here.',
+    welcomeMessage: 'Welcome to the official course group! Schedules, notes, and announcements will be posted right here.',
     telegramGroupId: '',
     strictEnrollmentGuard: true,
     chatLocked: false,
@@ -209,9 +202,15 @@ export function CommunitiesView({
   const [msgPin, setMsgPin] = useState(false);
   const [msgScheduleAt, setMsgScheduleAt] = useState(toDefaultLocalDatetime);
   const [msgSending, setMsgSending] = useState(false);
+  const [msgPreviewOpen, setMsgPreviewOpen] = useState(false);
+  const [welcomePreviewOpen, setWelcomePreviewOpen] = useState(false);
+  const msgTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const welcomeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Invite settings
   const [inviteHours, setInviteHours] = useState<number>(24);
+  const [singleUseInvite, setSingleUseInvite] = useState<boolean>(false);
+  const [refreshingInviteId, setRefreshingInviteId] = useState('');
 
   const load = async () => {
     const [comRes, curRes] = await Promise.all([
@@ -272,10 +271,6 @@ export function CommunitiesView({
     openSubPage('hub');
   }, [openSubPage]);
 
-  const handleConsumeQuizAction = useCallback(() => {
-    setQuizInitialAction(null);
-  }, []);
-
   const openGroupHub = (id: string) => {
     setActiveId(id);
     setSubPage('hub');
@@ -285,7 +280,6 @@ export function CommunitiesView({
   useEffect(() => {
     if (!initialRoute || loading) return;
     if (communities.length === 0) {
-      toast.info('Set up a course Telegram group first to manage live quizzes.');
       onConsumeInitialRouteRef.current?.();
       return;
     }
@@ -294,10 +288,7 @@ export function CommunitiesView({
       communities[0];
     if (target) {
       setActiveId(target.id);
-      setSubPage(initialRoute.subPage || 'quizzes');
-      if (initialRoute.examId || initialRoute.scheduleNew) {
-        setQuizInitialAction({ examId: initialRoute.examId, scheduleNew: initialRoute.scheduleNew });
-      }
+      setSubPage(initialRoute.subPage || 'hub');
     }
     onConsumeInitialRouteRef.current?.();
   }, [initialRoute, loading, communities]);
@@ -306,10 +297,6 @@ export function CommunitiesView({
     const updateHeader = onHeaderChangeRef.current;
     if (!updateHeader) return;
     if (activeGroup) {
-      if (subPage === 'quizzes') {
-        // GroupLiveQuizzesPage manages header dynamically across list / schedule / studio pages
-        return;
-      }
       const groupTitle = activeGroup.groupName || 'Manage Group';
       if (subPage === 'hub') {
         updateHeader({
@@ -427,12 +414,13 @@ export function CommunitiesView({
         category: isMessage ? 'group_message' : 'group_photo',
         maxWidth: isMessage ? 1024 : 512,
         maxHeight: isMessage ? 1024 : 512,
-        quality: 0.82,
+        quality: 0.85,
+        outputMime: isMessage ? undefined : 'image/jpeg',
       });
       if (target === 'setup') setSetupForm((p) => ({ ...p, photoUrl: uploaded.url }));
       else if (target === 'edit') setEditForm((p) => ({ ...p, photoUrl: uploaded.url, removePhoto: false }));
       else setMsgImage(uploaded.url);
-      toast.success(isMessage ? 'Image saved to database & attached.' : 'Group photo saved to database — save to apply on Telegram.');
+      toast.success(isMessage ? 'Image saved & attached.' : 'Group icon uploaded — click "Save & Push to Telegram" to apply on Telegram.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to upload image to database.');
     }
@@ -509,17 +497,44 @@ export function CommunitiesView({
   const syncGroup = async (id: string) => {
     setSyncingId(id);
     try {
-      const res = await adminApi.post<{ community: TelegramCommunity }>(`/api/admin/communities/${id}/sync`, {});
+      const res = await adminApi.post<{
+        community: TelegramCommunity;
+        applied?: string[];
+        warnings?: string[];
+      }>(`/api/admin/communities/${id}/sync`, { pushPhoto: true });
+      const appliedNote = res.applied && res.applied.length > 0 ? ` · Synced: ${res.applied.join(', ')}` : '';
       toast.success(
         res.community.botIsAdmin
-          ? `Verified! Bot is admin · ${res.community.memberCount ?? 0} total members.`
+          ? `Verified! Bot is admin · ${res.community.memberCount ?? 0} total members${appliedNote}.`
           : 'Bot reached group, but needs Admin permissions.',
       );
+      if (res.warnings && res.warnings.length > 0) {
+        toast.warning(res.warnings.join(' · '));
+      }
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Sync failed.');
     } finally {
       setSyncingId('');
+    }
+  };
+
+  const refreshPrimaryInvite = async (id: string) => {
+    setRefreshingInviteId(id);
+    try {
+      const res = await adminApi.post<{ ok: boolean; inviteUrl: string; community: TelegramCommunity }>(
+        `/api/admin/communities/${id}/refresh-invite`,
+        {},
+      );
+      toast.success('Fresh Telegram group join link generated.');
+      if (res.inviteUrl) {
+        setEditForm((p) => ({ ...p, inviteUrl: res.inviteUrl }));
+      }
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not refresh group join link.');
+    } finally {
+      setRefreshingInviteId('');
     }
   };
 
@@ -576,6 +591,11 @@ export function CommunitiesView({
     if (!activeGroup) return;
     if (!msgText.trim() && !msgImage.trim()) {
       toast.error('Enter a message or attach an image.');
+      return;
+    }
+    const plainLen = getTelegramPlainTextLength(msgText);
+    if (msgImage.trim() && plainLen > TELEGRAM_HTML_MAX_CAPTION) {
+      toast.error(`Photo captions support up to ${TELEGRAM_HTML_MAX_CAPTION} characters (currently ${plainLen}).`);
       return;
     }
     setMsgSending(true);
@@ -657,14 +677,15 @@ export function CommunitiesView({
   const sendTempInvite = async (studentId: string) => {
     if (!activeGroup) return;
     try {
+      const memberLimit = singleUseInvite ? 1 : 0;
       const res = await adminApi.post<{ link: TelegramInviteLink; sentToTelegram: boolean; warning?: string }>(
         `/api/admin/communities/${activeGroup.id}/invite`,
-        { studentId, expiresHours: inviteHours, memberLimit: 1 },
+        { studentId, expiresHours: inviteHours, memberLimit },
       );
       toast.success(
         res.sentToTelegram
-          ? `Temporary ${inviteHours}h single-use link sent via Telegram DM.`
-          : `Temporary link generated: ${res.link.inviteUrl}`,
+          ? `Join link (${inviteHours}h${singleUseInvite ? ', single-use' : ', reusable'}) sent via Telegram DM.`
+          : `Join link ready: ${res.link.inviteUrl}`,
       );
       if (res.warning) toast.warning(res.warning);
       await load();
@@ -681,7 +702,7 @@ export function CommunitiesView({
         `/api/admin/communities/${activeGroup.id}/invite-all-enrolled`,
         { expiresHours: inviteHours },
       );
-      toast.success(`Sent ${res.sentCount} of ${res.targeted} temporary join link(s).`);
+      toast.success(`Sent ${res.sentCount} of ${res.targeted} group join link(s).`);
       if (res.failedCount > 0) toast.warning(`${res.failedCount} invite(s) could not be delivered.`);
       await load();
     } catch (err) {
@@ -705,8 +726,15 @@ export function CommunitiesView({
   const removeMember = async (studentId: string) => {
     if (!activeGroup) return;
     try {
-      await adminApi.post(`/api/admin/communities/${activeGroup.id}/remove-member`, { studentId });
-      toast.success('Member removed from the Telegram group.');
+      const res = await adminApi.post<{ ok: boolean; warning?: string }>(
+        `/api/admin/communities/${activeGroup.id}/remove-member`,
+        { studentId },
+      );
+      if (res.warning) {
+        toast.warning(res.warning);
+      } else {
+        toast.success('Member removed from the Telegram group.');
+      }
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not remove member.');
@@ -841,7 +869,7 @@ export function CommunitiesView({
               maxLength={255}
               value={setupForm.description}
               onChange={(e) => setSetupForm((p) => ({ ...p, description: e.target.value }))}
-              placeholder="Official discussion, announcements & live quiz group for enrolled students."
+              placeholder="Official discussion, schedules, and announcements group for enrolled students."
               className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
             />
           </div>
@@ -956,18 +984,11 @@ export function CommunitiesView({
       {
         id: 'members',
         title: 'Members & Invites',
-        description: 'Verify enrolled students, issue single-use temp links & manage access',
+        description: 'Verify enrolled students, copy group join link & send reusable invites',
         meta: `${activeGroup.verifiedMemberCount}/${activeGroup.enrolledCount} joined${
           activeGroup.pendingJoinCount > 0 ? ` · ${activeGroup.pendingJoinCount} pending` : ''
         }`,
         icon: Users,
-      },
-      {
-        id: 'quizzes',
-        title: 'Live Quizzes',
-        description: 'View course quizzes and launch timed live polls inside the group',
-        meta: `${activeGroup.liveExams.length} ${activeGroup.liveExams.length === 1 ? 'quiz' : 'quizzes'} linked`,
-        icon: Timer,
       },
     ];
 
@@ -1053,6 +1074,51 @@ export function CommunitiesView({
                   <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5">Scheduled</p>
                 </div>
               </div>
+
+              {/* Primary Group Join Link Bar */}
+              {activeGroup.telegramGroupId && (
+                <div className="pt-3 border-t border-slate-100 dark:border-outline-variant/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                      Primary Group Join Link
+                    </p>
+                    <p className="text-xs font-medium text-slate-800 dark:text-on-surface truncate mt-0.5 tabular-nums">
+                      {activeGroup.inviteUrl || 'Not generated yet — click Refresh Link'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {activeGroup.inviteUrl && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => copyText('primary-hub', activeGroup.inviteUrl!)}
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] border border-slate-300 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high text-xs font-semibold cursor-pointer"
+                        >
+                          {copiedKey === 'primary-hub' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          Copy
+                        </button>
+                        <a
+                          href={activeGroup.inviteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] border border-[var(--brand-border)] text-[var(--brand-text)] hover:bg-[var(--brand-soft)] text-xs font-semibold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Open
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      disabled={refreshingInviteId === activeGroup.id}
+                      onClick={() => refreshPrimaryInvite(activeGroup.id)}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingInviteId === activeGroup.id ? 'animate-spin' : ''}`} />
+                      {refreshingInviteId === activeGroup.id ? 'Refreshing...' : 'Refresh Link'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
 
             {!isConnected && (
@@ -1244,26 +1310,59 @@ export function CommunitiesView({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold">Group Description</label>
-                  <span className="text-[11px] tabular-nums text-slate-500">{editForm.description.length}/255</span>
+                  <span
+                    className={`text-[11px] tabular-nums ${
+                      htmlToTelegramPlainText(editForm.description).length > TELEGRAM_DESCRIPTION_MAX
+                        ? 'text-red-600 dark:text-red-400 font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {htmlToTelegramPlainText(editForm.description).length}/{TELEGRAM_DESCRIPTION_MAX} plain chars
+                  </span>
                 </div>
                 <textarea
                   rows={3}
-                  maxLength={255}
+                  maxLength={1000}
                   value={editForm.description}
                   onChange={(e) => setEditForm((p) => ({ ...p, description: e.target.value }))}
+                  placeholder="Official Telegram group description (plain text only — Telegram does not render HTML in bios)."
                   className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                 />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-outline">
+                  Telegram group bios support plain text only (max 255 characters). Any pasted HTML tags are automatically converted to clean text on save.
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold mb-1.5">Pinned Welcome Message</label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold">Pinned Welcome Message</label>
+                  <span className="text-[11px] tabular-nums text-slate-500">
+                    {getTelegramPlainTextLength(editForm.welcomeMessage)}/3500
+                  </span>
+                </div>
+                <TelegramHtmlToolbar
+                  value={editForm.welcomeMessage}
+                  onChange={(next) => setEditForm((p) => ({ ...p, welcomeMessage: next }))}
+                  textareaRef={welcomeTextareaRef}
+                  previewOpen={welcomePreviewOpen}
+                  onTogglePreview={() => setWelcomePreviewOpen((o) => !o)}
+                  compact
+                />
                 <textarea
+                  ref={welcomeTextareaRef}
                   rows={3}
-                  maxLength={1500}
+                  maxLength={3500}
                   value={editForm.welcomeMessage}
                   onChange={(e) => setEditForm((p) => ({ ...p, welcomeMessage: e.target.value }))}
+                  placeholder="Supports Telegram HTML formatting (<b>bold</b>, <i>italic</i>, <a href='...'>links</a>, quotes, code)."
                   className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                 />
+                {welcomePreviewOpen && (
+                  <TelegramHtmlPreview
+                    html={editForm.welcomeMessage}
+                    emptyText="Write a welcome message to see how it will appear in Telegram."
+                  />
+                )}
               </div>
 
               <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-outline-variant/60">
@@ -1355,13 +1454,43 @@ export function CommunitiesView({
                 </div>
               </div>
 
-              <textarea
-                rows={5}
-                value={msgText}
-                onChange={(e) => setMsgText(e.target.value)}
-                placeholder="Write a text message or image caption (supports basic HTML like <b>bold</b>)..."
-                className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
-              />
+              <div className="space-y-2">
+                <TelegramHtmlToolbar
+                  value={msgText}
+                  onChange={setMsgText}
+                  textareaRef={msgTextareaRef}
+                  previewOpen={msgPreviewOpen}
+                  onTogglePreview={() => setMsgPreviewOpen((o) => !o)}
+                />
+                <textarea
+                  ref={msgTextareaRef}
+                  rows={5}
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="Write a message or photo caption (supports Telegram HTML: <b>, <i>, <u>, <s>, <code>, <pre>, <blockquote>, <tg-spoiler>, <a>)..."
+                  className="w-full p-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                />
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-500 dark:text-outline">
+                    {msgImage ? 'Photo caption limit: 1024 plain chars' : 'HTML tags auto-sanitized & balanced before sending'}
+                  </span>
+                  <span
+                    className={`tabular-nums font-medium ${
+                      msgImage && getTelegramPlainTextLength(msgText) > TELEGRAM_HTML_MAX_CAPTION
+                        ? 'text-red-600 dark:text-red-400 font-semibold'
+                        : 'text-slate-500 dark:text-outline'
+                    }`}
+                  >
+                    {getTelegramPlainTextLength(msgText)}/{msgImage ? TELEGRAM_HTML_MAX_CAPTION : 3500}
+                  </span>
+                </div>
+                {msgPreviewOpen && (
+                  <TelegramHtmlPreview
+                    html={msgText}
+                    emptyText="Write a message to preview how Telegram will render your HTML."
+                  />
+                )}
+              </div>
 
               {msgImage && (
                 <div className="relative inline-block">
@@ -1496,20 +1625,76 @@ export function CommunitiesView({
           </div>
         )}
 
-        {/* PAGE 3: Members & Temporary Invites */}
+        {/* PAGE 3: Members & Invites */}
         {subPage === 'members' && (
           <div className="space-y-5">
+            {/* Primary Stable Group Join Link */}
+            {activeGroup.telegramGroupId && (
+              <div className="p-4 rounded-[16px] border border-[var(--brand-border)] bg-[var(--brand-soft)]/50 dark:bg-surface-container flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900 dark:text-on-surface">
+                    Primary Reusable Group Join Link
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-on-surface-variant truncate mt-0.5 tabular-nums">
+                    {activeGroup.inviteUrl || 'No active link yet. Click Refresh Link to generate a fresh Telegram invite.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {activeGroup.inviteUrl && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => copyText('primary-members', activeGroup.inviteUrl!)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-xs font-semibold hover:bg-slate-50 dark:hover:bg-surface-high cursor-pointer"
+                      >
+                        {copiedKey === 'primary-members' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                        Copy Link
+                      </button>
+                      <a
+                        href={activeGroup.inviteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[var(--brand-border)] bg-white dark:bg-surface-lowest text-[var(--brand-text)] text-xs font-semibold hover:bg-[var(--brand-soft)]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Open
+                      </a>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={refreshingInviteId === activeGroup.id}
+                    onClick={() => refreshPrimaryInvite(activeGroup.id)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingInviteId === activeGroup.id ? 'animate-spin' : ''}`} />
+                    {refreshingInviteId === activeGroup.id ? 'Refreshing...' : 'Refresh Link'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container">
-              <div className="flex items-center gap-2.5 text-xs">
-                <span className="font-semibold whitespace-nowrap">Link Expiry:</span>
-                <CustomSelect
-                  size="sm"
-                  value={String(inviteHours)}
-                  onChange={(val) => setInviteHours(Number(val))}
-                  options={EXPIRY_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
-                  ariaLabel="Temporary invite link expiry"
-                  className="w-36"
-                />
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold whitespace-nowrap">Link Expiry:</span>
+                  <CustomSelect
+                    size="sm"
+                    value={String(inviteHours)}
+                    onChange={(val) => setInviteHours(Number(val))}
+                    options={EXPIRY_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
+                    ariaLabel="Invite link expiry"
+                    className="w-36"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-on-surface-variant cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={singleUseInvite}
+                    onChange={(e) => setSingleUseInvite(e.target.checked)}
+                    className="rounded border-slate-300 dark:border-outline-variant accent-[var(--brand-primary)]"
+                  />
+                  Single-use link
+                </label>
               </div>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <button
@@ -1587,7 +1772,7 @@ export function CommunitiesView({
                             onClick={() => sendTempInvite(row.studentId)}
                             className="inline-flex items-center gap-1 h-8 px-3 rounded-[9px] border border-[var(--brand-border)] text-[var(--brand-text)] font-semibold hover:bg-[var(--brand-soft)] disabled:opacity-50 cursor-pointer"
                           >
-                            <Link2 className="w-3.5 h-3.5" /> Send Temp Link
+                            <Link2 className="w-3.5 h-3.5" /> Send Join Link
                           </button>
                         )}
                       </div>
@@ -1597,11 +1782,11 @@ export function CommunitiesView({
               )}
             </div>
 
-            {/* Active Temporary Invite Links */}
+            {/* Active Invite Links */}
             {activeGroup.inviteLinks.length > 0 && (
               <div className="space-y-2.5">
                 <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Recent Temporary Single-Use Links
+                  Recent Issued Join Links
                 </h4>
                 <div className="divide-y divide-slate-100 dark:divide-outline-variant/60 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container">
                   {activeGroup.inviteLinks.slice(0, 10).map((link) => (
@@ -1611,7 +1796,7 @@ export function CommunitiesView({
                           {link.inviteUrl}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          Limit {link.memberLimit || '∞'} · Expires {new Date(link.expiresAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
+                          {link.memberLimit ? `Limit ${link.memberLimit}` : 'Reusable'} · Expires {new Date(link.expiresAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
                         </p>
                       </div>
                       {!link.isRevoked && (
@@ -1639,21 +1824,6 @@ export function CommunitiesView({
               </div>
             )}
           </div>
-        )}
-
-        {/* PAGE 4: Live Quizzes (Full nested pages: List -> Schedule -> Studio) */}
-        {subPage === 'quizzes' && (
-          <GroupLiveQuizzesPage
-            courseId={activeGroup.courseId}
-            courseName={activeGroup.courseName}
-            groupName={activeGroup.groupName}
-            hasLinkedGroup={isConnected}
-            refreshSignal={refreshSignal}
-            onBackToGroupHub={handleBackToHub}
-            onHeaderChange={onHeaderChange}
-            initialAction={quizInitialAction}
-            onConsumeInitialAction={handleConsumeQuizAction}
-          />
         )}
 
         {/* Disconnect Confirmation */}

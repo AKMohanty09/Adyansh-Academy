@@ -12,7 +12,6 @@ import {
   FileCheck2,
   Layers,
   MessageSquare,
-  Radio,
   Search,
   ShieldBan,
   ShieldCheck,
@@ -466,7 +465,6 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
             const activeCourses = st.enrollments.filter((e) => e.status === 'active').length;
             const totalEnrolled = st.enrollments.length;
             const cbtCount = st.cbtCount ?? 0;
-            const liveCount = st.liveExamCount ?? st.examCount ?? 0;
             const groupsCount = st.activeGroupsCount ?? 0;
             const isBlocked = st.status === 'blocked';
 
@@ -516,9 +514,9 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-slate-500 dark:text-outline">CBT / Live</p>
+                    <p className="text-[11px] text-slate-500 dark:text-outline">CBT Tests</p>
                     <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
-                      {cbtCount} CBT · {liveCount} Live
+                      {cbtCount} attempt{cbtCount === 1 ? '' : 's'}
                     </p>
                   </div>
                   <div>
@@ -789,13 +787,13 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
 
                   {courseProfiles.length === 0 ? (
                     <div className="p-6 rounded-[14px] border border-dashed border-slate-200 dark:border-outline-variant text-center text-xs text-slate-500 dark:text-outline">
-                      Not enrolled in any course yet. Course groups, CBT tests, and live exams appear here once enrolled.
+                      Not enrolled in any course yet. Course groups and CBT practice tests appear here once enrolled.
                     </div>
                   ) : (
                     <div className="space-y-3">
                       {courseProfiles.map((cp) => {
                         const isExpanded = Boolean(expandedCourses[cp.courseId]);
-                        const totalTests = cp.cbtAttempts.length + cp.liveExams.length;
+                        const totalTests = cp.cbtAttempts.length;
 
                         return (
                           <div
@@ -848,7 +846,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
 
                                 <p className="text-xs text-slate-600 dark:text-on-surface-variant mt-1.5 tabular-nums">
                                   {cp.group ? `${cp.group.groupName} (${cp.group.status})` : 'No group'} ·{' '}
-                                  {cp.cbtAttempts.length} CBT · {cp.liveExams.length} Live
+                                  {cp.cbtAttempts.length} CBT
                                 </p>
                               </button>
 
@@ -884,10 +882,10 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                               </div>
                             </div>
 
-                            {/* Collapsible Body: Telegram Group, CBT Exams, Live Exams & Full Test List */}
+                            {/* Collapsible Body: Telegram Group & CBT Practice Tests */}
                             {isExpanded && (
                               <div className="px-4 pb-4 pt-3 border-t border-slate-100 dark:border-outline-variant/70 space-y-3 bg-slate-50/50 dark:bg-surface-high/30">
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                                   <div className="flex items-start gap-2">
                                     <MessageSquare className="w-3.5 h-3.5 text-slate-400 dark:text-outline mt-0.5 shrink-0" />
                                     <div className="min-w-0">
@@ -907,21 +905,11 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                       </p>
                                     </div>
                                   </div>
-
-                                  <div className="flex items-start gap-2">
-                                    <Radio className="w-3.5 h-3.5 text-sky-500 mt-0.5 shrink-0" />
-                                    <div className="min-w-0">
-                                      <p className="text-[11px] text-slate-500 dark:text-outline">Live Exams Given</p>
-                                      <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
-                                        {cp.liveExams.length} exam{cp.liveExams.length === 1 ? '' : 's'}
-                                      </p>
-                                    </div>
-                                  </div>
                                 </div>
 
                                 {totalTests === 0 ? (
                                   <p className="pt-2.5 border-t border-slate-100 dark:border-outline-variant/70 text-xs text-slate-500 dark:text-outline">
-                                    No CBT tests or live exams attempted in this course yet.
+                                    No CBT practice tests attempted in this course yet.
                                   </p>
                                 ) : (
                                   <div className="pt-2.5 border-t border-slate-100 dark:border-outline-variant/70 max-h-64 overflow-y-auto space-y-1.5 pr-1 text-xs">
@@ -934,18 +922,6 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                           {pa.result
                                             ? `${pa.result.finalScore}/${pa.result.maxMarks} (${pa.result.percentage}%)`
                                             : pa.status}
-                                        </span>
-                                      </div>
-                                    ))}
-                                    {cp.liveExams.map((es) => (
-                                      <div key={es.id} className="flex items-center justify-between gap-3">
-                                        <span className="truncate text-slate-600 dark:text-on-surface-variant">
-                                          Live · {es.examTitle}
-                                        </span>
-                                        <span className="font-medium tabular-nums text-slate-900 dark:text-on-surface shrink-0">
-                                          {es.result
-                                            ? `${es.result.finalScore}/${es.result.maxMarks} (${es.result.percentage}%)`
-                                            : es.state}
                                         </span>
                                       </div>
                                     ))}

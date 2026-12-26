@@ -58,7 +58,7 @@ export function LegalPageView({
     terms: 'Terms of service governing platform access, course validity, digital content, and user conduct.',
     privacy: 'How student account information and payment verification details are collected, used, and protected.',
     refund: 'Strict non-refundable digital educational services policy, order finality, and failed-payment bank reconciliation.',
-    shipping: 'Delivery terms for digital courses, practice tests, live quizzes, and learning resources.',
+    shipping: 'Delivery terms for digital courses, practice tests, Telegram study groups, and learning resources.',
   };
 
   return (
@@ -149,7 +149,7 @@ export function LegalPageView({
                 About {brand.platformName}
               </h2>
               <p className="text-sm sm:text-[15px] leading-relaxed">
-                <strong>{brand.platformName}</strong> is an online learning platform focused on competitive examination preparation, structured digital courses, chapter-wise MCQ practice tests, live quiz sessions, and downloadable digital performance resources.
+                <strong>{brand.platformName}</strong> is an online learning platform focused on competitive examination preparation, structured digital courses, chapter-wise MCQ practice tests, Telegram study groups, and downloadable digital performance resources.
               </p>
             </section>
 
@@ -181,10 +181,10 @@ export function LegalPageView({
                 <div className="p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-2">
                   <div className="flex items-center gap-2 font-display font-bold text-slate-900 dark:text-on-surface text-sm">
                     <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
-                    <span>Digital Courses &amp; Live Quizzes</span>
+                    <span>Digital Courses &amp; Practice Tests</span>
                   </div>
                   <p className="text-xs sm:text-sm leading-relaxed">
-                    Interactive live quiz sessions, rank leaderboards, and dedicated Telegram study communities for enrolled learners.
+                    Chapter-wise MCQ practice tests, rank leaderboards, and dedicated Telegram study groups for enrolled learners.
                   </p>
                 </div>
 
@@ -411,7 +411,7 @@ export function LegalPageView({
                 1. Business Ownership
               </h2>
               <p>
-                <strong>{brand.platformName}</strong> is operated by <strong>{identity.ownerName}</strong> as an <strong>Individual</strong> online education business providing digital courses, competitive examination preparation, MCQ practice tests, live quizzes, and educational resources. It is not a Private Limited Company, LLP, or registered corporate entity.
+                <strong>{brand.platformName}</strong> is operated by <strong>{identity.ownerName}</strong> as an <strong>Individual</strong> online education business providing digital courses, competitive examination preparation, MCQ practice tests, and educational resources. It is not a Private Limited Company, LLP, or registered corporate entity.
               </p>
             </section>
 
@@ -466,7 +466,7 @@ export function LegalPageView({
                 5. Intellectual Property &amp; Acceptable Use
               </h2>
               <p>
-                All course materials, MCQ question banks, explanations, PDFs, live quiz content, and platform branding belong to {brand.platformName} ({identity.ownerName}). Unauthorized sharing, screen-recording, copying, resale, or redistribution of course content or Telegram invite links is prohibited and may lead to suspension or revocation of access without any refund.
+                All course materials, MCQ question banks, explanations, PDFs, and platform branding belong to {brand.platformName} ({identity.ownerName}). Unauthorized sharing, screen-recording, copying, resale, or redistribution of course content or Telegram invite links is prohibited and may lead to suspension or revocation of access without any refund.
               </p>
             </section>
 

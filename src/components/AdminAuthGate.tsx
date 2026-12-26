@@ -211,10 +211,10 @@ export function AdminAuthGate({
 
               <div className="space-y-2">
                 <h1 className="font-display text-2xl sm:text-[27px] font-extrabold leading-[1.18] tracking-tight text-white text-balance">
-                  {brand.brandTagline || 'Competitive Exam Prep & Live Quiz Platform'}
+                  {brand.brandTagline || 'Competitive Exam Prep Platform'}
                 </h1>
                 <p className="text-[13px] text-[#B9C8D7] leading-relaxed">
-                  Synchronized operations hub for curriculum publishing, live quiz telemetry, and student access control.
+                  Synchronized operations hub for curriculum publishing, Telegram study groups, and student access control.
                 </p>
               </div>
 

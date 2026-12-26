@@ -24,6 +24,8 @@ import { createRateLimiter } from './server/rateLimit.ts';
 import { backgroundQueue } from './server/jobQueue.ts';
 import { razorpayCircuitBreaker, telegramCircuitBreaker } from './server/resilience.ts';
 import { getImageFromDatabase, isValidMediaId } from './server/mediaStore.ts';
+import { loginLockout } from './server/loginLockout.ts';
+import { fetchSafeRemoteImage } from './server/urlSafety.ts';
 import {
   DEFAULT_ADMIN_AVATAR_URL,
   buildAdminSessionCookie,
@@ -47,6 +49,7 @@ import {
 } from './server/telegram.ts';
 import { normalizeTelegramSupportUrl, startGroupMessageScheduler } from './server/groupScheduler.ts';
 import { startAnnouncementScheduler } from './server/announcementScheduler.ts';
+import { sanitizeTelegramHtml } from './src/utils/telegramHtml.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
 import { createTeacherAuthRouter, createTeacherRouter } from './server/routes/teacher.ts';
@@ -175,6 +178,8 @@ async function bootstrap() {
   app.use('/api/auth/admin/login', authRateLimit);
   app.use('/api/auth/admin/setup', authRateLimit);
   app.use('/api/auth/teacher/login', authRateLimit);
+  app.use('/api/auth/teacher/change-password', authRateLimit);
+  app.use('/api/admin/profile/password', authRateLimit);
   app.use('/api/student/checkout', paymentRateLimit);
 
   // ---- Admin Authentication (First-run claim + env override + HttpOnly cookie session) ----
@@ -253,6 +258,18 @@ async function bootstrap() {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Email and password are required.' });
       return;
     }
+    const lockoutKeys = [
+      `admin:email:${parsed.data.email.toLowerCase()}`,
+      `admin:ip:${req.ip || req.socket.remoteAddress || 'unknown'}`,
+    ];
+    const lockCheck = loginLockout.check(lockoutKeys);
+    if (lockCheck.locked) {
+      res.setHeader('Retry-After', String(lockCheck.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many failed login attempts. Try again in ${Math.max(1, Math.ceil(lockCheck.retryAfterSeconds / 60))} minute(s).`,
+      });
+      return;
+    }
     const db = store.read();
     const envPass = process.env.ADMIN_PASSCODE?.trim() || '';
     const identity = validateAdminLoginCredentials({
@@ -263,9 +280,18 @@ async function bootstrap() {
       storedAdmin: db.admin,
     });
     if (!identity) {
+      const failStatus = loginLockout.recordFailure(lockoutKeys);
+      if (failStatus.locked) {
+        res.setHeader('Retry-After', String(failStatus.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Account temporarily locked due to too many failed attempts. Try again in 15 minutes.',
+        });
+        return;
+      }
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
+    loginLockout.reset(lockoutKeys);
     // Transparently upgrade legacy scrypt admin password hash to Argon2id on successful login
     if (!envPass && db.admin && needsPasswordRehash(db.admin.passwordHash)) {
       db.admin.passwordHash = hashPassword(parsed.data.password);
@@ -383,23 +409,24 @@ async function bootstrap() {
     }
     const tgAvatar = await fetchTelegramUserAvatar(student.telegramId);
     if (tgAvatar) {
-      res.setHeader('Content-Type', tgAvatar.contentType);
+      const safeCt = tgAvatar.contentType?.toLowerCase().startsWith('image/')
+        ? tgAvatar.contentType
+        : 'image/jpeg';
+      res.setHeader('Content-Type', safeCt);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.send(tgAvatar.buffer);
       return;
     }
     if (student.avatarUrl && student.avatarUrl.startsWith('https://') && !student.avatarUrl.includes('/bot')) {
-      try {
-        const upstream = await fetch(student.avatarUrl);
-        if (upstream.ok) {
-          const buf = Buffer.from(await upstream.arrayBuffer());
-          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
-          res.setHeader('Cache-Control', 'private, max-age=300');
-          res.send(buf);
-          return;
-        }
-      } catch {
-        // Fallback to monogram SVG below
+      const fetched = await fetchSafeRemoteImage(student.avatarUrl, { maxBytes: 3 * 1024 * 1024, timeoutMs: 5000 });
+      if (fetched.ok) {
+        res.setHeader('Content-Type', fetched.contentType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(fetched.buffer);
+        return;
       }
     }
     const initials = student.name
@@ -411,6 +438,8 @@ async function bootstrap() {
     const safeInitials = initials.replace(/[<>&"]/g, '');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient></defs><rect width="128" height="128" rx="64" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Karla,Plus Jakarta Sans,system-ui,sans-serif" font-size="44" font-weight="700" fill="#ffffff">${safeInitials}</text></svg>`;
     res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=120');
     res.send(svg);
   });
@@ -537,6 +566,7 @@ async function bootstrap() {
     res.setHeader('Content-Length', String(record.buffer.length));
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('ETag', etag);
     res.end(record.buffer);
@@ -596,7 +626,12 @@ async function bootstrap() {
   // ---- Real Telegram Bot Webhook ----
   app.post('/api/telegram/webhook', async (req, res) => {
     const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-    if (expectedSecret) {
+    if (!expectedSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        res.status(503).json({ error: 'Telegram webhook secret is not configured.' });
+        return;
+      }
+    } else {
       const provided = req.headers['x-telegram-bot-api-secret-token'];
       if (typeof provided !== 'string' || !constantTimeEquals(provided, expectedSecret)) {
         res.status(401).json({ error: 'Invalid webhook secret token.' });
@@ -610,9 +645,6 @@ async function bootstrap() {
     await handleTelegramWebhookUpdate(
       req.body || {},
       origin,
-      (evt) => {
-        broadcast('exam:session_update', evt);
-      },
       (memEvt) => {
         broadcast('community:updated', memEvt);
         broadcast('course:updated', memEvt);
@@ -900,8 +932,6 @@ async function bootstrap() {
           broadcast('sync:all', { reason: 'database_reconnect' });
         } else if (p.startsWith('/support')) {
           broadcast('support:updated', { path: p });
-        } else if (p.startsWith('/exams')) {
-          broadcast('exam:session_update', { path: p });
         }
       } else {
         if (p.startsWith('/payments') || p.startsWith('/checkout')) {
@@ -962,7 +992,6 @@ async function bootstrap() {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`ExamSphere server listening on http://localhost:${PORT}`);
     void ensureTelegramUpdateTransport({
-      onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
       onMembershipUpdate: (memEvt) => {
         broadcast('community:updated', memEvt);
         broadcast('course:updated', memEvt);
@@ -973,8 +1002,9 @@ async function bootstrap() {
     startGroupMessageScheduler({
       listMessages: () => store.read().scheduledGroupMessages || [],
       sendMessage: async (chatId, text, imageUrl, options) => {
+        const safeText = sanitizeTelegramHtml(text || '');
         if (imageUrl && imageUrl.trim()) {
-          const photoRes = await sendTelegramPhoto(chatId, imageUrl, text, {
+          const photoRes = await sendTelegramPhoto(chatId, imageUrl, safeText || undefined, {
             protectContent: options?.protectContent,
           });
           if (photoRes.ok && options?.pinMessage && photoRes.messageId) {
@@ -982,7 +1012,7 @@ async function bootstrap() {
           }
           return { ok: photoRes.ok, detail: photoRes.detail };
         }
-        const sent = await sendTelegramMessageWithId(chatId, text, undefined, {
+        const sent = await sendTelegramMessageWithId(chatId, safeText, undefined, {
           protectContent: options?.protectContent,
         });
         if (sent.sent && options?.pinMessage && sent.messageId) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { store, uid } from './store.ts';
 import { emitRealtimeEvent } from './realtime.ts';
 import { extractMediaIdFromUrl, getImageFromDatabase } from './mediaStore.ts';
+import { fetchSafeRemoteImage } from './urlSafety.ts';
 import {
   buildMainMenuKeyboard,
   buildSubmenuKeyboard,
@@ -22,6 +23,11 @@ import {
 import { normalizeTelegramSupportUrl } from './groupScheduler.ts';
 import { calendarDaysLeft } from '../src/utils/expiry.ts';
 import { shouldAutoRejectUnenrolledJoiner } from '../src/utils/telegramGroup.ts';
+import {
+  TELEGRAM_DESCRIPTION_MAX,
+  htmlToTelegramPlainText,
+  sanitizeTelegramHtml,
+} from '../src/utils/telegramHtml.ts';
 import type { TelegramBotPermissions, TelegramCommunity } from '../src/shared/types.ts';
 
 export { escapeTelegramHtml, isPrivateDevPreviewUrl, isPublicMiniAppUrl };
@@ -192,12 +198,13 @@ export async function sendTelegramPhoto(
   if (!trimmed) {
     return { ok: false, detail: 'Photo URL or image data is empty.' };
   }
+  const safeCaption = caption ? sanitizeTelegramHtml(caption) : '';
   const uploadMultipartPhoto = async (bytes: Buffer, mimeType: string, filename: string) => {
     const form = new FormData();
     form.append('chat_id', String(chatId));
     form.append('photo', new Blob([new Uint8Array(bytes)], { type: mimeType }), filename);
-    if (caption) {
-      form.append('caption', caption);
+    if (safeCaption) {
+      form.append('caption', safeCaption);
       form.append('parse_mode', 'HTML');
     }
     if (options?.protectContent) {
@@ -242,7 +249,7 @@ export async function sendTelegramPhoto(
             photo: trimmed,
             ...(options?.protectContent ? { protect_content: true } : {}),
             ...(options?.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
-            ...(caption ? { caption, parse_mode: 'HTML' } : {}),
+            ...(safeCaption ? { caption: safeCaption, parse_mode: 'HTML' } : {}),
           }),
         });
         if (isRemoteHttp && !res.ok) {
@@ -595,10 +602,11 @@ export async function setTelegramChatDescription(
   const token = getBotToken();
   if (!token) return { ok: false, detail: 'TELEGRAM_BOT_TOKEN is not configured.' };
   try {
+    const plainDescription = htmlToTelegramPlainText(description, TELEGRAM_DESCRIPTION_MAX);
     const res = await fetch(`https://api.telegram.org/bot${token}/setChatDescription`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, description: description.trim().slice(0, 255) }),
+      body: JSON.stringify({ chat_id: chatId, description: plainDescription }),
     });
     const data = (await res.json()) as { ok: boolean; description?: string };
     return data.ok ? { ok: true } : { ok: false, detail: data.description || 'Failed to update group description.' };
@@ -632,15 +640,13 @@ export async function setTelegramChatPhoto(
       mimeType = stored.mimeType;
       ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
     } else if (/^https:\/\//i.test(trimmed)) {
-      const imgRes = await fetch(trimmed);
-      if (!imgRes.ok) return { ok: false, detail: 'Could not download group image URL.' };
-      const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
-      if (!ct.startsWith('image/')) return { ok: false, detail: 'Image URL did not return an image file.' };
-      const arr = await imgRes.arrayBuffer();
-      if (arr.byteLength > 5 * 1024 * 1024) return { ok: false, detail: 'Group image must be smaller than 5 MB.' };
-      bytes = Buffer.from(arr);
-      if (ct.includes('png')) { mimeType = 'image/png'; ext = 'png'; }
-      else if (ct.includes('webp')) { mimeType = 'image/webp'; ext = 'webp'; }
+      const fetched = await fetchSafeRemoteImage(trimmed, { maxBytes: 5 * 1024 * 1024, timeoutMs: 8000 });
+      if (!fetched.ok) return { ok: false, detail: fetched.reason };
+      bytes = fetched.buffer;
+      mimeType = fetched.contentType;
+      if (mimeType === 'image/png') ext = 'png';
+      else if (mimeType === 'image/webp') ext = 'webp';
+      else ext = 'jpg';
     } else {
       return { ok: false, detail: 'Group photo must be an https:// URL or uploaded image.' };
     }
@@ -762,14 +768,21 @@ export async function applyTelegramCommunityConfig(
   if (permRes.ok) applied.push(comm.chatLocked ? 'chat_locked' : 'chat_unlocked');
   else if (permRes.detail && !/not modified/i.test(permRes.detail)) warnings.push(`Permissions: ${permRes.detail}`);
 
-  if (info.inviteLink && !comm.inviteUrl) {
+  if (info.inviteLink && isValidTelegramInviteUrl(info.inviteLink)) {
     comm.inviteUrl = info.inviteLink;
+  } else if (!isValidTelegramInviteUrl(comm.inviteUrl)) {
+    const exported = await exportTelegramChatInviteLink(chatId);
+    if (exported.ok && exported.inviteUrl) {
+      comm.inviteUrl = exported.inviteUrl;
+      applied.push('invite_link');
+    }
   }
 
   if (options?.sendWelcome && comm.welcomeMessage?.trim()) {
+    const safeWelcome = sanitizeTelegramHtml(comm.welcomeMessage.trim());
     const welcomeRes = await sendTelegramMessageWithId(
       chatId,
-      escapeTelegramHtml(comm.welcomeMessage.trim()),
+      safeWelcome,
       undefined,
       { protectContent: comm.protectContent },
     );
@@ -861,68 +874,6 @@ export async function fetchTelegramUserAvatar(
   }
 }
 
-export async function sendTelegramQuizPoll(params: {
-  chatId: string | number;
-  question: string;
-  options: [string, string, string, string];
-  correctOptionIndex: number;
-  explanation?: string;
-  openPeriodSeconds?: number;
-  revealAnswer?: boolean;
-}): Promise<{
-  ok: boolean;
-  pollId?: string;
-  messageId?: number;
-  detail?: string;
-}> {
-  const token = getBotToken();
-  if (!token) {
-    return { ok: false, detail: 'TELEGRAM_BOT_TOKEN is not configured.' };
-  }
-  const safeQuestion = params.question.trim().slice(0, 300);
-  const safeOptions = params.options.map((o) => ({ text: (o || '—').trim().slice(0, 100) }));
-  const safeExplanation = (params.explanation || '').trim().slice(0, 200);
-  const openPeriod = Math.min(600, Math.max(5, Math.round(params.openPeriodSeconds ?? 30)));
-  const reveal = Boolean(params.revealAnswer);
-
-  try {
-    const bodyPayload: Record<string, unknown> = {
-      chat_id: params.chatId,
-      question: safeQuestion,
-      options: safeOptions,
-      type: reveal ? 'quiz' : 'regular',
-      allows_multiple_answers: false,
-      is_anonymous: false,
-      open_period: openPeriod,
-    };
-    if (reveal) {
-      bodyPayload.correct_option_id = params.correctOptionIndex;
-      if (safeExplanation) bodyPayload.explanation = safeExplanation;
-    }
-
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendPoll`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyPayload),
-    });
-    const data = (await res.json()) as {
-      ok: boolean;
-      description?: string;
-      result?: { message_id?: number; poll?: { id?: string } };
-    };
-    if (!data.ok || !data.result?.poll?.id) {
-      return { ok: false, detail: data.description || 'Telegram sendPoll failed.' };
-    }
-    return {
-      ok: true,
-      pollId: data.result.poll.id,
-      messageId: data.result.message_id,
-    };
-  } catch (err) {
-    return { ok: false, detail: err instanceof Error ? err.message : 'Network error calling sendPoll.' };
-  }
-}
-
 export async function sendTelegramDocument(params: {
   chatId: string | number;
   buffer: Buffer;
@@ -975,11 +926,44 @@ export function isValidTelegramInviteUrl(url?: string | null): url is string {
   return true;
 }
 
+export async function exportTelegramChatInviteLink(
+  telegramGroupId: string,
+): Promise<{ ok: boolean; inviteUrl?: string; error?: string }> {
+  const token = getBotToken();
+  const chatId = telegramGroupId.trim();
+  if (!token) {
+    return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not configured on the server.' };
+  }
+  if (!chatId) {
+    return { ok: false, error: 'Telegram Group ID is missing for this course.' };
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/exportChatInviteLink`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId }),
+    });
+    const data = (await res.json()) as { ok: boolean; description?: string; result?: string };
+    if (data.ok && typeof data.result === 'string' && isValidTelegramInviteUrl(data.result)) {
+      return { ok: true, inviteUrl: data.result.trim() };
+    }
+    return {
+      ok: false,
+      error: data.description || 'Telegram could not generate a primary group invite link. Verify the bot has "Invite Users via Link" permission.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error calling Telegram exportChatInviteLink.',
+    };
+  }
+}
+
 export async function createSingleUseInviteLink(
   telegramGroupId: string,
   expiresAtUnix: number,
   memberName: string,
-  memberLimit = 1,
+  memberLimit?: number | null,
 ): Promise<{ ok: boolean; inviteUrl?: string; live: boolean; error?: string }> {
   const token = getBotToken();
   const chatId = telegramGroupId.trim();
@@ -991,15 +975,18 @@ export async function createSingleUseInviteLink(
   }
   try {
     const safeExpire = Math.max(Math.floor(Date.now() / 1000) + 300, Math.floor(expiresAtUnix));
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      name: `Course - ${memberName}`.slice(0, 32),
+      expire_date: safeExpire,
+    };
+    if (typeof memberLimit === 'number' && memberLimit > 0) {
+      payload.member_limit = Math.max(1, Math.min(99999, Math.round(memberLimit)));
+    }
     const res = await fetch(`https://api.telegram.org/bot${token}/createChatInviteLink`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        name: `Course - ${memberName}`.slice(0, 32),
-        expire_date: safeExpire,
-        member_limit: Math.max(1, Math.min(99999, Math.round(memberLimit))),
-      }),
+      body: JSON.stringify(payload),
     });
     const data = (await res.json()) as { ok: boolean; description?: string; result?: { invite_link?: string } };
     if (data.ok && data.result?.invite_link) {
@@ -1035,23 +1022,32 @@ export async function revokeInviteLink(telegramGroupId: string, inviteUrl: strin
   }
 }
 
-export async function removeGroupMember(telegramGroupId: string, telegramUserId: string): Promise<boolean> {
+export async function removeGroupMember(
+  telegramGroupId: string,
+  telegramUserId: string,
+): Promise<{ ok: boolean; detail?: string }> {
   const token = getBotToken();
-  if (!token) return false;
+  if (!token) return { ok: false, detail: 'TELEGRAM_BOT_TOKEN is not configured.' };
+  const numericUserId = Number(telegramUserId);
+  if (!Number.isFinite(numericUserId) || numericUserId <= 0) {
+    return { ok: false, detail: 'Invalid Telegram user ID.' };
+  }
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/banChatMember`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: telegramGroupId,
-        user_id: Number(telegramUserId),
+        user_id: numericUserId,
         until_date: Math.floor(Date.now() / 1000) + 60,
       }),
     });
-    const data = (await res.json()) as { ok: boolean };
-    return data.ok;
-  } catch {
-    return false;
+    const data = (await res.json()) as { ok: boolean; description?: string };
+    return data.ok
+      ? { ok: true }
+      : { ok: false, detail: data.description || 'Telegram refused to remove member.' };
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : 'Network error calling banChatMember.' };
   }
 }
 
@@ -1331,7 +1327,7 @@ async function syncJoinedCommunityMember(params: {
     );
     await sendTelegramMessage(
       student.telegramId,
-      `<b>Enrollment Required</b>\n<b>${escapeTelegramHtml(comm.groupName)}</b> is strictly for enrolled students${course ? ` of <b>${escapeTelegramHtml(course.name)}</b>` : ''}.\n${removed ? 'You were removed automatically.' : 'Please enroll to receive an official join link.'} Enroll via the bot menu to get instant access.`,
+      `<b>Enrollment Required</b>\n<b>${escapeTelegramHtml(comm.groupName)}</b> is strictly for enrolled students${course ? ` of <b>${escapeTelegramHtml(course.name)}</b>` : ''}.\n${removed.ok ? 'You were removed automatically.' : 'Please enroll to receive an official join link.'} Enroll via the bot menu to get instant access.`,
     );
     await store.saveNow();
     params.onMembershipUpdate?.({
@@ -1425,7 +1421,6 @@ async function syncLeftCommunityMember(params: {
 export async function handleTelegramWebhookUpdate(
   update: Record<string, unknown>,
   requestOrigin?: string,
-  onQuizAnswer?: (payload: { examinationId: string; liveExamSessionId?: string; studentId: string; telegramPollId: string }) => void,
   onMembershipUpdate?: (payload: { communityId: string; studentId: string; courseId: string; status: string }) => void,
 ): Promise<void> {
   const db = store.read();
@@ -1565,74 +1560,6 @@ export async function handleTelegramWebhookUpdate(
         user: chatMemberUpdate.new_chat_member.user,
         onMembershipUpdate,
       });
-    }
-    return;
-  }
-
-  // Handle native Telegram Quiz Poll answers from course groups
-  const pollAnswer = update.poll_answer as
-    | {
-        poll_id?: string;
-        user?: { id: number; first_name?: string; last_name?: string; username?: string };
-        option_ids?: number[];
-      }
-    | undefined;
-
-  if (pollAnswer?.poll_id && pollAnswer.user && Array.isArray(pollAnswer.option_ids) && pollAnswer.option_ids.length > 0) {
-    recordPollAnswerReceived();
-    const poll = db.telegramQuizPolls.find((p) => p.telegramPollId === pollAnswer.poll_id);
-    if (poll) {
-      const exam = db.examinations.find((e) => e.id === poll.examinationId);
-      const session = poll.liveExamSessionId
-        ? (db.liveExamSessions || []).find((s) => s.id === poll.liveExamSessionId)
-        : null;
-
-      // Validate session isolation: if bound to a session, group must match and session must be live/paused
-      // OR answer must arrive within the 120-second late-delivery grace window after poll closesAt.
-      const groupMatches = !session || session.telegramGroupId === poll.telegramGroupId;
-      const withinGraceWindow = poll.closesAt
-        ? Date.now() <= new Date(poll.closesAt).getTime() + 120_000
-        : true;
-      const sessionAccepting = !session || session.status === 'live' || session.status === 'paused' || withinGraceWindow;
-
-      if (exam && groupMatches && sessionAccepting) {
-        const student = upsertStudentFromTelegram(pollAnswer.user);
-        const selectedIdx = Number(pollAnswer.option_ids[0]);
-        const isCorrect = selectedIdx === poll.correctOptionIndex;
-        const existing = db.telegramQuizAnswers.find(
-          (a) =>
-            a.telegramPollId === poll.telegramPollId &&
-            a.studentId === student.id &&
-            (a.liveExamSessionId || undefined) === (poll.liveExamSessionId || undefined),
-        );
-        if (!existing) {
-          db.telegramQuizAnswers.push({
-            id: uid('qans'),
-            examinationId: poll.examinationId,
-            liveExamSessionId: poll.liveExamSessionId,
-            telegramPollId: poll.telegramPollId,
-            studentId: student.id,
-            telegramUserId: String(pollAnswer.user.id),
-            selectedOptionIndex: selectedIdx,
-            isCorrect,
-            answeredAt: new Date().toISOString(),
-          });
-          const saved = await store.saveNow();
-          if (!saved.ok) {
-            console.error('[Supabase poll_answer save failed]', {
-              pollId: poll.telegramPollId,
-              studentId: student.id,
-              error: saved.error,
-            });
-          }
-          onQuizAnswer?.({
-            examinationId: poll.examinationId,
-            liveExamSessionId: poll.liveExamSessionId,
-            studentId: student.id,
-            telegramPollId: poll.telegramPollId,
-          });
-        }
-      }
     }
     return;
   }
@@ -1920,7 +1847,7 @@ export async function registerTelegramWebhook(
       body: JSON.stringify({
         url: webhookUrl,
         ...(secretToken ? { secret_token: secretToken } : {}),
-        allowed_updates: ['message', 'callback_query', 'poll_answer', 'chat_member', 'my_chat_member'],
+        allowed_updates: ['message', 'callback_query', 'chat_member', 'my_chat_member'],
       }),
     });
     const webhookData = (await webhookRes.json()) as { ok: boolean; description?: string };
@@ -2047,33 +1974,24 @@ export async function getBotStatus(requestOrigin?: string): Promise<{
 }
 
 // ---- Resilient Telegram Update Transport (Public Webhook OR Built-in getUpdates Long Polling) ----
-const ALLOWED_BOT_UPDATES = ['message', 'callback_query', 'poll_answer', 'chat_member', 'my_chat_member'] as const;
+const ALLOWED_BOT_UPDATES = ['message', 'callback_query', 'chat_member', 'my_chat_member'] as const;
 
 export interface TelegramTransportStatus {
   mode: 'webhook' | 'polling' | 'idle' | 'error';
   detail: string;
-  pollAnswersReceived: number;
   lastUpdateAt?: string;
-  lastPollAnswerAt?: string;
   lastError?: string;
 }
 
 const transportState: TelegramTransportStatus = {
   mode: 'idle',
   detail: 'Not started yet.',
-  pollAnswersReceived: 0,
 };
 
 let pollerAbort: AbortController | null = null;
 let pollerRunning = false;
 let pollerOffset = 0;
-let savedQuizCb: ((payload: { examinationId: string; liveExamSessionId?: string; studentId: string; telegramPollId: string }) => void) | undefined;
 let savedMemCb: ((payload: { communityId: string; studentId: string; courseId: string; status: string }) => void) | undefined;
-
-function recordPollAnswerReceived() {
-  transportState.pollAnswersReceived += 1;
-  transportState.lastPollAnswerAt = new Date().toISOString();
-}
 
 export function markTelegramWebhookHit() {
   transportState.lastUpdateAt = new Date().toISOString();
@@ -2164,7 +2082,7 @@ async function runTelegramPollingLoop(ac: AbortController): Promise<void> {
         }
         transportState.lastUpdateAt = new Date().toISOString();
         try {
-          await handleTelegramWebhookUpdate(upd, undefined, savedQuizCb, savedMemCb);
+          await handleTelegramWebhookUpdate(upd, undefined, savedMemCb);
         } catch (err) {
           console.error('[Telegram poller update error]', err);
         }
@@ -2179,11 +2097,9 @@ async function runTelegramPollingLoop(ac: AbortController): Promise<void> {
 }
 
 export async function ensureTelegramUpdateTransport(options?: {
-  onQuizAnswer?: (payload: { examinationId: string; liveExamSessionId?: string; studentId: string; telegramPollId: string }) => void;
   onMembershipUpdate?: (payload: { communityId: string; studentId: string; courseId: string; status: string }) => void;
   preferPolling?: boolean;
 }): Promise<TelegramTransportStatus> {
-  if (options?.onQuizAnswer) savedQuizCb = options.onQuizAnswer;
   if (options?.onMembershipUpdate) savedMemCb = options.onMembershipUpdate;
 
   const token = getBotToken();
@@ -2205,7 +2121,6 @@ export async function ensureTelegramUpdateTransport(options?: {
     const needsRegister =
       !info.ok ||
       info.url !== expectedUrl ||
-      !info.allowedUpdates?.includes('poll_answer') ||
       Boolean(info.lastErrorMessage);
 
     if (needsRegister) {
@@ -2213,14 +2128,14 @@ export async function ensureTelegramUpdateTransport(options?: {
       if (reg.ok) {
         stopTelegramPoller();
         transportState.mode = 'webhook';
-        transportState.detail = `Webhook active at ${expectedUrl} (including poll_answer).`;
+        transportState.detail = `Webhook active at ${expectedUrl}.`;
         transportState.lastError = undefined;
         return getTelegramTransportStatus();
       }
     } else {
       stopTelegramPoller();
       transportState.mode = 'webhook';
-      transportState.detail = `Webhook active at ${expectedUrl} (including poll_answer).`;
+      transportState.detail = `Webhook active at ${expectedUrl}.`;
       transportState.lastError = undefined;
       return getTelegramTransportStatus();
     }
@@ -2251,7 +2166,7 @@ export async function ensureTelegramUpdateTransport(options?: {
     const ac = new AbortController();
     pollerAbort = ac;
     transportState.mode = 'polling';
-    transportState.detail = `Live bot polling active (${reachability.reason || 'collecting poll_answer & group updates directly'}).`;
+    transportState.detail = `Live bot polling active (${reachability.reason || 'syncing group messages & membership updates directly'}).`;
     transportState.lastError = undefined;
     void runTelegramPollingLoop(ac);
   }

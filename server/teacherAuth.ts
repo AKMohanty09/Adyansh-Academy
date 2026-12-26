@@ -189,13 +189,3 @@ export function verifyTeacherOwnsQuestion(
   const set = verifyTeacherOwnsMcqSet(teacherId, q.mcqSetId);
   return { ok: set.ok, mcqSetId: q.mcqSetId, courseId: set.courseId };
 }
-
-export function verifyTeacherOwnsExam(
-  teacherId: string,
-  examId: string,
-): { ok: boolean; courseId?: string } {
-  const db = store.read();
-  const exam = db.examinations.find((e) => e.id === examId);
-  if (!exam) return { ok: false };
-  return { ok: verifyTeacherOwnsCourse(teacherId, exam.courseId), courseId: exam.courseId };
-}

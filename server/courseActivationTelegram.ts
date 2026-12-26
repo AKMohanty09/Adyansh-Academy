@@ -104,28 +104,31 @@ export async function dispatchCourseActivationTelegram(
   let inviteMutated = false;
 
   if (!inviteUrl && comm) {
-    const inv = await createSingleUseInviteLink(
-      comm.telegramGroupId,
-      Math.floor(Date.now() / 1000) + 7 * 86_400,
-      student.name,
-    );
-    if (inv.ok && inv.inviteUrl) {
-      inviteUrl = inv.inviteUrl;
-      db.inviteLinks.unshift({
-        id: uid('inv'),
-        communityId: comm.id,
-        studentId: student.id,
-        inviteUrl: inv.inviteUrl,
-        memberLimit: 1,
-        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
-        isRevoked: false,
-        createdAt: new Date().toISOString(),
-      });
-      inviteMutated = true;
-    } else {
-      inviteWarning = inv.error || 'Telegram could not create a single-use invite link.';
-      if (isValidTelegramInviteUrl(comm.inviteUrl)) {
-        inviteUrl = comm.inviteUrl.trim();
+    if (isValidTelegramInviteUrl(comm.inviteUrl)) {
+      inviteUrl = comm.inviteUrl.trim();
+    } else if (comm.telegramGroupId?.trim()) {
+      const expireUnix = Math.floor(Date.now() / 1000) + 30 * 86_400;
+      const inv = await createSingleUseInviteLink(
+        comm.telegramGroupId,
+        expireUnix,
+        student.name,
+        null,
+      );
+      if (inv.ok && inv.inviteUrl) {
+        inviteUrl = inv.inviteUrl;
+        db.inviteLinks.unshift({
+          id: uid('inv'),
+          communityId: comm.id,
+          studentId: student.id,
+          inviteUrl: inv.inviteUrl,
+          memberLimit: 0,
+          expiresAt: new Date(expireUnix * 1000).toISOString(),
+          isRevoked: false,
+          createdAt: new Date().toISOString(),
+        });
+        inviteMutated = true;
+      } else {
+        inviteWarning = inv.error || 'Telegram could not create a group invite link.';
       }
     }
 

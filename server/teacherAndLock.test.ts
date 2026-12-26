@@ -8,12 +8,6 @@ import {
 } from './security.ts';
 import { sanitizeSvgIcon } from './svgSanitizer.ts';
 import {
-  GLOBAL_LIVE_QUIZ_CONFLICT_MESSAGE,
-  tryAcquireGlobalLiveLock,
-  releaseGlobalLiveLock,
-  resetLocalGlobalLiveLockForTest,
-} from './liveQuizLock.ts';
-import {
   verifyTeacherOwnsCourse,
   verifyTeacherOwnsSubject,
   verifyTeacherOwnsChapter,
@@ -85,69 +79,6 @@ test('sanitizeSvgIcon rejects XSS/XXE payloads and allows clean vector SVG', () 
   assert.equal(validRes.ok, true);
   if (validRes.ok) {
     assert.ok(validRes.sanitizedSvg.includes('url(#g1)'));
-  }
-});
-
-test('global live MCQ lock enforces single active session and exact conflict message', async () => {
-  resetLocalGlobalLiveLockForTest();
-  try {
-    const first = await tryAcquireGlobalLiveLock({
-      examId: 'exam-a',
-      examTitle: 'Live Test A',
-      sessionId: 'sess-a',
-      courseId: 'course-1',
-      courseName: 'Course 1',
-      ownerRole: 'admin',
-      ownerId: 'admin-1',
-      ownerName: 'Admin',
-    });
-    assert.equal(first.ok, true);
-
-    // Concurrent second acquisition by a teacher must fail with 409 and exact message
-    const second = await tryAcquireGlobalLiveLock({
-      examId: 'exam-b',
-      examTitle: 'Live Test B',
-      sessionId: 'sess-b',
-      courseId: 'course-2',
-      courseName: 'Course 2',
-      ownerRole: 'teacher',
-      ownerId: 'teacher-1',
-      ownerName: 'Teacher 1',
-    });
-    assert.equal(second.ok, false);
-    if (!second.ok) {
-      assert.equal(second.status, 409);
-      assert.equal(
-        second.error,
-        'Another live MCQ session is currently active. Please wait until the ongoing session has been completed.',
-      );
-      assert.equal(second.error, GLOBAL_LIVE_QUIZ_CONFLICT_MESSAGE);
-    }
-
-    // Wrong session cannot release lock without force
-    const wrongRelease = await releaseGlobalLiveLock({ sessionId: 'sess-other', force: false });
-    assert.equal(wrongRelease.ok, false);
-    assert.equal(wrongRelease.lock.isLocked, true);
-
-    // Matching session releases cleanly
-    const goodRelease = await releaseGlobalLiveLock({ sessionId: 'sess-a' });
-    assert.equal(goodRelease.ok, true);
-    assert.equal(goodRelease.lock.isLocked, false);
-
-    // Now teacher can acquire
-    const third = await tryAcquireGlobalLiveLock({
-      examId: 'exam-b',
-      examTitle: 'Live Test B',
-      sessionId: 'sess-b',
-      courseId: 'course-2',
-      courseName: 'Course 2',
-      ownerRole: 'teacher',
-      ownerId: 'teacher-1',
-      ownerName: 'Teacher 1',
-    });
-    assert.equal(third.ok, true);
-  } finally {
-    resetLocalGlobalLiveLockForTest();
   }
 });
 

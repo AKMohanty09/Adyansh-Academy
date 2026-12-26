@@ -885,7 +885,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
         {/* Table / List Body */}
         {loading && items.length === 0 ? (
           <div className="p-5">
-            <AppPreloader variant="admin_list" fullScreen={false} message="Loading announcements..." />
+            <AppPreloader variant="admin_announcements" fullScreen={false} message="Loading announcements..." />
           </div>
         ) : items.length === 0 ? (
           <div className="px-6 py-14 text-center space-y-2">
@@ -1697,7 +1697,7 @@ export function SettingsView({
     .replace(/\/miniapp$/i, '');
   const webhookUrl = `${effectiveBaseUrl}/api/telegram/webhook`;
   const miniAppUrl = `${effectiveBaseUrl}/miniapp`;
-  const curlSnippet = `curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" -H "Content-Type: application/json" -d '{"url":"${webhookUrl}","secret_token":"<TELEGRAM_WEBHOOK_SECRET>","allowed_updates":["message","callback_query","poll_answer","chat_member","my_chat_member"]}'`;
+  const curlSnippet = `curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" -H "Content-Type: application/json" -d '{"url":"${webhookUrl}","secret_token":"<TELEGRAM_WEBHOOK_SECRET>","allowed_updates":["message","callback_query","chat_member","my_chat_member"]}'`;
 
   const registerWebhook = async () => {
     setRegisteringWebhook(true);
@@ -1939,7 +1939,7 @@ export function SettingsView({
             <h3 className="font-display text-sm font-semibold">Brand Identity &amp; Complete App Theme</h3>
           </div>
           <p className="text-xs text-slate-500">
-            Your App Name, Light &amp; Dark Logos, Brand Color, and Default Theme apply across the Admin Console, Student Mini App, Telegram Bot messages, Live Quiz Scorecards (PDF), and Enrollment Receipts (PDF).
+            Your App Name, Light &amp; Dark Logos, Brand Color, and Default Theme apply across the Admin Console, Student Mini App, Telegram Bot messages, and Enrollment Receipts (PDF).
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2133,7 +2133,7 @@ export function SettingsView({
                   maxLength={120}
                   value={settings.brandTagline || ''}
                   onChange={(e) => setSettings({ ...settings, brandTagline: e.target.value })}
-                  placeholder="Official Learning & Live Exam Portal"
+                  placeholder="Official Learning & Practice Portal"
                   className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                 />
               </div>

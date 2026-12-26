@@ -7,7 +7,6 @@ import {
   Megaphone,
   Menu,
   Moon,
-  Radio,
   Sun,
   UserCircle,
   X,
@@ -26,7 +25,6 @@ export const TEACHER_NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'courses', label: 'Assigned Courses', icon: BookOpen },
-  { id: 'exams', label: 'Live MCQ Sessions', icon: Radio },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
   { id: 'profile', label: 'My Profile', icon: UserCircle },
 ];
@@ -142,7 +140,7 @@ export function TeacherLayout({
                   ['--tint-border-light' as string]: avatarColors.borderLight,
                   ['--tint-border-dark' as string]: avatarColors.borderDark,
                 }}
-                className="theme-tint-surface w-9 h-9 rounded-full overflow-hidden border shrink-0 flex items-center justify-center"
+                className="theme-tint-surface w-9 aspect-[375/485] rounded-[8px] overflow-hidden border shrink-0 flex items-center justify-center"
               >
                 {teacher.avatarUrl ? (
                   <img src={teacher.avatarUrl} alt={teacher.fullName} className="w-full h-full object-cover object-top" />
