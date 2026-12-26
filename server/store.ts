@@ -33,6 +33,7 @@ import type {
 } from '../src/shared/types.ts';
 import {
   detectSupabaseKeyRole,
+  fetchSupabaseTableCounts,
   isSupabaseConfigured,
   loadDatabaseFromSupabase,
   supabaseSyncer,
@@ -308,6 +309,82 @@ class PlatformStore {
     return this.getStorageStatus();
   }
 
+  async forceSyncSupabase(): Promise<{
+    ok: boolean;
+    error?: string;
+    tableErrors: Record<string, string>;
+    database: ReturnType<PlatformStore['getStorageStatus']>;
+  }> {
+    if (this.mode !== 'supabase') {
+      return {
+        ok: false,
+        error: this.connectionDetail || 'Supabase is not currently connected.',
+        tableErrors: { _client: this.connectionDetail || 'Supabase is not connected.' },
+        database: this.getStorageStatus(),
+      };
+    }
+    const res = await supabaseSyncer.forceFullPush(this.db);
+    return {
+      ...res,
+      database: this.getStorageStatus(),
+    };
+  }
+
+  async getDatabaseDiagnostics(): Promise<{
+    database: ReturnType<PlatformStore['getStorageStatus']>;
+    tables: Array<{
+      table: string;
+      inMemory: number;
+      inSupabase: number | null;
+      syncError?: string;
+      readError?: string;
+      inSync: boolean;
+    }>;
+  }> {
+    const db = this.db;
+    const memoryCounts: Record<string, number> = {
+      admins: db.admin ? 1 : 0,
+      students: db.students.length,
+      courses: db.courses.length,
+      course_enrollments: db.enrollments.length,
+      subjects: db.subjects.length,
+      chapters: db.chapters.length,
+      mcq_sets: db.mcqSets.length,
+      questions: db.questions.length,
+      examinations: db.examinations.length,
+      examination_question_snapshots: db.examinations.reduce((n, e) => n + e.snapshotQuestions.length, 0),
+      examination_sessions: db.examSessions.length,
+      examination_results: db.examSessions.filter((s) => Boolean(s.result)).length,
+      live_exam_sessions: (db.liveExamSessions || []).length,
+      telegram_quiz_polls: (db.telegramQuizPolls || []).length,
+      telegram_quiz_answers: (db.telegramQuizAnswers || []).length,
+      coupons: (db.coupons || []).length,
+      payment_orders: db.payments.length,
+      payment_verification_logs: db.payments.reduce((n, p) => n + (p.logs?.length || 0), 0),
+      telegram_communities: db.communities.length,
+      announcements: db.announcements.length,
+      support_tickets: db.supportTickets.length,
+      notifications: db.notifications.length,
+      admin_audit_logs: db.auditLogs.length,
+      platform_settings: 1,
+    };
+    const { counts: remoteCounts, errors: readErrors } =
+      this.mode === 'supabase' ? await fetchSupabaseTableCounts() : { counts: {}, errors: {} };
+    const tableErrors = supabaseSyncer.lastTableErrors || {};
+    const tables = Object.entries(memoryCounts).map(([table, inMemory]) => {
+      const inSupabase = remoteCounts[table] ?? null;
+      return {
+        table,
+        inMemory,
+        inSupabase,
+        syncError: tableErrors[table] || undefined,
+        readError: readErrors[table] || undefined,
+        inSync: inSupabase !== null && inSupabase === inMemory && !tableErrors[table],
+      };
+    });
+    return { database: this.getStorageStatus(), tables };
+  }
+
   getStorageStatus(): {
     mode: StorageMode;
     supabaseConfigured: boolean;
@@ -315,7 +392,9 @@ class PlatformStore {
     keyRole: string;
     detail: string;
     lastSyncError?: string;
+    lastTableErrors?: Record<string, string>;
   } {
+    const tableErrorKeys = Object.keys(supabaseSyncer.lastTableErrors || {});
     return {
       mode: this.mode,
       supabaseConfigured: isSupabaseConfigured(),
@@ -323,6 +402,7 @@ class PlatformStore {
       keyRole: detectSupabaseKeyRole(),
       detail: this.connectionDetail,
       lastSyncError: supabaseSyncer.lastError || undefined,
+      lastTableErrors: tableErrorKeys.length > 0 ? { ...supabaseSyncer.lastTableErrors } : undefined,
     };
   }
 

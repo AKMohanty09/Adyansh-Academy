@@ -794,16 +794,6 @@ export function AppPreloader({
           : 'w-full py-12 flex items-center justify-center p-4'
       }
     >
-      {/* Clean top reading-progress hairline */}
-      {fullScreen && (
-        <div
-          aria-hidden="true"
-          className="fixed top-0 inset-x-0 h-[2px] bg-slate-200 dark:bg-white/[0.08] overflow-hidden z-20"
-        >
-          <div className="h-full w-1/3 bg-[#18324D] dark:bg-slate-200 animate-preloader-rail" />
-        </div>
-      )}
-
       <div className="w-full max-w-[300px] flex flex-col items-center text-center space-y-6 animate-surface-enter">
         <div className="w-14 h-14 rounded-[12px] border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#14171C] flex items-center justify-center shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)]">
           <BrandLogo name={platformName} logoUrl={brand?.logoUrl} size="md" />

@@ -814,7 +814,10 @@ class LiveQuizRunnerManager {
         });
         st.activePollMessageId = sendRes.messageId ?? null;
         st.activePollClosesAt = closesAtIso;
-        await store.saveNow();
+        const pollSave = await store.saveNow();
+        if (!pollSave.ok) {
+          console.error('[Supabase live quiz poll save failed]', { examId, sessionId, pollId: sendRes.pollId, error: pollSave.error });
+        }
         broadcast('exam:session_update', { examId, sessionId, sentPollOrder: nextQ.order, runner: this.getState(examId) });
 
         // Wait for timer + Telegram poll_answer delivery buffer, then delete MCQ poll from chat
@@ -913,7 +916,10 @@ class LiveQuizRunnerManager {
       exam.id,
       `Started Session #${session.sessionNumber} (${openPeriodSeconds}s/Q, ${autoAdvance ? 'auto' : 'admin-activated'}) in ${comm.groupName}`,
     );
-    await store.saveNow();
+    const startSave = await store.saveNow();
+    if (!startSave.ok) {
+      console.error('[Supabase live quiz start save failed]', { examId: exam.id, sessionId: session.id, error: startSave.error });
+    }
     broadcast('exam:state', { examId: exam.id, status: exam.status, activeSessionId: session.id });
 
     await ensureTelegramUpdateTransport({
@@ -984,7 +990,10 @@ class LiveQuizRunnerManager {
     exam.status = 'live';
     exam.snapshotLocked = true;
     store.addAudit(actorName, 'Live Question Activated', 'examination', exam.id, `Session #${session.sessionNumber}: Activated Q${nextOrder} (${openPeriodSeconds}s) in ${comm.groupName}`);
-    await store.saveNow();
+    const activateSave = await store.saveNow();
+    if (!activateSave.ok) {
+      console.error('[Supabase live quiz activate save failed]', { examId: exam.id, sessionId: session.id, nextOrder, error: activateSave.error });
+    }
 
     await ensureTelegramUpdateTransport({
       onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
@@ -1160,7 +1169,10 @@ class LiveQuizRunnerManager {
       exam.id,
       `Posted final ranks to ${comm.groupName}, saved ${purgeResult.savedCount} student results, sent ${pdfsSent}/${board.length} PDFs, and purged ${purgeResult.totalQuestions} questions.`,
     );
-    await store.saveNow();
+    const finishSave = await store.saveNow();
+    if (!finishSave.ok) {
+      console.error('[Supabase live quiz finish save failed]', { examId: exam.id, sessionId: targetSessionId, error: finishSave.error });
+    }
     broadcast('exam:state', { examId: exam.id, status: exam.status, activeSessionId: targetSessionId });
     broadcast('exam:session_update', { examId: exam.id, sessionId: targetSessionId, runner: this.getState(examId) });
 

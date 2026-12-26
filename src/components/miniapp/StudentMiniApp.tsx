@@ -284,7 +284,11 @@ export function StudentMiniApp({
       tg.ready?.();
       tg.expand?.();
       publicApi
-        .post<{ token: string; student: Student & { avatarProxyUrl?: string } }>('/api/auth/student/telegram', { initData: tg.initData })
+        .post<{ token: string; student: Student & { avatarProxyUrl?: string } }>(
+          '/api/auth/student/telegram',
+          { initData: tg.initData },
+          { silent: true },
+        )
         .then((res) => {
           setStudentToken(res.token);
           setStudent(res.student);
@@ -391,7 +395,7 @@ export function StudentMiniApp({
   });
 
   if (!student && authState === 'checking') {
-    return <AppPreloader brand={brand} message="Verifying your Telegram account..." />;
+    return <AppPreloader brand={brand} message="Loading..." />;
   }
 
   if (!student) {

@@ -345,7 +345,7 @@ h4,
 }
 
 .animate-toast-enter {
-  animation: toastEnter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: toastEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-toast-icon {

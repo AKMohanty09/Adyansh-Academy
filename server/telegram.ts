@@ -1617,7 +1617,14 @@ export async function handleTelegramWebhookUpdate(
             isCorrect,
             answeredAt: new Date().toISOString(),
           });
-          await store.saveNow();
+          const saved = await store.saveNow();
+          if (!saved.ok) {
+            console.error('[Supabase poll_answer save failed]', {
+              pollId: poll.telegramPollId,
+              studentId: student.id,
+              error: saved.error,
+            });
+          }
           onQuizAnswer?.({
             examinationId: poll.examinationId,
             liveExamSessionId: poll.liveExamSessionId,

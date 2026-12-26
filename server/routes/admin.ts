@@ -3892,6 +3892,25 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     res.json({ database });
   });
 
+  router.get('/database/diagnostics', async (_req, res) => {
+    const diagnostics = await store.getDatabaseDiagnostics();
+    res.json(diagnostics);
+  });
+
+  router.post('/database/sync-now', async (req, res) => {
+    const result = await store.forceSyncSupabase();
+    store.addAudit(
+      actor(req),
+      'Supabase Full Sync Triggered',
+      'database',
+      'supabase',
+      result.ok
+        ? 'Force-pushed all in-memory records to Supabase cleanly.'
+        : `Completed with errors: ${result.error || 'Unknown error'}`,
+    );
+    res.status(result.ok ? 200 : 207).json(result);
+  });
+
   router.post('/telegram/sync-updates', async (_req, res) => {
     const transport = await ensureTelegramUpdateTransport({
       onQuizAnswer: (evt) => broadcast('exam:session_update', evt),

@@ -512,7 +512,7 @@ export default function App() {
     );
   } else if (mode === 'miniapp') {
     content = (
-      <Suspense fallback={<AppPreloader brand={brand} message="Loading learning app..." />}>
+      <Suspense fallback={<AppPreloader brand={brand} message="Loading..." />}>
         <StudentMiniApp
           brand={brand}
           theme={theme}

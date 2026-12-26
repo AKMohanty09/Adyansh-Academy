@@ -224,6 +224,13 @@ export async function loadDatabaseFromSupabase(
     selectAll<Record<string, any>>(client, 'platform_settings'),
   ]);
 
+  let couponsRows: Record<string, any>[] = [];
+  try {
+    couponsRows = await selectAll<Record<string, any>>(client, 'coupons');
+  } catch (err) {
+    console.warn('[Supabase] Could not read "coupons" table (falling back to settings meta):', err instanceof Error ? err.message : err);
+  }
+
   const adminRow = adminsRows[0];
   const admin = adminRow
     ? {
@@ -462,6 +469,7 @@ export async function loadDatabaseFromSupabase(
     logsByPayment.set(l.payment_order_id, list);
   }
 
+  const allowedPaymentMethods = new Set(['upi', 'qr', 'razorpay', 'card', 'netbanking', 'wallet']);
   const payments: PaymentOrder[] = paymentsRows.map((p) => ({
     id: p.id,
     orderCode: p.order_code,
@@ -470,7 +478,29 @@ export async function loadDatabaseFromSupabase(
     studentMobile: p.student_mobile || undefined,
     courseId: p.course_id,
     expectedAmount: Number(p.expected_amount),
-    paymentMethod: p.payment_method === 'upi' || p.payment_method === 'qr' ? p.payment_method : undefined,
+    billingName: p.billing_name || undefined,
+    billingEmail: p.billing_email || undefined,
+    billingMobile: p.billing_mobile || undefined,
+    originalAmount: p.original_amount !== null && p.original_amount !== undefined ? Number(p.original_amount) : undefined,
+    discountAmount: p.discount_amount !== null && p.discount_amount !== undefined ? Number(p.discount_amount) : undefined,
+    taxRatePercent: p.tax_rate_percent !== null && p.tax_rate_percent !== undefined ? Number(p.tax_rate_percent) : undefined,
+    taxAmount: p.tax_amount !== null && p.tax_amount !== undefined ? Number(p.tax_amount) : undefined,
+    finalAmount: p.final_amount !== null && p.final_amount !== undefined ? Number(p.final_amount) : undefined,
+    currency: p.currency || undefined,
+    couponId: p.coupon_id || undefined,
+    couponCode: p.coupon_code || undefined,
+    couponUsageRecorded: p.coupon_usage_recorded !== null && p.coupon_usage_recorded !== undefined ? Boolean(p.coupon_usage_recorded) : undefined,
+    paymentGateway: p.payment_gateway || undefined,
+    idempotencyKey: p.idempotency_key || undefined,
+    razorpayOrderId: p.razorpay_order_id || undefined,
+    razorpayPaymentId: p.razorpay_payment_id || undefined,
+    razorpaySignatureVerified: p.razorpay_signature_verified !== null && p.razorpay_signature_verified !== undefined ? Boolean(p.razorpay_signature_verified) : undefined,
+    verificationTimestamp: p.verification_timestamp || undefined,
+    enrollmentStatus: p.enrollment_status || undefined,
+    failureReason: p.failure_reason || undefined,
+    paymentMethod: allowedPaymentMethods.has(String(p.payment_method))
+      ? (String(p.payment_method) as PaymentOrder['paymentMethod'])
+      : undefined,
     status: p.status,
     utrReference: p.utr_reference || '',
     payerUpiId: p.payer_upi_id || undefined,
@@ -606,7 +636,34 @@ export async function loadDatabaseFromSupabase(
   const announcementMeta = extMeta.announcementMeta && typeof extMeta.announcementMeta === 'object' ? extMeta.announcementMeta : {};
   const studentMeta = extMeta.studentMeta && typeof extMeta.studentMeta === 'object' ? extMeta.studentMeta : {};
   const paymentMeta = extMeta.paymentMeta && typeof extMeta.paymentMeta === 'object' ? extMeta.paymentMeta : {};
-  const coupons: Coupon[] = Array.isArray(extMeta.coupons) ? extMeta.coupons : [];
+  const couponsFromTable: Coupon[] = couponsRows.map((c) => ({
+    id: c.id,
+    code: String(c.code || '').toUpperCase(),
+    description: c.description || '',
+    discountType: c.discount_type === 'fixed' ? 'fixed' : 'percentage',
+    discountValue: Number(c.discount_value || 0),
+    maxDiscountInr:
+      c.max_discount_inr !== null && c.max_discount_inr !== undefined
+        ? Number(c.max_discount_inr)
+        : undefined,
+    minOrderAmountInr: Number(c.min_order_amount_inr || 0),
+    scope: c.scope === 'specific_courses' ? 'specific_courses' : 'all_courses',
+    applicableCourseIds: Array.isArray(c.applicable_course_ids) ? c.applicable_course_ids : [],
+    usageLimitTotal: Number(c.usage_limit_total || 0),
+    usageLimitPerStudent: Number(c.usage_limit_per_student || 0),
+    usedCount: Number(c.used_count || 0),
+    startsAt: c.starts_at || undefined,
+    expiresAt: c.expires_at || undefined,
+    isActive: c.is_active !== false,
+    createdAt: c.created_at,
+    updatedAt: c.updated_at || c.created_at,
+  }));
+  const coupons: Coupon[] =
+    couponsFromTable.length > 0
+      ? couponsFromTable
+      : Array.isArray(extMeta.coupons)
+        ? extMeta.coupons
+        : [];
   const detectedTelegramGroups = Array.isArray(extMeta.detectedTelegramGroups)
     ? (extMeta.detectedTelegramGroups as unknown as PlatformDatabase['detectedTelegramGroups'])
     : [];
@@ -829,7 +886,17 @@ export async function loadDatabaseFromSupabase(
     })) as TelegramQuizAnswer[],
     payments: payments.map((p) => {
       const extra = paymentMeta[p.id];
-      return extra ? { ...p, ...extra } : p;
+      if (!extra) return p;
+      const merged: Record<string, any> = { ...extra };
+      // Prefer non-null real database columns over legacy __ext fallback
+      for (const [k, v] of Object.entries(p)) {
+        if (v !== undefined && v !== null && v !== '') {
+          merged[k] = v;
+        } else if (merged[k] === undefined) {
+          merged[k] = v;
+        }
+      }
+      return merged as PaymentOrder;
     }),
     coupons,
     bankStatements,
@@ -837,6 +904,17 @@ export async function loadDatabaseFromSupabase(
     processedWebhookEvents: webhookEventsRows.map((w) => w.provider_event_id),
     communities: communitiesRows.map((c) => {
       const extra = (communityMeta[c.id] || {}) as Partial<TelegramCommunity>;
+      const description = typeof c.description === 'string' ? c.description : extra.description;
+      const photoUrl = typeof c.photo_url === 'string' && c.photo_url ? c.photo_url : extra.photoUrl;
+      const welcomeMessage = typeof c.welcome_message === 'string' ? c.welcome_message : extra.welcomeMessage;
+      const chatLocked = c.chat_locked !== undefined && c.chat_locked !== null ? Boolean(c.chat_locked) : extra.chatLocked;
+      const strictEnrollmentGuard = c.strict_enrollment_guard !== undefined && c.strict_enrollment_guard !== null ? Boolean(c.strict_enrollment_guard) : extra.strictEnrollmentGuard;
+      const protectContent = c.protect_content !== undefined && c.protect_content !== null ? Boolean(c.protect_content) : extra.protectContent;
+      const memberCount = c.member_count !== undefined && c.member_count !== null ? Number(c.member_count) : extra.memberCount;
+      const setupStatus = c.setup_status || extra.setupStatus;
+      const botPermissions = c.bot_permissions || extra.botPermissions;
+      const lastSyncedAt = c.last_synced_at || extra.lastSyncedAt;
+      const lastError = c.last_error || extra.lastError;
       return {
         id: c.id,
         courseId: c.course_id,
@@ -847,17 +925,17 @@ export async function loadDatabaseFromSupabase(
         botIsAdmin: Boolean(c.bot_is_admin),
         autoRemoveOnExpiry: Boolean(c.auto_remove_on_expiry),
         createdAt: c.created_at,
-        ...(extra.description !== undefined ? { description: extra.description } : {}),
-        ...(extra.photoUrl !== undefined ? { photoUrl: extra.photoUrl } : {}),
-        ...(extra.welcomeMessage !== undefined ? { welcomeMessage: extra.welcomeMessage } : {}),
-        ...(extra.chatLocked !== undefined ? { chatLocked: Boolean(extra.chatLocked) } : {}),
-        ...(extra.strictEnrollmentGuard !== undefined ? { strictEnrollmentGuard: Boolean(extra.strictEnrollmentGuard) } : {}),
-        ...(extra.protectContent !== undefined ? { protectContent: Boolean(extra.protectContent) } : {}),
-        ...(typeof extra.memberCount === 'number' ? { memberCount: extra.memberCount } : {}),
-        ...(extra.setupStatus ? { setupStatus: extra.setupStatus } : {}),
-        ...(extra.botPermissions ? { botPermissions: extra.botPermissions } : {}),
-        ...(extra.lastSyncedAt ? { lastSyncedAt: extra.lastSyncedAt } : {}),
-        ...(extra.lastError ? { lastError: extra.lastError } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(photoUrl !== undefined ? { photoUrl } : {}),
+        ...(welcomeMessage !== undefined ? { welcomeMessage } : {}),
+        ...(chatLocked !== undefined ? { chatLocked: Boolean(chatLocked) } : {}),
+        ...(strictEnrollmentGuard !== undefined ? { strictEnrollmentGuard: Boolean(strictEnrollmentGuard) } : {}),
+        ...(protectContent !== undefined ? { protectContent: Boolean(protectContent) } : {}),
+        ...(typeof memberCount === 'number' ? { memberCount } : {}),
+        ...(setupStatus ? { setupStatus } : {}),
+        ...(botPermissions ? { botPermissions } : {}),
+        ...(lastSyncedAt ? { lastSyncedAt } : {}),
+        ...(lastError ? { lastError } : {}),
       } as TelegramCommunity;
     }),
     detectedTelegramGroups,
@@ -938,19 +1016,90 @@ class SupabaseSyncer {
   private dirty = false;
   private pendingDb: PlatformDatabase | null = null;
   public lastError = '';
+  public lastTableErrors: Record<string, string> = {};
+
+  private hashRow(table: string, row: Record<string, any>): string {
+    if (table === 'platform_settings') {
+      // Exclude volatile updated_at so unrelated writes don't force re-uploading the full settings blob every save
+      const { updated_at: _ts, ...stable } = row;
+      return JSON.stringify(stable);
+    }
+    return JSON.stringify(row);
+  }
+
+  private extractMissingColumn(errorMessage: string): string | null {
+    // PostgREST format: Could not find the 'foo_bar' column of 'table_name' in the schema cache
+    const pgrst = /Could not find the '([a-zA-Z0-9_]+)' column/i.exec(errorMessage);
+    if (pgrst) return pgrst[1];
+    // Postgres format: column "foo_bar" of relation "table_name" does not exist
+    const pg = /column "([a-zA-Z0-9_]+)" of relation/i.exec(errorMessage);
+    if (pg) return pg[1];
+    return null;
+  }
+
+  private async upsertWithMissingColumnRetry(
+    client: SupabaseClient,
+    table: string,
+    rows: Record<string, any>[],
+    onConflict: string,
+  ): Promise<void> {
+    const protectedCols = new Set(['id']);
+    let working = rows;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const { error } = await client.from(table).upsert(working, { onConflict });
+      if (!error) return;
+
+      const missingCol = this.extractMissingColumn(error.message);
+      if (missingCol && !protectedCols.has(missingCol)) {
+        console.warn(`[Supabase] Column "${table}.${missingCol}" missing in DB — retrying without it. Run database/supabase-schema.sql in Supabase SQL Editor to store it directly.`);
+        working = working.map((r) => {
+          const copy = { ...r };
+          delete copy[missingCol];
+          return copy;
+        });
+        continue;
+      }
+
+      // If table uses legacy status check constraint on announcements
+      if (table === 'announcements' && /status_check|recipient_scope_check/i.test(error.message)) {
+        const legacyRows = working.map((r) => ({
+          ...r,
+          status: r.status === 'failed' ? 'sent' : r.status,
+        }));
+        const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict });
+        if (!retryErr) return;
+        throw new Error(`Upsert ${table}: ${retryErr.message}`);
+      }
+
+      // If older Supabase schema still restricts payment_method to ('upi','qr'), null it out rather than dropping the whole order
+      if (table === 'payment_orders' && /payment_method_check/i.test(error.message)) {
+        console.warn('[Supabase] Older payment_orders_payment_method_check constraint detected — storing payment_method as NULL. Run database/supabase-schema.sql in Supabase SQL Editor to enable razorpay/card/netbanking/wallet values.');
+        working = working.map((r) => ({
+          ...r,
+          payment_method: r.payment_method === 'upi' || r.payment_method === 'qr' ? r.payment_method : null,
+        }));
+        continue;
+      }
+
+      throw new Error(`Upsert ${table}: ${error.message}`);
+    }
+    throw new Error(`Upsert ${table}: exceeded missing-column retry limit`);
+  }
 
   seedSnapshot(db: PlatformDatabase): void {
     // Capture current DB state so initial hydration doesn't trigger redundant writes
     const tables = this.buildTableRows(db);
     this.lastIds.clear();
     this.lastHashes.clear();
+    this.lastTableErrors = {};
+    this.lastError = '';
     for (const [table, rows] of Object.entries(tables)) {
       const idSet = new Set<string>();
       const hashMap = new Map<string, string>();
       for (const r of rows) {
         const key = String(r.id ?? `${r.question_id}:${r.option_index}`);
         idSet.add(key);
-        hashMap.set(key, JSON.stringify(r));
+        hashMap.set(key, this.hashRow(table, r));
       }
       this.lastIds.set(table, idSet);
       this.lastHashes.set(table, hashMap);
@@ -978,14 +1127,28 @@ class SupabaseSyncer {
     return { ok: true };
   }
 
+  async forceFullPush(db: PlatformDatabase): Promise<{ ok: boolean; error?: string; tableErrors: Record<string, string> }> {
+    // Reset tracked hashes so every row in memory is re-pushed cleanly to Supabase
+    this.lastHashes.clear();
+    const res = await this.flushNow(db);
+    return { ...res, tableErrors: { ...this.lastTableErrors } };
+  }
+
   private async flush(): Promise<void> {
     this.syncing = true;
     while (this.dirty && this.pendingDb) {
       this.dirty = false;
       const snapshot = this.pendingDb;
       try {
-        await this.pushDiff(snapshot);
-        this.lastError = '';
+        const tableErrors = await this.pushDiff(snapshot);
+        this.lastTableErrors = tableErrors;
+        const entries = Object.entries(tableErrors);
+        if (entries.length > 0) {
+          this.lastError = entries.map(([t, msg]) => `${t}: ${msg}`).join(' | ');
+          console.error('[Supabase sync errors]', this.lastError);
+        } else {
+          this.lastError = '';
+        }
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : 'Supabase sync failed';
         console.error('[Supabase sync error]', this.lastError);
@@ -1016,6 +1179,7 @@ class SupabaseSyncer {
       telegram_id: s.telegramId,
       telegram_username: s.telegramUsername || null,
       avatar_url: s.avatarUrl || '',
+      email: s.email || null,
       mobile: s.mobile || '',
       status: s.status,
       registered_at: s.registeredAt,
@@ -1029,6 +1193,12 @@ class SupabaseSyncer {
       thumbnail_url: c.thumbnailUrl || '',
       is_free: c.isFree,
       price_inr: c.priceInr,
+      original_price_inr:
+        typeof c.originalPriceInr === 'number' && Number.isFinite(c.originalPriceInr) && c.originalPriceInr > 0
+          ? c.originalPriceInr
+          : null,
+      offer_banner_heading: c.offerBannerHeading || null,
+      offer_banner_subheading: c.offerBannerSubheading || null,
       validity_days: c.validityDays,
       status: c.status,
       sort_order: c.sortOrder,
@@ -1264,6 +1434,32 @@ class SupabaseSyncer {
       }
     }
 
+    const coupons = (db.coupons || []).map((c) => ({
+      id: c.id,
+      code: String(c.code || '').trim().toUpperCase(),
+      description: c.description || '',
+      discount_type: c.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discount_value: Number(c.discountValue || 0),
+      max_discount_inr:
+        typeof c.maxDiscountInr === 'number' && Number.isFinite(c.maxDiscountInr)
+          ? c.maxDiscountInr
+          : null,
+      min_order_amount_inr: Number(c.minOrderAmountInr || 0),
+      scope: c.scope === 'specific_courses' ? 'specific_courses' : 'all_courses',
+      applicable_course_ids: Array.isArray(c.applicableCourseIds)
+        ? c.applicableCourseIds.filter((id) => isUuid(id))
+        : [],
+      usage_limit_total: Number(c.usageLimitTotal || 0),
+      usage_limit_per_student: Number(c.usageLimitPerStudent || 0),
+      used_count: Number(c.usedCount || 0),
+      starts_at: c.startsAt || null,
+      expires_at: c.expiresAt || null,
+      is_active: c.isActive !== false,
+      created_at: c.createdAt,
+      updated_at: c.updatedAt || c.createdAt,
+    }));
+
+    const validPaymentMethods = new Set(['upi', 'qr', 'razorpay', 'card', 'netbanking', 'wallet']);
     const payment_orders = db.payments.map((p) => ({
       id: p.id,
       order_code: p.orderCode,
@@ -1272,7 +1468,42 @@ class SupabaseSyncer {
       student_mobile: p.studentMobile || null,
       course_id: p.courseId,
       expected_amount: p.expectedAmount,
-      payment_method: p.paymentMethod === 'upi' || p.paymentMethod === 'qr' ? p.paymentMethod : null,
+      billing_name: p.billingName || null,
+      billing_email: p.billingEmail || null,
+      billing_mobile: p.billingMobile || null,
+      original_amount:
+        typeof p.originalAmount === 'number' && Number.isFinite(p.originalAmount)
+          ? p.originalAmount
+          : null,
+      discount_amount:
+        typeof p.discountAmount === 'number' && Number.isFinite(p.discountAmount)
+          ? p.discountAmount
+          : 0,
+      tax_rate_percent:
+        typeof p.taxRatePercent === 'number' && Number.isFinite(p.taxRatePercent)
+          ? p.taxRatePercent
+          : 0,
+      tax_amount:
+        typeof p.taxAmount === 'number' && Number.isFinite(p.taxAmount)
+          ? p.taxAmount
+          : 0,
+      final_amount:
+        typeof p.finalAmount === 'number' && Number.isFinite(p.finalAmount)
+          ? p.finalAmount
+          : p.expectedAmount,
+      currency: p.currency || 'INR',
+      coupon_id: isUuid(p.couponId) ? p.couponId : null,
+      coupon_code: p.couponCode || null,
+      coupon_usage_recorded: Boolean(p.couponUsageRecorded),
+      payment_gateway: p.paymentGateway || 'razorpay',
+      idempotency_key: p.idempotencyKey || null,
+      razorpay_order_id: p.razorpayOrderId || null,
+      razorpay_payment_id: p.razorpayPaymentId || null,
+      razorpay_signature_verified: Boolean(p.razorpaySignatureVerified),
+      verification_timestamp: p.verificationTimestamp || null,
+      enrollment_status: p.enrollmentStatus || 'not_enrolled',
+      failure_reason: p.failureReason || null,
+      payment_method: p.paymentMethod && validPaymentMethods.has(p.paymentMethod) ? p.paymentMethod : null,
       status: p.status,
       utr_reference: p.utrReference?.trim() ? p.utrReference.trim() : null,
       payer_upi_id: p.payerUpiId || null,
@@ -1360,6 +1591,17 @@ class SupabaseSyncer {
       group_name: c.groupName,
       telegram_group_id: c.telegramGroupId,
       invite_url: c.inviteUrl || null,
+      description: c.description || null,
+      photo_url: c.photoUrl || null,
+      welcome_message: c.welcomeMessage || null,
+      chat_locked: Boolean(c.chatLocked),
+      strict_enrollment_guard: c.strictEnrollmentGuard !== false,
+      protect_content: Boolean(c.protectContent),
+      member_count: Number(c.memberCount || 0),
+      setup_status: c.setupStatus || 'pending_bot_add',
+      bot_permissions: c.botPermissions || null,
+      last_synced_at: c.lastSyncedAt || null,
+      last_error: c.lastError || null,
       is_enabled: c.isEnabled,
       bot_is_admin: c.botIsAdmin,
       auto_remove_on_expiry: c.autoRemoveOnExpiry,
@@ -1676,6 +1918,7 @@ class SupabaseSyncer {
       live_exam_sessions,
       telegram_quiz_polls,
       telegram_quiz_answers,
+      coupons,
       payment_orders,
       upi_bank_statements,
       upi_bank_transactions,
@@ -1692,14 +1935,32 @@ class SupabaseSyncer {
     };
   }
 
-  private async pushDiff(db: PlatformDatabase): Promise<void> {
-    const client = getClient();
-    if (!client) return;
-    const allTables = this.buildTableRows(db);
+  private conflictKeyFor(table: string): string {
+    switch (table) {
+      case 'course_enrollments':
+        return 'student_id,course_id';
+      case 'live_exam_sessions':
+        return 'examination_id,session_number';
+      case 'telegram_quiz_polls':
+        return 'telegram_poll_id';
+      case 'telegram_quiz_answers':
+        return 'telegram_poll_id,student_id';
+      case 'community_memberships':
+        return 'community_id,student_id';
+      default:
+        return 'id';
+    }
+  }
 
-    // Parent-first order for upserts; reverse for deletes
+  private async pushDiff(db: PlatformDatabase): Promise<Record<string, string>> {
+    const client = getClient();
+    if (!client) return {};
+    const allTables = this.buildTableRows(db);
+    const tableErrors: Record<string, string> = {};
+
+    // Parent-first order for upserts; reverse for deletes.
+    // platform_settings is LAST so a settings schema issue never blocks core data tables.
     const upsertOrder = [
-      'platform_settings',
       'admins',
       'students',
       'courses',
@@ -1712,6 +1973,7 @@ class SupabaseSyncer {
       'live_exam_sessions',
       'telegram_quiz_polls',
       'telegram_quiz_answers',
+      'coupons',
       'payment_orders',
       'upi_bank_statements',
       'upi_bank_transactions',
@@ -1728,6 +1990,7 @@ class SupabaseSyncer {
       'support_messages',
       'notifications',
       'admin_audit_logs',
+      'platform_settings',
     ];
 
     // Capture deletions before overwriting lastIds, then execute child-first
@@ -1742,14 +2005,26 @@ class SupabaseSyncer {
       if (removed.length > 0) removedByTable.set(table, removed);
     }
 
-    // Delete removed rows child-first BEFORE upserting so unique-key updates (e.g. question_order) don't collide
+    // Delete removed rows child-first BEFORE upserting so unique-key updates (e.g. question_order) don't collide.
+    // Isolated per table so one failing delete never blocks the rest of the sync.
     for (const table of [...upsertOrder].reverse()) {
       const removed = removedByTable.get(table);
       if (removed && removed.length > 0) {
         const validIds = removed.filter((id) => table === 'platform_settings' || isUuid(id));
         if (validIds.length > 0) {
-          const { error } = await client.from(table).delete().in('id', validIds);
-          if (error) throw new Error(`Delete ${table}: ${error.message}`);
+          try {
+            const { error } = await client.from(table).delete().in('id', validIds);
+            if (error) {
+              tableErrors[table] = `Delete failed: ${error.message}`;
+              console.error(`[Supabase delete failed] ${table}:`, error.message);
+              continue;
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors[table] = `Delete failed: ${msg}`;
+            console.error(`[Supabase delete failed] ${table}:`, msg);
+            continue;
+          }
         }
         const current = this.lastIds.get(table);
         if (current) {
@@ -1759,7 +2034,7 @@ class SupabaseSyncer {
       }
     }
 
-    // Special composite child tables replaced by parent foreign key when changed
+    // Upsert every table independently so a single table error NEVER aborts other tables.
     for (const table of upsertOrder) {
       const rows = allTables[table] || [];
       const prevHashes = this.lastHashes.get(table) || new Map<string, string>();
@@ -1769,7 +2044,7 @@ class SupabaseSyncer {
 
       for (const r of rows) {
         const id = String(r.id);
-        const hash = JSON.stringify(r);
+        const hash = this.hashRow(table, r);
         nextIds.add(id);
         nextHashes.set(id, hash);
         if (prevHashes.get(id) !== hash) {
@@ -1777,170 +2052,183 @@ class SupabaseSyncer {
         }
       }
 
+      let tableSucceeded = true;
       if (changed.length > 0) {
-        const { error } = await client.from(table).upsert(changed, { onConflict: 'id' });
-        if (error) {
-          // Graceful fallback if new columns haven't been added in Supabase SQL Editor yet
-          if (table === 'announcements') {
-            const legacyRows = changed.map((r) => ({
-              id: r.id,
-              title: r.title,
-              body: r.body,
-              target_type: r.target_type,
-              course_id: r.course_id,
-              status: r.status === 'failed' ? 'sent' : r.status,
-              scheduled_for: r.scheduled_for,
-              sent_at: r.sent_at,
-              recipient_count: r.recipient_count,
-              created_at: r.created_at,
-            }));
-            const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict: 'id' });
-            if (retryErr) {
-              throw new Error(`Upsert ${table}: ${retryErr.message}`);
-            }
-          } else if (table === 'examinations' && /time_per_question_seconds|snapshot_question_count/i.test(error.message)) {
-            const legacyRows = changed.map(({ time_per_question_seconds: _tpq, snapshot_question_count: _sqc, ...rest }) => rest);
-            const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict: 'id' });
-            if (retryErr) {
-              throw new Error(`Upsert ${table}: ${retryErr.message}`);
-            }
-          } else if (table === 'platform_settings' && /logo_url|brand_color|theme_mode|brand_tagline/i.test(error.message)) {
-            throw new Error(
-              `Supabase "platform_settings" is missing new branding columns (${error.message}). Run the updated ALTER TABLE SQL in Supabase SQL Editor.`,
-            );
-          } else {
-            throw new Error(`Upsert ${table}: ${error.message}`);
-          }
+        try {
+          await this.upsertWithMissingColumnRetry(client, table, changed, this.conflictKeyFor(table));
+        } catch (err) {
+          tableSucceeded = false;
+          const msg = err instanceof Error ? err.message : String(err);
+          tableErrors[table] = msg;
+          console.error(`[Supabase upsert failed] ${table}:`, msg);
         }
 
         // Keep child options in sync whenever a question changes
-        if (table === 'questions') {
-          for (const qRow of changed) {
-            const qId = String(qRow.id);
-            const qObj = db.questions.find((q) => q.id === qId);
-            if (!qObj) continue;
-            const { error: optErr } = await client.from('question_options').upsert(
-              qObj.options.map((text, idx) => ({
-                question_id: qId,
-                option_index: idx,
-                option_text: text,
-                is_correct: idx === qObj.correctOptionIndex,
-              })),
-              { onConflict: 'question_id,option_index' },
-            );
-            if (optErr) throw new Error(`Upsert question_options: ${optErr.message}`);
-            const latestV = qObj.versions[qObj.versions.length - 1];
-            if (latestV) {
-              const { error: delVErr } = await client.from('question_versions').delete().eq('question_id', qId).eq('version', latestV.version);
-              if (delVErr) throw new Error(`Delete question_versions: ${delVErr.message}`);
-              const { error: insVErr } = await client.from('question_versions').insert({
-                question_id: qId,
-                version: latestV.version,
-                question_text: latestV.questionText,
-                options_json: latestV.options,
-                correct_option_index: latestV.correctOptionIndex,
-                explanation: latestV.explanation,
-                edited_by: isUuid(latestV.editedBy) ? latestV.editedBy : null,
-                created_at: latestV.editedAt,
-              });
-              if (insVErr) throw new Error(`Insert question_versions: ${insVErr.message}`);
+        if (tableSucceeded && table === 'questions') {
+          try {
+            for (const qRow of changed) {
+              const qId = String(qRow.id);
+              const qObj = db.questions.find((q) => q.id === qId);
+              if (!qObj) continue;
+              const { error: optErr } = await client.from('question_options').upsert(
+                qObj.options.map((text, idx) => ({
+                  question_id: qId,
+                  option_index: idx,
+                  option_text: text,
+                  is_correct: idx === qObj.correctOptionIndex,
+                })),
+                { onConflict: 'question_id,option_index' },
+              );
+              if (optErr) throw new Error(`Upsert question_options: ${optErr.message}`);
+              const latestV = qObj.versions[qObj.versions.length - 1];
+              if (latestV) {
+                const { error: delVErr } = await client.from('question_versions').delete().eq('question_id', qId).eq('version', latestV.version);
+                if (delVErr) throw new Error(`Delete question_versions: ${delVErr.message}`);
+                const { error: insVErr } = await client.from('question_versions').insert({
+                  question_id: qId,
+                  version: latestV.version,
+                  question_text: latestV.questionText,
+                  options_json: latestV.options,
+                  correct_option_index: latestV.correctOptionIndex,
+                  explanation: latestV.explanation,
+                  edited_by: isUuid(latestV.editedBy) ? latestV.editedBy : null,
+                  created_at: latestV.editedAt,
+                });
+                if (insVErr) throw new Error(`Insert question_versions: ${insVErr.message}`);
+              }
             }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors.question_options = msg;
+            console.error('[Supabase child sync failed] questions:', msg);
           }
         }
 
         // Keep payment verification logs synced
-        if (table === 'payment_orders') {
-          for (const oRow of changed) {
-            const oObj = db.payments.find((p) => p.id === oRow.id);
-            if (!oObj) continue;
-            const { error: delLogErr } = await client.from('payment_verification_logs').delete().eq('payment_order_id', oObj.id);
-            if (delLogErr) throw new Error(`Delete payment_verification_logs: ${delLogErr.message}`);
-            if (oObj.logs.length > 0) {
-              const { error: insLogErr } = await client.from('payment_verification_logs').insert(
-                oObj.logs.map((l) => ({
-                  payment_order_id: oObj.id,
-                  action: l.action,
-                  actor: l.actor,
-                  details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
-                  created_at: l.at,
-                })),
-              );
-              if (insLogErr) throw new Error(`Insert payment_verification_logs: ${insLogErr.message}`);
+        if (tableSucceeded && table === 'payment_orders') {
+          try {
+            for (const oRow of changed) {
+              const oObj = db.payments.find((p) => p.id === oRow.id);
+              if (!oObj) continue;
+              const { error: delLogErr } = await client.from('payment_verification_logs').delete().eq('payment_order_id', oObj.id);
+              if (delLogErr) throw new Error(`Delete payment_verification_logs: ${delLogErr.message}`);
+              if (oObj.logs.length > 0) {
+                const { error: insLogErr } = await client.from('payment_verification_logs').insert(
+                  oObj.logs.map((l) => ({
+                    payment_order_id: oObj.id,
+                    action: l.action,
+                    actor: l.actor,
+                    details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
+                    created_at: l.at,
+                  })),
+                );
+                if (insLogErr) throw new Error(`Insert payment_verification_logs: ${insLogErr.message}`);
+              }
             }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors.payment_verification_logs = msg;
+            console.error('[Supabase child sync failed] payment_verification_logs:', msg);
           }
         }
       }
 
       // Sync answers even when parent row hash itself didn't change
       if (table === 'practice_attempts') {
-        const ansRows = allTables.practice_answers || [];
-        const prevAnsHashes = this.lastHashes.get('practice_answers') || new Map<string, string>();
-        const nextAnsHashes = new Map<string, string>();
-        const changedAns: Record<string, any>[] = [];
-        for (const r of ansRows) {
-          const key = String(r.id);
-          const h = JSON.stringify(r);
-          nextAnsHashes.set(key, h);
-          if (prevAnsHashes.get(key) !== h) {
-            changedAns.push({
-              attempt_id: r.attempt_id,
-              question_id: r.question_id,
-              selected_index: r.selected_index,
-              is_marked_for_review: r.is_marked_for_review,
-              updated_at: r.updated_at,
-            });
+        try {
+          const ansRows = allTables.practice_answers || [];
+          const prevAnsHashes = this.lastHashes.get('practice_answers') || new Map<string, string>();
+          const nextAnsHashes = new Map<string, string>();
+          const changedAns: Record<string, any>[] = [];
+          for (const r of ansRows) {
+            const key = String(r.id);
+            const h = JSON.stringify(r);
+            nextAnsHashes.set(key, h);
+            if (prevAnsHashes.get(key) !== h) {
+              changedAns.push({
+                attempt_id: r.attempt_id,
+                question_id: r.question_id,
+                selected_index: r.selected_index,
+                is_marked_for_review: r.is_marked_for_review,
+                updated_at: r.updated_at,
+              });
+            }
           }
+          if (changedAns.length > 0) {
+            const { error: paErr } = await client.from('practice_answers').upsert(changedAns, { onConflict: 'attempt_id,question_id' });
+            if (paErr) throw new Error(`Upsert practice_answers: ${paErr.message}`);
+          }
+          this.lastHashes.set('practice_answers', nextAnsHashes);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          tableErrors.practice_answers = msg;
+          console.error('[Supabase upsert failed] practice_answers:', msg);
         }
-        if (changedAns.length > 0) {
-          const { error: paErr } = await client.from('practice_answers').upsert(changedAns, { onConflict: 'attempt_id,question_id' });
-          if (paErr) throw new Error(`Upsert practice_answers: ${paErr.message}`);
-        }
-        this.lastHashes.set('practice_answers', nextAnsHashes);
       }
 
       if (table === 'examination_sessions') {
-        const ansRows = allTables.examination_answers || [];
-        const prevAnsHashes = this.lastHashes.get('examination_answers') || new Map<string, string>();
-        const nextAnsHashes = new Map<string, string>();
-        const changedAns: Record<string, any>[] = [];
-        for (const r of ansRows) {
-          const key = String(r.id);
-          const h = JSON.stringify(r);
-          nextAnsHashes.set(key, h);
-          if (prevAnsHashes.get(key) !== h) {
-            changedAns.push({
-              session_id: r.session_id,
-              snapshot_question_id: r.snapshot_question_id,
-              selected_index: r.selected_index,
-              status: r.status,
-              idempotency_key: r.idempotency_key,
-              updated_at: r.updated_at,
-            });
+        try {
+          const ansRows = allTables.examination_answers || [];
+          const prevAnsHashes = this.lastHashes.get('examination_answers') || new Map<string, string>();
+          const nextAnsHashes = new Map<string, string>();
+          const changedAns: Record<string, any>[] = [];
+          for (const r of ansRows) {
+            const key = String(r.id);
+            const h = JSON.stringify(r);
+            nextAnsHashes.set(key, h);
+            if (prevAnsHashes.get(key) !== h) {
+              changedAns.push({
+                session_id: r.session_id,
+                snapshot_question_id: r.snapshot_question_id,
+                selected_index: r.selected_index,
+                status: r.status,
+                idempotency_key: r.idempotency_key,
+                updated_at: r.updated_at,
+              });
+            }
           }
+          if (changedAns.length > 0) {
+            const { error: eaErr } = await client.from('examination_answers').upsert(changedAns, { onConflict: 'session_id,snapshot_question_id' });
+            if (eaErr) throw new Error(`Upsert examination_answers: ${eaErr.message}`);
+          }
+          this.lastHashes.set('examination_answers', nextAnsHashes);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          tableErrors.examination_answers = msg;
+          console.error('[Supabase upsert failed] examination_answers:', msg);
         }
-        if (changedAns.length > 0) {
-          const { error: eaErr } = await client.from('examination_answers').upsert(changedAns, { onConflict: 'session_id,snapshot_question_id' });
-          if (eaErr) throw new Error(`Upsert examination_answers: ${eaErr.message}`);
-        }
-        this.lastHashes.set('examination_answers', nextAnsHashes);
       }
 
-      this.lastHashes.set(table, nextHashes);
-      this.lastIds.set(table, new Set(nextIds));
+      // Only advance tracked hashes/IDs when this table succeeded so failed rows retry next save
+      if (tableSucceeded) {
+        this.lastHashes.set(table, nextHashes);
+        this.lastIds.set(table, new Set(nextIds));
+      }
     }
 
-    // Persist idempotent webhook event IDs
+    // Persist idempotent webhook event IDs independently
     if (db.processedWebhookEvents.length > 0) {
-      const { error: whErr } = await client.from('payment_webhook_events').upsert(
-        db.processedWebhookEvents.map((eventId) => ({
-          provider_event_id: eventId,
-          signature_valid: true,
-          payload: {},
-        })),
-        { onConflict: 'provider_event_id', ignoreDuplicates: true },
-      );
-      if (whErr) throw new Error(`Upsert payment_webhook_events: ${whErr.message}`);
+      try {
+        const { error: whErr } = await client.from('payment_webhook_events').upsert(
+          db.processedWebhookEvents.map((eventId) => ({
+            provider_event_id: eventId,
+            signature_valid: true,
+            payload: {},
+          })),
+          { onConflict: 'provider_event_id', ignoreDuplicates: true },
+        );
+        if (whErr) {
+          tableErrors.payment_webhook_events = `Upsert payment_webhook_events: ${whErr.message}`;
+          console.error('[Supabase upsert failed] payment_webhook_events:', whErr.message);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        tableErrors.payment_webhook_events = msg;
+        console.error('[Supabase upsert failed] payment_webhook_events:', msg);
+      }
     }
+
+    return tableErrors;
   }
 }
 
@@ -1951,4 +2239,60 @@ export async function deleteRowFromSupabase(table: string, id: string): Promise<
   const client = getClient();
   if (!client || !isUuid(id)) return;
   await client.from(table).delete().eq('id', id);
+}
+
+const DIAGNOSTIC_TABLES = [
+  'admins',
+  'students',
+  'courses',
+  'course_enrollments',
+  'subjects',
+  'chapters',
+  'mcq_sets',
+  'questions',
+  'examinations',
+  'examination_question_snapshots',
+  'examination_sessions',
+  'examination_results',
+  'live_exam_sessions',
+  'telegram_quiz_polls',
+  'telegram_quiz_answers',
+  'coupons',
+  'payment_orders',
+  'payment_verification_logs',
+  'telegram_communities',
+  'announcements',
+  'support_tickets',
+  'notifications',
+  'admin_audit_logs',
+  'platform_settings',
+] as const;
+
+export async function fetchSupabaseTableCounts(): Promise<{
+  counts: Record<string, number | null>;
+  errors: Record<string, string>;
+}> {
+  const client = getClient();
+  const counts: Record<string, number | null> = {};
+  const errors: Record<string, string> = {};
+  if (!client) {
+    return { counts, errors: { _client: 'Supabase is not configured.' } };
+  }
+  await Promise.all(
+    DIAGNOSTIC_TABLES.map(async (table) => {
+      try {
+        const { count, error } = await client.from(table).select('id', { count: 'exact', head: true });
+        if (error) {
+          counts[table] = null;
+          errors[table] = error.message;
+        } else {
+          counts[table] = count ?? 0;
+        }
+      } catch (err) {
+        counts[table] = null;
+        errors[table] = err instanceof Error ? err.message : String(err);
+      }
+    }),
+  );
+  return { counts, errors };
 }
