@@ -263,15 +263,11 @@ h4,
 @keyframes toastEnter {
   0% {
     opacity: 0;
-    transform: translate3d(20px, -12px, 0) scale(0.92);
-  }
-  65% {
-    opacity: 1;
-    transform: translate3d(-2px, 1px, 0) scale(1.01);
+    transform: translate3d(0, -8px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -414,88 +410,77 @@ h4,
 .shimmer {
   position: relative;
   overflow: hidden;
-  background-color: #e6ecf2;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(226, 232, 240, 0.15));
+  background-color: #ebeef2;
 }
 
 .dark .shimmer {
-  background-color: #141920;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(0, 0, 0, 0.12));
+  background-color: #1a1e24;
 }
 
 .shimmer::after {
   content: '';
   position: absolute;
   inset: 0;
-  transform: translate3d(-120%, 0, 0);
+  transform: translate3d(-100%, 0, 0);
   background: linear-gradient(
-    105deg,
-    transparent 10%,
-    rgba(255, 255, 255, 0.52) 38%,
-    rgba(255, 255, 255, 0.92) 50%,
-    rgba(245, 166, 35, 0.14) 58%,
-    transparent 88%
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
   );
   will-change: transform;
-  animation: shimmerSweep 1.35s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation: shimmerSweep 1.6s ease-in-out infinite;
 }
 
 .dark .shimmer::after {
   background: linear-gradient(
-    105deg,
-    transparent 10%,
-    rgba(255, 255, 255, 0.04) 38%,
-    rgba(255, 255, 255, 0.13) 50%,
-    rgba(245, 166, 35, 0.09) 58%,
-    transparent 88%
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.05) 50%,
+    transparent 100%
   );
 }
 
 .shimmer-surface {
   position: relative;
   overflow: hidden;
-  background-color: #edf2f7;
+  background-color: #f1f3f6;
 }
 
 .dark .shimmer-surface {
-  background-color: #0d1014;
+  background-color: #111419;
 }
 
 .shimmer-surface::after {
   content: '';
   position: absolute;
   inset: 0;
-  transform: translate3d(-120%, 0, 0);
+  transform: translate3d(-100%, 0, 0);
   background: linear-gradient(
-    105deg,
-    transparent 18%,
-    rgba(255, 255, 255, 0.62) 50%,
-    rgba(245, 166, 35, 0.08) 58%,
-    transparent 82%
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
   );
   will-change: transform;
-  animation: shimmerSweep 1.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation: shimmerSweep 1.8s ease-in-out infinite;
 }
 
 .dark .shimmer-surface::after {
   background: linear-gradient(
-    105deg,
-    transparent 18%,
-    rgba(243, 245, 248, 0.075) 50%,
-    rgba(245, 166, 35, 0.05) 58%,
-    transparent 82%
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.035) 50%,
+    transparent 100%
   );
 }
 
 @keyframes preloaderRail {
   0% {
-    transform: translate3d(-110%, 0, 0) scaleX(0.7);
-  }
-  50% {
-    transform: translate3d(90%, 0, 0) scaleX(1.15);
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    transform: translate3d(320%, 0, 0) scaleX(0.7);
+    transform: translate3d(300%, 0, 0);
   }
 }
 
