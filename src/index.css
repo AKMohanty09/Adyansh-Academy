@@ -249,16 +249,7 @@ h4,
   }
 }
 
-@keyframes toastSlideDown {
-  0% {
-    opacity: 0;
-    transform: translateY(-12px) scale(0.98);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
+
 
 @keyframes toastEnter {
   0% {
@@ -271,54 +262,7 @@ h4,
   }
 }
 
-@keyframes toastIconPop {
-  0% {
-    opacity: 0;
-    transform: scale(0.55) rotate(-12deg);
-  }
-  70% {
-    opacity: 1;
-    transform: scale(1.1) rotate(2deg);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
 
-@keyframes toastErrorShake {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  20% {
-    transform: translate3d(-4px, 0, 0);
-  }
-  45% {
-    transform: translate3d(4px, 0, 0);
-  }
-  70% {
-    transform: translate3d(-2px, 0, 0);
-  }
-  90% {
-    transform: translate3d(2px, 0, 0);
-  }
-}
-
-@keyframes toastCheckStroke {
-  0% {
-    stroke-dashoffset: 24;
-  }
-  100% {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes toastCountdown {
-  to {
-    transform: scaleX(0);
-  }
-}
 
 .animate-podium-rise {
   animation: podiumRise 220ms cubic-bezier(0.2, 0, 0, 1) both;
@@ -340,26 +284,8 @@ h4,
   animation: toastSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.animate-toast-down {
-  animation: toastSlideDown 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
 .animate-toast-enter {
   animation: toastEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-toast-icon {
-  animation: toastIconPop 380ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-toast-error-nudge {
-  animation: toastErrorShake 420ms 120ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
-.animate-toast-check {
-  stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  animation: toastCheckStroke 320ms 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .title-marquee-container {
@@ -493,38 +419,7 @@ h4,
   }
 }
 
-@keyframes actionCardIn {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.96);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
 
-@keyframes loaderArcSpin {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes loaderDotPulse {
-  0%,
-  80%,
-  100% {
-    opacity: 0.25;
-    transform: scale(0.75);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
 
 @keyframes orbitSlow {
   from {
@@ -594,18 +489,7 @@ h4,
   animation: actionOverlayIn 160ms ease-out both;
 }
 
-.animate-action-card {
-  animation: actionCardIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
 
-.animate-loader-arc {
-  will-change: transform;
-  animation: loaderArcSpin 0.85s linear infinite;
-}
-
-.animate-loader-dot {
-  animation: loaderDotPulse 1.3s ease-in-out infinite;
-}
 
 .animate-orbit-slow {
   transform-origin: center;
@@ -648,12 +532,7 @@ h4,
   .animate-drawer-in,
   .animate-preloader-rail,
   .animate-toast-enter,
-  .animate-toast-icon,
-  .animate-toast-error-nudge,
   .animate-action-overlay,
-  .animate-action-card,
-  .animate-loader-arc,
-  .animate-loader-dot,
   .animate-orbit-slow,
   .animate-orbit-reverse,
   .animate-status-ring,
@@ -669,8 +548,7 @@ h4,
   }
 
   .animate-circle-draw,
-  .animate-check-draw,
-  .animate-toast-check {
+  .animate-check-draw {
     animation: none;
     stroke-dashoffset: 0;
   }

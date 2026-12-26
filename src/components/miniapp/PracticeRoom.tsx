@@ -213,12 +213,16 @@ export function PracticeRoom({
         : undefined;
     setAnswers((prev) => ({ ...prev, [qId]: { selectedIndex, marked } }));
     if (attemptId) {
-      await studentApi.post(`/api/student/practice/${attemptId}/answer`, {
-        questionId: qId,
-        selectedIndex,
-        isMarkedForReview: marked,
-        responseTimeSeconds,
-      }).catch(() => {});
+      await studentApi.post(
+        `/api/student/practice/${attemptId}/answer`,
+        {
+          questionId: qId,
+          selectedIndex,
+          isMarkedForReview: marked,
+          responseTimeSeconds,
+        },
+        { silent: true },
+      ).catch(() => {});
     }
   };
 

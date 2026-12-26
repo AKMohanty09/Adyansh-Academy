@@ -467,9 +467,13 @@ export function CheckoutPage({
             setVerificationNote('');
             setPaymentCancelled(true);
             studentApi
-              .post(`/api/student/payments/${encodeURIComponent(created.order.id)}/mark-failed`, {
-                reason: 'Checkout window closed by student before payment completed.',
-              })
+              .post(
+                `/api/student/payments/${encodeURIComponent(created.order.id)}/mark-failed`,
+                {
+                  reason: 'Checkout window closed by student before payment completed.',
+                },
+                { silent: true },
+              )
               .catch(() => {});
           },
         },
@@ -497,11 +501,15 @@ export function CheckoutPage({
               status: string;
               error?: string;
               message?: string;
-            }>(`/api/student/payments/${encodeURIComponent(created.order.id)}/verify-razorpay`, {
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
+            }>(
+              `/api/student/payments/${encodeURIComponent(created.order.id)}/verify-razorpay`,
+              {
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              },
+              { silent: true },
+            );
 
             if (verifiedRes.verified && verifiedRes.enrolled !== false && verifiedRes.status === 'VERIFIED') {
               onPaymentResolved(created.order.id, 'verified');

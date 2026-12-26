@@ -53,14 +53,6 @@ export function ActionLoaderViewport() {
 
   return (
     <>
-      {/* Calm top-edge 2px hairline progress bar */}
-      <div
-        aria-hidden="true"
-        className="fixed top-0 inset-x-0 z-[170] h-[2px] bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden pointer-events-none"
-      >
-        <div className="h-full w-1/3 bg-[#18324D] dark:bg-slate-200 animate-preloader-rail" />
-      </div>
-
       {/* Subtle matte backdrop + understated institutional status card */}
       {showCard && (
         <div
