@@ -1,18 +1,24 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Calendar,
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
+  Eye,
   ImagePlus,
   Palette,
   RefreshCw,
+  Search,
   Send,
   Trash2,
   Upload,
   Users,
   Webhook,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
@@ -36,6 +42,11 @@ import { MathText } from '../MathText';
 import { BrandLogo } from '../BrandLogo';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
+import {
+  DateTimePicker,
+  formatDisplayDateTime,
+  formatLocalDateTimeFromDate,
+} from '../DateTimePickers';
 
 interface AdminAnnouncementRow extends Announcement {
   courseName?: string;
@@ -44,20 +55,69 @@ interface AdminAnnouncementRow extends Announcement {
   sentCount?: number;
 }
 
+interface AnnouncementPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
+
+interface AnnouncementCounts {
+  all: number;
+  scheduled: number;
+  sent: number;
+  failed: number;
+  totalDelivered: number;
+}
+
 interface AdminStudentRow extends Student {
   enrollments?: CourseEnrollment[];
 }
 
+const ANNOUNCEMENTS_PAGE_SIZE = 10;
+
 function toLocalDatetimeValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return formatLocalDateTimeFromDate(date);
+}
+
+function buildPageNumbers(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(total - 1, current + 1);
+  if (left > 2) pages.push('ellipsis');
+  for (let p = left; p <= right; p++) pages.push(p);
+  if (right < total - 1) pages.push('ellipsis');
+  pages.push(total);
+  return pages;
 }
 
 // ---- Announcements & Bot Notifications ----
 export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const [items, setItems] = useState<AdminAnnouncementRow[]>([]);
+  const [pagination, setPagination] = useState<AnnouncementPagination>({
+    page: 1,
+    limit: ANNOUNCEMENTS_PAGE_SIZE,
+    total: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  });
+  const [counts, setCounts] = useState<AnnouncementCounts>({
+    all: 0,
+    scheduled: 0,
+    sent: 0,
+    failed: 0,
+    totalDelivered: 0,
+  });
   const [courses, setCourses] = useState<Course[]>([]);
   const [students, setStudents] = useState<AdminStudentRow[]>([]);
+
+  // Composer state
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -66,27 +126,86 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
   const [studentId, setStudentId] = useState('');
   const [deliveryMode, setDeliveryMode] = useState<'now' | 'schedule'>('now');
   const [scheduledFor, setScheduledFor] = useState(() => toLocalDatetimeValue(new Date(Date.now() + 3600_000)));
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'scheduled' | 'sent'>('all');
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  // History filter / search / pagination state
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'scheduled' | 'sent' | 'failed'>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+
+  // UI state
   const [sending, setSending] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [selectedRow, setSelectedRow] = useState<AdminAnnouncementRow | null>(null);
   const [loading, setLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(false);
 
-  const load = async () => {
-    const [a, c, s] = await Promise.all([
-      adminApi.get<{ announcements: AdminAnnouncementRow[] }>('/api/admin/announcements'),
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 260);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  const loadDirectory = useCallback(async () => {
+    const [c, s] = await Promise.all([
       adminApi.get<{ courses: Course[] }>('/api/admin/curriculum'),
       adminApi.get<{ students: AdminStudentRow[] }>('/api/admin/students'),
     ]);
-    setItems(a.announcements);
     setCourses(c.courses);
     setStudents(s.students);
-    if (!courseId && c.courses.length > 0) setCourseId(c.courses[0].id);
-    if (!studentId && s.students.length > 0) setStudentId(s.students[0].id);
-  };
+    setCourseId((prev) => prev || (c.courses[0]?.id ?? ''));
+    setStudentId((prev) => prev || (s.students[0]?.id ?? ''));
+  }, []);
+
+  const loadAnnouncements = useCallback(
+    async (opts?: { page?: number; status?: string; search?: string; silent?: boolean }) => {
+      const targetPage = opts?.page ?? page;
+      const targetStatus = opts?.status ?? historyFilter;
+      const targetSearch = opts?.search ?? debouncedSearch;
+      if (!opts?.silent) setListLoading(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(targetPage),
+          limit: String(ANNOUNCEMENTS_PAGE_SIZE),
+          status: targetStatus,
+        });
+        if (targetSearch) params.set('search', targetSearch);
+        const res = await adminApi.get<{
+          announcements: AdminAnnouncementRow[];
+          pagination?: AnnouncementPagination;
+          counts?: AnnouncementCounts;
+        }>(`/api/admin/announcements?${params.toString()}`);
+        setItems(res.announcements || []);
+        if (res.pagination) {
+          setPagination(res.pagination);
+          if (res.pagination.page !== targetPage) {
+            setPage(res.pagination.page);
+          }
+        }
+        if (res.counts) {
+          setCounts(res.counts);
+        }
+      } finally {
+        setListLoading(false);
+      }
+    },
+    [page, historyFilter, debouncedSearch],
+  );
 
   useEffect(() => {
-    load().catch(() => {}).finally(() => setLoading(false));
+    Promise.all([loadDirectory(), loadAnnouncements({ page: 1, silent: true })])
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, [refreshSignal]);
+
+  useEffect(() => {
+    if (loading) return;
+    loadAnnouncements().catch(() => {});
+  }, [page, historyFilter, debouncedSearch]);
 
   const allEnrollments = useMemo(
     () => students.flatMap((st) => st.enrollments || []),
@@ -111,6 +230,16 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     return audienceCounts.allActiveCount;
   }, [recipientScope, studentId, courseId, students, audienceCounts]);
 
+  const previewAudienceLabel = useMemo(() => {
+    const courseName = courses.find((c) => c.id === courseId)?.name;
+    const studentName = students.find((s) => s.id === studentId)?.name;
+    return describeAnnouncementAudience({
+      recipientScope,
+      courseName,
+      studentName,
+    });
+  }, [recipientScope, courseId, studentId, courses, students]);
+
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -119,6 +248,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
       toast.error('Please pick a PNG, JPG, or WebP image file.');
       return;
     }
+    setUploadingImage(true);
     try {
       const uploaded = await uploadImageFileToDatabase(file, {
         category: 'announcement',
@@ -130,7 +260,28 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
       toast.success('Image saved to database & attached to announcement.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to upload image to database.');
+    } finally {
+      setUploadingImage(false);
     }
+  };
+
+  const resetComposer = () => {
+    setTitle('');
+    setBody('');
+    setImageUrl('');
+  };
+
+  const duplicateIntoComposer = (ann: AdminAnnouncementRow) => {
+    setTitle(ann.title);
+    setBody(ann.body);
+    setImageUrl(ann.imageUrl || '');
+    if (ann.recipientScope) setRecipientScope(ann.recipientScope);
+    if (ann.courseId) setCourseId(ann.courseId);
+    if (ann.targetStudentId) setStudentId(ann.targetStudentId);
+    setDeliveryMode('now');
+    setSelectedRow(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast.info('Loaded announcement into composer.');
   };
 
   const submit = async (e: FormEvent) => {
@@ -163,11 +314,9 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
         courseId: recipientScope === 'course_students' ? courseId : undefined,
         studentId: recipientScope === 'single_student' ? studentId : undefined,
       });
-      setTitle('');
-      setBody('');
-      setImageUrl('');
+      resetComposer();
       if (res.scheduled) {
-        toast.success(`Scheduled for ${new Date(scheduledFor).toLocaleString('en-IN')} (~${res.estimatedRecipients ?? targetCount} student chat(s)).`);
+        toast.success(`Scheduled for ${formatDisplayDateTime(scheduledFor)} (~${res.estimatedRecipients ?? targetCount} student chat(s)).`);
       } else if (res.delivery) {
         toast.success(`Sent via Telegram bot to ${res.delivery.sent} of ${res.delivery.attempted} student chat(s).`);
         if (res.delivery.failed > 0 && res.delivery.errors.length > 0) {
@@ -176,7 +325,8 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
       } else {
         toast.success('Announcement processed.');
       }
-      await load();
+      setPage(1);
+      await loadAnnouncements({ page: 1 });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send announcement.');
     } finally {
@@ -198,7 +348,8 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
       } else {
         toast.success(`Dispatched "${ann.title}".`);
       }
-      await load();
+      setSelectedRow(null);
+      await loadAnnouncements();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not dispatch announcement.');
     } finally {
@@ -211,7 +362,11 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     try {
       await adminApi.del(`/api/admin/announcements/${ann.id}`);
       toast.info(`Removed "${ann.title}".`);
-      await load();
+      setConfirmDeleteId('');
+      setSelectedRow(null);
+      const nextPage = items.length === 1 && page > 1 ? page - 1 : page;
+      setPage(nextPage);
+      await loadAnnouncements({ page: nextPage });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not delete announcement.');
     } finally {
@@ -219,29 +374,58 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     }
   };
 
-  const filteredItems = useMemo(() => {
-    if (historyFilter === 'scheduled') return items.filter((i) => i.status === 'scheduled');
-    if (historyFilter === 'sent') return items.filter((i) => i.status !== 'scheduled');
-    return items;
-  }, [items, historyFilter]);
-
-  const scheduledCount = items.filter((i) => i.status === 'scheduled').length;
-  const sentHistoryCount = items.filter((i) => i.status !== 'scheduled').length;
+  const rangeStart = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
+  const rangeEnd = Math.min(pagination.total, pagination.page * pagination.limit);
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(pagination.page, pagination.totalPages),
+    [pagination.page, pagination.totalPages],
+  );
 
   return (
     <div className="space-y-6">
+      {/* Compact Institutional Summary Metrics Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-outline-variant rounded-[14px] bg-white dark:bg-surface-container divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-outline-variant overflow-hidden">
+        <div className="px-5 py-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-outline">Total Announcements</p>
+          <p className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-on-surface tabular-nums">
+            {counts.all}
+          </p>
+        </div>
+        <div className="px-5 py-4 border-l border-slate-200 dark:border-outline-variant lg:border-l-0">
+          <p className="text-xs font-medium text-slate-500 dark:text-outline">Scheduled Queue</p>
+          <p className="mt-1 font-display text-2xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+            {counts.scheduled}
+          </p>
+        </div>
+        <div className="px-5 py-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-outline">Delivered Broadcasts</p>
+          <p className="mt-1 font-display text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+            {counts.sent}
+          </p>
+        </div>
+        <div className="px-5 py-4 border-l border-slate-200 dark:border-outline-variant lg:border-l-0">
+          <p className="text-xs font-medium text-slate-500 dark:text-outline">Messages Reached</p>
+          <p className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-on-surface tabular-nums">
+            {counts.totalDelivered.toLocaleString('en-IN')}
+          </p>
+        </div>
+      </div>
 
+      {/* Top Split: Composer + Live Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <form onSubmit={submit} className="lg:col-span-7 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+        <form
+          onSubmit={submit}
+          className="lg:col-span-7 p-5 sm:p-6 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-outline-variant">
+            <div className="inline-flex items-center p-1 rounded-[10px] bg-slate-100 dark:bg-surface-high">
               <button
                 type="button"
                 onClick={() => setDeliveryMode('now')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 h-8 text-xs font-semibold rounded-[8px] transition-colors cursor-pointer whitespace-nowrap ${
                   deliveryMode === 'now'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface shadow-xs'
+                    : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'
                 }`}
               >
                 <Send className="w-3.5 h-3.5" /> Send Now
@@ -254,26 +438,31 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                     setScheduledFor(toLocalDatetimeValue(new Date(Date.now() + 3600_000)));
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 h-8 text-xs font-semibold rounded-[8px] transition-colors cursor-pointer whitespace-nowrap ${
                   deliveryMode === 'schedule'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface shadow-xs'
+                    : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'
                 }`}
               >
                 <Clock className="w-3.5 h-3.5" /> Schedule
               </button>
             </div>
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-on-surface-variant tabular-nums">
               <Users className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-              {targetCount} active student {targetCount === 1 ? 'chat' : 'chats'} matched
+              <span>
+                {targetCount} active student {targetCount === 1 ? 'chat' : 'chats'} matched
+              </span>
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium mb-1">Target Audience Variant</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                Target Audience
+              </label>
               <CustomSelect
-                size="sm"
+                size="md"
                 value={recipientScope}
                 onChange={(val) => setRecipientScope(val as AnnouncementRecipientScope)}
                 options={[
@@ -309,9 +498,11 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
             {recipientScope === 'course_students' && (
               <div>
-                <label className="block text-xs font-medium mb-1">Select Course</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                  Select Course
+                </label>
                 <CustomSelect
-                  size="sm"
+                  size="md"
                   value={courseId}
                   onChange={setCourseId}
                   options={
@@ -333,9 +524,11 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
             {recipientScope === 'single_student' && (
               <div>
-                <label className="block text-xs font-medium mb-1">Select Student</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                  Select Student
+                </label>
                 <CustomSelect
-                  size="sm"
+                  size="md"
                   value={studentId}
                   onChange={setStudentId}
                   options={
@@ -357,62 +550,98 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
             {deliveryMode === 'schedule' && (
               <div className={recipientScope === 'course_students' || recipientScope === 'single_student' ? 'sm:col-span-2' : ''}>
-                <label className="block text-xs font-medium mb-1">Schedule Date &amp; Time</label>
-                <div className="relative">
-                  <input
-                    type="datetime-local"
-                    required
-                    value={scheduledFor}
-                    onChange={(e) => setScheduledFor(e.target.value)}
-                    className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                </div>
+                <label
+                  htmlFor="ann-schedule-dt"
+                  className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5"
+                >
+                  Schedule Date &amp; Time
+                </label>
+                <DateTimePicker
+                  id="ann-schedule-dt"
+                  required
+                  value={scheduledFor}
+                  onChange={setScheduledFor}
+                  placeholder="Pick schedule date & time"
+                  ariaLabel="Announcement schedule date and time"
+                />
               </div>
             )}
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1">Announcement Title</label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="ann-title"
+                className="text-xs font-semibold text-slate-700 dark:text-on-surface-variant"
+              >
+                Announcement Title
+              </label>
+              <span className="text-[11px] text-slate-400 dark:text-outline tabular-nums">
+                {title.length} / 160
+              </span>
+            </div>
             <input
+              id="ann-title"
               required
               minLength={2}
               maxLength={160}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Weekend Scholarship Test Open or Special Offer"
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              placeholder="e.g., Weekend Scholarship Test Open or Live Class Update"
+              className="w-full h-10 px-3.5 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1">Message Content</label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="ann-body"
+                className="text-xs font-semibold text-slate-700 dark:text-on-surface-variant"
+              >
+                Message Content
+              </label>
+              <span className="text-[11px] text-slate-400 dark:text-outline tabular-nums">
+                {body.length} / 3000
+              </span>
+            </div>
             <textarea
+              id="ann-body"
               required
-              rows={4}
+              rows={5}
               maxLength={3000}
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Write the personal Telegram bot message students will receive..."
-              className="w-full p-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              className="w-full p-3.5 text-sm leading-relaxed rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
             />
           </div>
 
-          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+          <div className="p-4 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Optional Announcement Image
+              <span className="text-xs font-semibold text-slate-700 dark:text-on-surface-variant">
+                Attachment Image (optional)
               </span>
               <div className="flex items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium cursor-pointer">
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  {imageUrl ? 'Change Image' : 'Attach Image'}
-                  <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+                <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container hover:bg-slate-100 dark:hover:bg-surface-high text-xs font-medium cursor-pointer transition-colors">
+                  {uploadingImage ? (
+                    <ActionSpinner size="xs" />
+                  ) : (
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  )}
+                  <span>{uploadingImage ? 'Uploading...' : imageUrl ? 'Replace Image' : 'Upload Image'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingImage}
+                    onChange={handleImageUpload}
+                    className="hidden"
+                  />
                 </label>
                 {imageUrl && (
                   <button
                     type="button"
                     onClick={() => setImageUrl('')}
-                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium"
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" /> Remove
                   </button>
@@ -424,161 +653,566 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                 <img
                   src={imageUrl}
                   alt="Announcement attachment preview"
-                  className="w-24 h-16 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
+                  referrerPolicy="no-referrer"
+                  className="w-24 h-16 object-cover rounded-[8px] border border-slate-200 dark:border-outline-variant shrink-0"
                 />
-                <p className="text-xs text-slate-500">
-                  Delivered as a crisp photo + caption directly inside each student&apos;s Telegram bot chat.
+                <p className="text-xs text-slate-500 dark:text-outline leading-relaxed">
+                  Sent as a crisp photo with caption directly in each recipient&apos;s Telegram chat.
                 </p>
               </div>
             ) : (
               <input
                 value={imageUrl}
                 onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="Or paste https:// image URL (PNG/JPG/WebP)"
-                className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                placeholder="Or paste a valid https:// image URL (PNG, JPG, or WebP)"
+                className="w-full h-9 px-3 text-xs rounded-[9px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
               />
             )}
           </div>
 
-          <button
-            type="submit"
-            disabled={sending}
-            className="inline-flex items-center gap-2 h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-80 disabled:cursor-wait text-[var(--brand-on-primary)] text-xs font-semibold transition-all duration-[120ms] cursor-pointer"
-          >
-            {sending ? (
-              <ActionSpinner size="sm" />
-            ) : deliveryMode === 'schedule' ? (
-              <Calendar className="w-3.5 h-3.5" />
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            {(title || body || imageUrl) ? (
+              <button
+                type="button"
+                onClick={resetComposer}
+                className="h-10 px-4 rounded-[12px] border border-slate-200 dark:border-outline-variant text-xs font-medium text-slate-600 dark:text-on-surface-variant hover:bg-slate-50 dark:hover:bg-surface-high transition-colors cursor-pointer"
+              >
+                Clear Draft
+              </button>
             ) : (
-              <Send className="w-3.5 h-3.5" />
+              <span className="text-xs text-slate-400 dark:text-outline">
+                Ready to deliver via Telegram bot
+              </span>
             )}
-            <span>
-              {sending
-                ? deliveryMode === 'schedule'
-                  ? 'Scheduling...'
-                  : 'Sending...'
-                : deliveryMode === 'schedule'
-                  ? 'Schedule Bot Announcement'
-                  : 'Send 1-to-1 via Telegram Bot'}
-            </span>
-          </button>
+            <button
+              type="submit"
+              disabled={sending || uploadingImage}
+              className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-75 disabled:cursor-wait text-[var(--brand-on-primary)] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {sending ? (
+                <ActionSpinner size="sm" />
+              ) : deliveryMode === 'schedule' ? (
+                <Calendar className="w-3.5 h-3.5" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {sending
+                  ? deliveryMode === 'schedule'
+                    ? 'Scheduling...'
+                    : 'Sending...'
+                  : deliveryMode === 'schedule'
+                    ? 'Schedule Announcement'
+                    : 'Send Announcement Now'}
+              </span>
+            </button>
+          </div>
         </form>
 
-        <section className="lg:col-span-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-display text-sm font-semibold">Scheduled Queue &amp; Delivery Log</h3>
-            <div className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs">
+        {/* Right Column: Live Student Message Preview */}
+        <aside className="lg:col-span-5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 dark:border-outline-variant">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-on-surface">
+              <Eye className="w-3.5 h-3.5 text-slate-500 dark:text-outline" />
+              <span>Recipient Preview</span>
+            </div>
+            <span className="text-[11px] text-slate-500 dark:text-outline">
+              {deliveryMode === 'schedule' ? 'Scheduled delivery' : 'Instant delivery'}
+            </span>
+          </div>
+
+          <div className="p-5 bg-slate-50/70 dark:bg-surface-lowest">
+            <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
+              {imageUrl && (
+                <img
+                  src={imageUrl}
+                  alt="Preview banner"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-44 object-cover border-b border-slate-100 dark:border-outline-variant"
+                />
+              )}
+              <div className="p-4 space-y-2">
+                <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface leading-snug">
+                  {title.trim() || 'Announcement title appears here'}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-on-surface-variant whitespace-pre-wrap leading-relaxed min-h-[72px]">
+                  {body.trim() || 'As you compose your announcement, this preview shows exactly how students will read it inside their Telegram bot chat.'}
+                </p>
+                <div className="pt-2 border-t border-slate-100 dark:border-outline-variant/80 flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-outline tabular-nums">
+                  <span className="truncate">{previewAudienceLabel}</span>
+                  <span className="shrink-0">
+                    {deliveryMode === 'schedule' && scheduledFor
+                      ? formatDisplayDateTime(scheduledFor)
+                      : 'Now'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-outline-variant/70 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline">
+              <span>Estimated reach</span>
+              <span className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
+                {targetCount} {targetCount === 1 ? 'student' : 'students'}
+              </span>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Full-Width Broadcast Queue & History Ledger (10 Items Per Page) */}
+      <section className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
+        {/* Toolbar */}
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-outline-variant flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="space-y-0.5">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-on-surface">
+              Broadcast Queue &amp; Delivery History
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
+              {pagination.total === 0
+                ? 'No matching announcements'
+                : `Showing ${rangeStart}–${rangeEnd} of ${pagination.total} announcements · 10 per page`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Search */}
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search title, message, audience..."
+                aria-label="Search announcements"
+                className="w-full h-9 pl-8 pr-7 text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:border-[var(--brand-primary)]"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-on-surface cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Segmented Status Filter */}
+            <div className="inline-flex items-center p-1 rounded-[10px] bg-slate-100 dark:bg-surface-high text-xs overflow-x-auto max-w-full">
               {([
-                ['all', `All (${items.length})`],
-                ['scheduled', `Scheduled (${scheduledCount})`],
-                ['sent', `Sent (${sentHistoryCount})`],
+                ['all', `All (${counts.all})`],
+                ['scheduled', `Scheduled (${counts.scheduled})`],
+                ['sent', `Delivered (${counts.sent})`],
+                ['failed', `Failed (${counts.failed})`],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setHistoryFilter(key)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  onClick={() => {
+                    setHistoryFilter(key);
+                    setPage(1);
+                    setConfirmDeleteId('');
+                  }}
+                  className={`px-2.5 h-7 rounded-[7px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
                     historyFilter === key
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-white dark:bg-surface-container text-slate-900 dark:text-on-surface shadow-xs'
+                      : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'
                   }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={() => loadAnnouncements()}
+              disabled={listLoading}
+              aria-label="Refresh announcements"
+              className="h-9 px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-lowest hover:bg-slate-50 dark:hover:bg-surface-high text-slate-600 dark:text-on-surface-variant text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${listLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </div>
+        </div>
 
-          {loading && items.length === 0 ? (
+        {/* Table / List Body */}
+        {loading && items.length === 0 ? (
+          <div className="p-5">
             <AppPreloader variant="admin_list" fullScreen={false} message="Loading announcements..." />
-          ) : filteredItems.length === 0 ? (
-            <p className="text-xs text-slate-500 p-5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
-              {historyFilter === 'scheduled'
-                ? 'No scheduled announcements waiting in the queue.'
-                : 'No announcements in this view yet.'}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="px-6 py-14 text-center space-y-2">
+            <p className="font-display text-sm font-semibold text-slate-900 dark:text-on-surface">
+              {debouncedSearch
+                ? 'No announcements match your search'
+                : historyFilter === 'scheduled'
+                  ? 'No scheduled announcements in the queue'
+                  : historyFilter === 'failed'
+                    ? 'No failed announcements'
+                    : 'No announcements sent yet'}
             </p>
-          ) : (
-            <div className="space-y-3 max-h-[680px] overflow-y-auto pr-0.5">
-              {filteredItems.map((a) => {
-                const isScheduled = a.status === 'scheduled';
-                const isFailed = a.status === 'failed';
-                const audienceLabel =
-                  a.audienceLabel ||
-                  a.courseName ||
-                  describeAnnouncementAudience({
-                    recipientScope: a.recipientScope,
-                    studentName: a.targetStudentName,
-                  });
-                const timestamp = isScheduled && a.scheduledFor
-                  ? `Scheduled: ${new Date(a.scheduledFor).toLocaleString('en-IN')}`
-                  : `Sent: ${new Date(a.sentAt || a.createdAt).toLocaleString('en-IN')}`;
+            <p className="text-xs text-slate-500 dark:text-outline">
+              {debouncedSearch
+                ? 'Try clearing your search or switching the status tab above.'
+                : 'Use the composer above to publish or schedule your first Telegram announcement.'}
+            </p>
+            {(debouncedSearch || historyFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedSearch('');
+                  setHistoryFilter('all');
+                  setPage(1);
+                }}
+                className="mt-2 h-8 px-3.5 rounded-[9px] border border-slate-300 dark:border-outline-variant text-xs font-medium text-slate-700 dark:text-on-surface hover:bg-slate-50 dark:hover:bg-surface-high cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[760px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-outline-variant bg-slate-50/60 dark:bg-surface-lowest/70 text-[11px] font-semibold text-slate-500 dark:text-outline">
+                  <th className="py-3 pl-5 pr-3">Announcement</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Audience</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">Reach</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Schedule / Sent</th>
+                  <th className="py-3 pl-3 pr-5 whitespace-nowrap text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-outline-variant/80 text-xs">
+                {items.map((a) => {
+                  const isScheduled = a.status === 'scheduled';
+                  const isFailed = a.status === 'failed';
+                  const audienceLabel =
+                    a.audienceLabel ||
+                    a.courseName ||
+                    describeAnnouncementAudience({
+                      recipientScope: a.recipientScope,
+                      studentName: a.targetStudentName,
+                    });
+                  const timestamp = isScheduled && a.scheduledFor
+                    ? new Date(a.scheduledFor).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : new Date(a.sentAt || a.createdAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
 
-                return (
-                  <article key={a.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      <span
-                        className={`font-semibold ${
-                          isScheduled
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : isFailed
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {isScheduled ? 'Scheduled' : isFailed ? 'Failed' : 'Delivered'}
-                      </span>
-                      {' · '}
-                      {audienceLabel}
-                      {' · '}
-                      {isScheduled
-                        ? `~${a.attemptedCount ?? a.recipientCount} targeted`
-                        : `${a.sentCount ?? a.recipientCount}/${a.attemptedCount ?? a.recipientCount} delivered`}
-                      {' · '}
-                      {timestamp}
-                    </p>
-                    <div className="flex items-start gap-3">
-                      {a.imageUrl && (
-                        <img
-                          src={a.imageUrl}
-                          alt={a.title}
-                          className="w-16 h-16 object-cover rounded-lg border border-slate-200 dark:border-slate-800 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <h4 className="font-display text-sm font-semibold">{a.title}</h4>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 whitespace-pre-wrap">{a.body}</p>
-                        {a.error && <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">{a.error}</p>}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-end gap-2 pt-1">
-                      {(isScheduled || isFailed) && (
+                  const isConfirmingDelete = confirmDeleteId === a.id;
+
+                  return (
+                    <tr
+                      key={a.id}
+                      className="group hover:bg-slate-50/80 dark:hover:bg-surface-high/40 transition-colors"
+                    >
+                      <td className="py-3.5 pl-5 pr-3 max-w-[340px]">
                         <button
                           type="button"
-                          disabled={busyId === a.id}
-                          onClick={() => sendScheduledNow(a)}
-                          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-[var(--brand-on-primary)] text-xs font-semibold"
+                          onClick={() => setSelectedRow(a)}
+                          className="flex items-start gap-3 text-left w-full cursor-pointer"
                         >
-                          <Send className="w-3 h-3" />
-                          {busyId === a.id ? 'Sending...' : 'Send Now'}
+                          {a.imageUrl && (
+                            <img
+                              src={a.imageUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="w-11 h-11 rounded-[8px] object-cover border border-slate-200 dark:border-outline-variant shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-display font-semibold text-slate-900 dark:text-on-surface truncate group-hover:text-[var(--brand-text)] transition-colors">
+                              {a.title}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-outline line-clamp-1 mt-0.5">
+                              {a.body}
+                            </p>
+                            {a.error && (
+                              <p className="text-[11px] text-red-600 dark:text-red-400 truncate mt-0.5">
+                                {a.error}
+                              </p>
+                            )}
+                          </div>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={busyId === a.id}
-                        onClick={() => deleteAnnouncement(a)}
-                        aria-label={`Delete announcement ${a.title}`}
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:text-red-600 text-xs font-medium disabled:opacity-60"
-                      >
-                        <Trash2 className="w-3 h-3" /> Delete
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+                      </td>
+                      <td className="py-3.5 px-3 text-slate-600 dark:text-on-surface-variant whitespace-nowrap max-w-[180px] truncate">
+                        {audienceLabel}
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 font-semibold ${
+                            isScheduled
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : isFailed
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {isScheduled ? (
+                            <Clock className="w-3.5 h-3.5" />
+                          ) : isFailed ? (
+                            <AlertCircle className="w-3.5 h-3.5" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          {isScheduled ? 'Scheduled' : isFailed ? 'Failed' : 'Delivered'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-on-surface-variant whitespace-nowrap">
+                        {isScheduled
+                          ? `~${a.attemptedCount ?? a.recipientCount}`
+                          : `${a.sentCount ?? a.recipientCount}/${a.attemptedCount ?? a.recipientCount}`}
+                      </td>
+                      <td className="py-3.5 px-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-outline whitespace-nowrap">
+                        {timestamp}
+                      </td>
+                      <td className="py-3.5 pl-3 pr-5 whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {(isScheduled || isFailed) && (
+                            <button
+                              type="button"
+                              disabled={busyId === a.id}
+                              onClick={() => sendScheduledNow(a)}
+                              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[8px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-[var(--brand-on-primary)] text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Send className="w-3 h-3" />
+                              {busyId === a.id ? 'Sending...' : 'Send Now'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => duplicateIntoComposer(a)}
+                            title="Load into composer"
+                            aria-label={`Duplicate ${a.title}`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-slate-200 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRow(a)}
+                            title="View full announcement"
+                            aria-label={`View ${a.title}`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-slate-200 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          {isConfirmingDelete ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busyId === a.id}
+                                onClick={() => deleteAnnouncement(a)}
+                                className="h-8 px-2.5 rounded-[8px] bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                              >
+                                {busyId === a.id ? '...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId('')}
+                                className="h-8 px-2 rounded-[8px] border border-slate-200 dark:border-outline-variant text-[11px] text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyId === a.id}
+                              onClick={() => setConfirmDeleteId(a.id)}
+                              title="Delete announcement"
+                              aria-label={`Delete announcement ${a.title}`}
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-slate-200 dark:border-outline-variant text-slate-500 dark:text-outline hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/60 cursor-pointer disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Pagination Footer (Always clear for multi-page navigation) */}
+        {pagination.total > 0 && (
+          <div className="px-5 py-3.5 border-t border-slate-200 dark:border-outline-variant bg-slate-50/50 dark:bg-surface-lowest/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
+              Page <span className="font-semibold text-slate-900 dark:text-on-surface">{pagination.page}</span> of{' '}
+              <span className="font-semibold text-slate-900 dark:text-on-surface">{pagination.totalPages}</span>
+              {' · '}
+              {rangeStart}–{rangeEnd} of {pagination.total}
+            </p>
+
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                disabled={!pagination.hasPrev || listLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                aria-label="Previous page"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[8px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-xs font-medium text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+
+              {pageNumbers.map((num, idx) =>
+                num === 'ellipsis' ? (
+                  <span key={`e-${idx}`} className="px-1.5 text-xs text-slate-400">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={num}
+                    type="button"
+                    disabled={listLoading}
+                    onClick={() => setPage(num)}
+                    aria-current={num === pagination.page ? 'page' : undefined}
+                    className={`min-w-[32px] h-8 px-2 rounded-[8px] text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                      num === pagination.page
+                        ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)]'
+                        : 'border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high'
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ),
+              )}
+
+              <button
+                type="button"
+                disabled={!pagination.hasNext || listLoading}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                aria-label="Next page"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[8px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-xs font-medium text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-          )}
-        </section>
-      </div>
+          </div>
+        )}
+      </section>
+
+      {/* Detail Inspector Modal */}
+      {selectedRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/45 dark:bg-black/65"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Announcement details"
+          onClick={() => setSelectedRow(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container shadow-[0_24px_60px_-14px_rgba(2,16,26,0.35)] dark:shadow-[0_28px_68px_-14px_rgba(0,0,0,0.85)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-outline-variant">
+              <div className="min-w-0">
+                <h4 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                  {selectedRow.title}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-outline mt-0.5 tabular-nums">
+                  {selectedRow.status === 'scheduled'
+                    ? 'Scheduled'
+                    : selectedRow.status === 'failed'
+                      ? 'Failed'
+                      : 'Delivered'}
+                  {' · '}
+                  {selectedRow.audienceLabel ||
+                    selectedRow.courseName ||
+                    describeAnnouncementAudience({
+                      recipientScope: selectedRow.recipientScope,
+                      studentName: selectedRow.targetStudentName,
+                    })}
+                  {' · '}
+                  {selectedRow.status === 'scheduled'
+                    ? `~${selectedRow.attemptedCount ?? selectedRow.recipientCount} targeted`
+                    : `${selectedRow.sentCount ?? selectedRow.recipientCount}/${selectedRow.attemptedCount ?? selectedRow.recipientCount} delivered`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRow(null)}
+                aria-label="Close details"
+                className="p-1.5 rounded-[8px] text-slate-400 hover:text-slate-800 dark:hover:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[65vh] overflow-y-auto">
+              {selectedRow.imageUrl && (
+                <img
+                  src={selectedRow.imageUrl}
+                  alt={selectedRow.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-60 object-cover rounded-[10px] border border-slate-200 dark:border-outline-variant"
+                />
+              )}
+              <p className="text-sm text-slate-700 dark:text-on-surface-variant whitespace-pre-wrap leading-relaxed">
+                {selectedRow.body}
+              </p>
+              {selectedRow.error && (
+                <div className="p-3 rounded-[10px] border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/25 text-xs text-red-700 dark:text-red-400">
+                  {selectedRow.error}
+                </div>
+              )}
+              <p className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-outline">
+                {selectedRow.status === 'scheduled' && selectedRow.scheduledFor
+                  ? `Scheduled for: ${new Date(selectedRow.scheduledFor).toLocaleString('en-IN')}`
+                  : `Sent at: ${new Date(selectedRow.sentAt || selectedRow.createdAt).toLocaleString('en-IN')}`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-outline-variant bg-slate-50/60 dark:bg-surface-lowest">
+              <button
+                type="button"
+                disabled={busyId === selectedRow.id}
+                onClick={() => deleteAnnouncement(selectedRow)}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[9px] border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => duplicateIntoComposer(selectedRow)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[9px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high text-xs font-medium cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Load in Composer
+                </button>
+                {(selectedRow.status === 'scheduled' || selectedRow.status === 'failed') && (
+                  <button
+                    type="button"
+                    disabled={busyId === selectedRow.id}
+                    onClick={() => sendScheduledNow(selectedRow)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[9px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send Now
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

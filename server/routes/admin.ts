@@ -3261,40 +3261,79 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   // ---- Announcements & Bot Notifications (Individual 1-to-1 Telegram Bot DMs + Scheduling + Images) ----
   router.get('/announcements', (req, res) => {
     const db = store.read();
-    const pg = parsePaginationQuery(req.query as Record<string, unknown>, { defaultLimit: 50, maxLimit: 200 });
+    const pg = parsePaginationQuery(req.query as Record<string, unknown>, { defaultLimit: 10, maxLimit: 100 });
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'all';
+    const statusFilter =
+      rawStatus === 'scheduled' || rawStatus === 'sent' || rawStatus === 'failed'
+        ? rawStatus
+        : 'all';
+
     const courseNameById = new Map(db.courses.map((c) => [c.id, c.name || 'Course']));
     const studentsById = new Map(db.students.map((s) => [s.id, s]));
-    const sorted = [...db.announcements].sort((a, b) => {
+
+    const enrich = (a: Announcement) => {
+      const courseName = a.courseId ? courseNameById.get(a.courseId) : undefined;
+      const targetStudent = a.targetStudentId ? studentsById.get(a.targetStudentId) : undefined;
+      const scope =
+        a.recipientScope ||
+        (targetStudent ? 'single_student' : a.courseId ? 'course_students' : 'all_students');
+      const audienceLabel = describeAnnouncementAudience({
+        recipientScope: scope,
+        courseName,
+        studentName: targetStudent?.name,
+      });
+      return {
+        ...a,
+        recipientScope: scope,
+        courseName: audienceLabel,
+        audienceLabel,
+        targetStudentName: targetStudent?.name,
+        sentCount: a.recipientCount,
+        attemptedCount: a.attemptedCount ?? a.recipientCount,
+      };
+    };
+
+    const allSorted = [...db.announcements].sort((a, b) => {
       if (a.status === 'scheduled' && b.status !== 'scheduled') return -1;
       if (b.status === 'scheduled' && a.status !== 'scheduled') return 1;
       const aTime = new Date(a.scheduledFor || a.sentAt || a.createdAt).getTime();
       const bTime = new Date(b.scheduledFor || b.sentAt || b.createdAt).getTime();
       return bTime - aTime;
     });
-    const { items, pagination } = paginateArray(sorted, pg);
+
+    const counts = {
+      all: allSorted.length,
+      scheduled: 0,
+      sent: 0,
+      failed: 0,
+      totalDelivered: 0,
+    };
+    for (const a of allSorted) {
+      if (a.status === 'scheduled') counts.scheduled += 1;
+      else if (a.status === 'failed') counts.failed += 1;
+      else counts.sent += 1;
+      if (a.status !== 'scheduled') {
+        counts.totalDelivered += Number(a.recipientCount || 0);
+      }
+    }
+
+    const enrichedAll = allSorted.map(enrich);
+    const filtered = enrichedAll.filter((a) => {
+      if (statusFilter === 'scheduled' && a.status !== 'scheduled') return false;
+      if (statusFilter === 'failed' && a.status !== 'failed') return false;
+      if (statusFilter === 'sent' && (a.status === 'scheduled' || a.status === 'failed')) return false;
+      if (pg.search) {
+        const hay = `${a.title} ${a.body} ${a.audienceLabel || ''} ${a.targetStudentName || ''}`.toLowerCase();
+        if (!hay.includes(pg.search)) return false;
+      }
+      return true;
+    });
+
+    const { items, pagination } = paginateArray(filtered, pg);
     res.json({
       pagination,
-      announcements: items.map((a) => {
-        const courseName = a.courseId ? courseNameById.get(a.courseId) : undefined;
-        const targetStudent = a.targetStudentId ? studentsById.get(a.targetStudentId) : undefined;
-        const scope =
-          a.recipientScope ||
-          (targetStudent ? 'single_student' : a.courseId ? 'course_students' : 'all_students');
-        const audienceLabel = describeAnnouncementAudience({
-          recipientScope: scope,
-          courseName,
-          studentName: targetStudent?.name,
-        });
-        return {
-          ...a,
-          recipientScope: scope,
-          courseName: audienceLabel,
-          audienceLabel,
-          targetStudentName: targetStudent?.name,
-          sentCount: a.recipientCount,
-          attemptedCount: a.attemptedCount ?? a.recipientCount,
-        };
-      }),
+      counts,
+      announcements: items,
     });
   });
 

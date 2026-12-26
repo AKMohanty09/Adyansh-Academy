@@ -28,6 +28,7 @@ import { toast } from '../../utils/toastStore';
 import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
+import { DateTimePicker } from '../DateTimePickers';
 import { GroupLiveQuizzesPage } from './GroupLiveQuizzesPage';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type {
@@ -1408,12 +1409,12 @@ export function CommunitiesView({
               {msgMode === 'schedule' && (
                 <div>
                   <label className="block text-xs font-semibold mb-1.5">Delivery Date &amp; Time</label>
-                  <input
-                    type="datetime-local"
+                  <DateTimePicker
                     required
                     value={msgScheduleAt}
-                    onChange={(e) => setMsgScheduleAt(e.target.value)}
-                    className="w-full h-10 px-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                    onChange={setMsgScheduleAt}
+                    placeholder="Select delivery date & time"
+                    ariaLabel="Message delivery date and time"
                   />
                 </div>
               )}

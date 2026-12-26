@@ -25,6 +25,7 @@ import { SUBJECT_ICONS, SubjectIcon } from '../SubjectIcon';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { McqManagerView } from './McqManagerView';
 import { CustomSelect } from '../CustomSelect';
+import { CalendarPicker } from '../DateTimePickers';
 import { RichCourseHtmlEditor } from './RichCourseHtmlEditor';
 import { DEFAULT_MCQ_PUBLISH_TEMPLATE } from '../../utils/mcqNotification';
 import { computeCourseDiscount, formatCoursePrice } from '../../utils/courseCard';
@@ -1156,11 +1157,11 @@ export function CoursesView({
                     <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
                       Start Date
                     </label>
-                    <input
-                      type="date"
+                    <CalendarPicker
                       value={courseForm.startDate}
-                      onChange={(e) => setCourseForm({ ...courseForm, startDate: e.target.value })}
-                      className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
+                      onChange={(val) => setCourseForm({ ...courseForm, startDate: val })}
+                      placeholder="Select start date"
+                      ariaLabel="Course start date"
                     />
                   </div>
                   <div>

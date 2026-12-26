@@ -19,6 +19,7 @@ import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
 import { ActionSpinner } from '../ActionLoaderViewport';
 import { CustomSelect } from '../CustomSelect';
+import { CalendarPicker } from '../DateTimePickers';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type { Coupon, CouponDiscountType, CouponScope } from '../../shared/types';
 
@@ -496,11 +497,11 @@ export function CouponsView({
               <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
                 Start Date (optional)
               </label>
-              <input
-                type="date"
+              <CalendarPicker
                 value={form.startsAt}
-                onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
-                className={`${THEME_INPUT_CLS} h-10 font-mono text-xs tabular-nums`}
+                onChange={(val) => setForm({ ...form, startsAt: val })}
+                placeholder="No start restriction"
+                ariaLabel="Coupon start date"
               />
             </div>
 
@@ -508,11 +509,12 @@ export function CouponsView({
               <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
                 Expiry Date (optional)
               </label>
-              <input
-                type="date"
+              <CalendarPicker
                 value={form.expiresAt}
-                onChange={(e) => setForm({ ...form, expiresAt: e.target.value })}
-                className={`${THEME_INPUT_CLS} h-10 font-mono text-xs tabular-nums`}
+                onChange={(val) => setForm({ ...form, expiresAt: val })}
+                minDate={form.startsAt || undefined}
+                placeholder="No expiry date"
+                ariaLabel="Coupon expiry date"
               />
             </div>
 

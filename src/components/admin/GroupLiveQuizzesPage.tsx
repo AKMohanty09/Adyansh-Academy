@@ -22,6 +22,7 @@ import { adminApi, getAdminToken } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
+import { DateTimePicker } from '../DateTimePickers';
 import { CircularCountdownTimer } from './CircularCountdownTimer';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type {
@@ -646,13 +647,13 @@ export function GroupLiveQuizzesPage({
               <label htmlFor="grp-ex-sched" className="block text-xs font-semibold mb-1.5">
                 Scheduled Date &amp; Time
               </label>
-              <input
+              <DateTimePicker
                 id="grp-ex-sched"
-                type="datetime-local"
                 required
                 value={scheduledStartLocal}
-                onChange={(e) => setScheduledStartLocal(e.target.value)}
-                className="w-full h-10 px-3 text-sm rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                onChange={setScheduledStartLocal}
+                placeholder="Select scheduled date & time"
+                ariaLabel="Scheduled date and time"
               />
             </div>
 
