@@ -856,7 +856,7 @@ export function StudentMiniApp({
 
   return (
     <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${activePaymentOrderId ? 'pb-0' : isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
-      {!activeLeaderboardSetId && !activePaymentOrderId && (
+      {!activeLeaderboardSetId && !activePaymentOrderId && !isStoreDetailOpen && (
         <header className="sticky top-0 z-30 h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {handleBack ? (
@@ -1040,7 +1040,7 @@ export function StudentMiniApp({
         </main>
       ) : (
 
-      <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <main className={isStoreDetailOpen ? 'w-full p-0' : 'max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6'}>
         {/* HOME: COURSE STOREFRONT & COURSE DETAIL PAGE */}
         {tab === 'home' && !selectedStoreCourse && (() => {
           const buyableCourses = catalog.filter((c) => !c.hasAccess);
@@ -1164,6 +1164,11 @@ export function StudentMiniApp({
             clockNowMs={clockNowMs}
             openFaqId={openFaqId}
             onToggleFaq={setOpenFaqId}
+            onBack={handleBack || undefined}
+            onShare={() => {
+              setLinkCopied(false);
+              setShareSheetOpen(true);
+            }}
           />
         )}
 

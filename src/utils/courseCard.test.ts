@@ -52,7 +52,8 @@ test('getCourseBatchStatus switches between Ongoing and Upcoming by calendar day
   assert.equal(ongoing.label, 'Ongoing');
   assert.equal(ongoing.prefix, 'Started on');
   assert.ok(ongoing.formattedDate.includes("14th"));
-  assert.ok(ongoing.formattedDate.includes("26"));
+  assert.ok(ongoing.formattedDate.includes("2026"));
+  assert.equal(ongoing.formattedDate.includes("'"), false);
 
   const today = getCourseBatchStatus('2026-12-20', undefined, nowMs);
   assert.equal(today?.status, 'ongoing');
@@ -126,11 +127,12 @@ test('buildCourseHighlights adapts third slot between MCQs and Validity', () => 
   );
 });
 
-test('formatCourseEndDateLabel formats valid dates in ordinal form and returns null otherwise', () => {
+test('formatCourseEndDateLabel formats valid dates in ordinal form without apostrophe and returns null otherwise', () => {
   const formatted = formatCourseEndDateLabel('2027-02-27');
   assert.ok(formatted);
   assert.ok(formatted.includes('27th'));
-  assert.ok(formatted.includes('27'));
+  assert.ok(formatted.includes('2027'));
+  assert.equal(formatted.includes("'"), false);
 
   assert.equal(formatCourseEndDateLabel(undefined), null);
   assert.equal(formatCourseEndDateLabel(''), null);

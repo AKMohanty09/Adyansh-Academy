@@ -1358,13 +1358,13 @@ export function CoursesView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
-                      Course End Date <span className="font-normal text-outline">(optional)</span>
+                      Classes End Date <span className="font-normal text-outline">(optional)</span>
                     </label>
                     <CalendarPicker
                       value={courseForm.endDate}
                       onChange={(val) => setCourseForm({ ...courseForm, endDate: val })}
-                      placeholder="Select end date"
-                      ariaLabel="Course end date"
+                      placeholder="Select classes end date"
+                      ariaLabel="Classes end date"
                     />
                   </div>
                 </div>

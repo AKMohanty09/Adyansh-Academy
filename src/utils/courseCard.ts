@@ -119,8 +119,8 @@ function getOrdinalSuffix(day: number): string {
 export function formatOrdinalShortDate(date: Date): string {
   const day = date.getDate();
   const month = date.toLocaleString('en-IN', { month: 'short' });
-  const year = String(date.getFullYear()).slice(-2);
-  return `${day}${getOrdinalSuffix(day)} ${month}'${year}`;
+  const year = date.getFullYear();
+  return `${day}${getOrdinalSuffix(day)} ${month} ${year}`;
 }
 
 function parseLocalStartDate(src?: string): Date | null {
