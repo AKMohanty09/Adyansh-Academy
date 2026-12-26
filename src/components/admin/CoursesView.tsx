@@ -20,6 +20,7 @@ import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
+import { ActionSpinner } from '../ActionLoaderViewport';
 import { SUBJECT_ICONS, SubjectIcon } from '../SubjectIcon';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { McqManagerView } from './McqManagerView';
@@ -1278,13 +1279,18 @@ export function CoursesView({
             <button
               type="submit"
               disabled={savingCourse}
-              className="h-10 px-5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-[var(--brand-on-primary)] text-xs font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 min-w-[138px] h-10 px-5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-80 disabled:cursor-wait text-[var(--brand-on-primary)] text-xs font-semibold transition-all cursor-pointer"
             >
-              {savingCourse
-                ? 'Saving...'
-                : coursePageMode === 'create'
-                  ? 'Create Course'
-                  : 'Save Changes'}
+              {savingCourse && <ActionSpinner size="sm" />}
+              <span>
+                {savingCourse
+                  ? coursePageMode === 'create'
+                    ? 'Creating...'
+                    : 'Saving...'
+                  : coursePageMode === 'create'
+                    ? 'Create Course'
+                    : 'Save Changes'}
+              </span>
             </button>
           </div>
         </form>

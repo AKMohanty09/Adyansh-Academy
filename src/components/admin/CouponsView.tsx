@@ -17,6 +17,7 @@ import {
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
+import { ActionSpinner } from '../ActionLoaderViewport';
 import { CustomSelect } from '../CustomSelect';
 import type { AdminHeaderOverride } from './AdminLayout';
 import type { Coupon, CouponDiscountType, CouponScope } from '../../shared/types';
@@ -613,9 +614,18 @@ export function CouponsView({
           <button
             type="submit"
             disabled={saving}
-            className="h-10 px-5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-[var(--brand-on-primary)] text-xs font-semibold transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 min-w-[136px] h-10 px-5 rounded-[11px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-80 disabled:cursor-wait text-[var(--brand-on-primary)] text-xs font-semibold transition-all cursor-pointer"
           >
-            {saving ? 'Saving...' : formMode === 'create' ? 'Create Coupon' : 'Save Changes'}
+            {saving && <ActionSpinner size="sm" />}
+            <span>
+              {saving
+                ? formMode === 'create'
+                  ? 'Creating...'
+                  : 'Saving...'
+                : formMode === 'create'
+                  ? 'Create Coupon'
+                  : 'Save Changes'}
+            </span>
           </button>
         </div>
       </form>

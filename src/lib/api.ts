@@ -1,5 +1,18 @@
+import { actionLoader } from '../utils/actionLoaderStore';
+
 let adminToken: string | null = null;
 let studentToken: string | null = null;
+
+export interface RequestLoaderMeta {
+  /** Override the default inferred action loader title */
+  actionLabel?: string;
+  /** Override the default inferred action loader subtitle */
+  actionDetail?: string;
+  /** Disable the global action loader for background mutations */
+  silent?: boolean;
+  /** Set false for non-blocking top shimmer only */
+  blocking?: boolean;
+}
 
 export function setAdminToken(token: string | null) {
   adminToken = token;
@@ -21,42 +34,61 @@ async function request<T>(
   url: string,
   options: RequestInit = {},
   token: string | null = null,
+  loaderMeta?: RequestLoaderMeta,
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Requested-With': 'XMLHttpRequest',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE';
+  const showLoader = isMutation && !loaderMeta?.silent;
+  const inferred = showLoader ? actionLoader.infer(method, url) : null;
+  const loaderId = showLoader
+    ? actionLoader.start(loaderMeta?.actionLabel || inferred!.label, {
+        detail: loaderMeta?.actionDetail || inferred!.detail,
+        blocking: loaderMeta?.blocking ?? true,
+      })
+    : null;
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...((options.headers as Record<string, string>) || {}),
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(url, { credentials: 'same-origin', ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    }
+    return data as T;
+  } finally {
+    if (loaderId) {
+      actionLoader.stop(loaderId);
+    }
   }
-  const res = await fetch(url, { credentials: 'same-origin', ...options, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
-  }
-  return data as T;
 }
 
 export const publicApi = {
   get: <T>(url: string) => request<T>(url),
-  post: <T>(url: string, body: unknown) =>
-    request<T>(url, { method: 'POST', body: JSON.stringify(body) }),
+  post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, null, meta),
 };
 
 export const adminApi = {
   get: <T>(url: string) => request<T>(url, {}, adminToken),
-  post: <T>(url: string, body: unknown) =>
-    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, adminToken),
-  patch: <T>(url: string, body: unknown) =>
-    request<T>(url, { method: 'PATCH', body: JSON.stringify(body) }, adminToken),
-  del: <T>(url: string) => request<T>(url, { method: 'DELETE' }, adminToken),
+  post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, adminToken, meta),
+  patch: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'PATCH', body: JSON.stringify(body) }, adminToken, meta),
+  del: <T>(url: string, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'DELETE' }, adminToken, meta),
 };
 
 export const studentApi = {
   get: <T>(url: string) => request<T>(url, {}, studentToken),
-  post: <T>(url: string, body: unknown) =>
-    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, studentToken),
+  post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, studentToken, meta),
 };
 
 export async function downloadProtectedPdf(

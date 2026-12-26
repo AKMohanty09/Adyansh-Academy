@@ -782,6 +782,7 @@ export function AppPreloader({
 
   // Branded Full-Screen Preloader (app boot & session verification)
   const platformName = brand?.platformName || 'Adyansh Academy';
+  const tagline = brand?.brandTagline || 'Learn. Practice. Achieve.';
   return (
     <div
       role="status"
@@ -793,36 +794,97 @@ export function AppPreloader({
           : 'w-full py-12 flex items-center justify-center p-4'
       }
     >
-      {/* Subtle architectural ambient glow */}
+      {/* Top edge razor progress rail */}
       {fullScreen && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-60 dark:opacity-100"
+          className="fixed top-0 inset-x-0 h-[3px] bg-slate-200/60 dark:bg-white/[0.06] overflow-hidden z-20"
         >
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] h-[520px] rounded-full bg-[var(--brand-primary)]/10 blur-[110px]" />
+          <div className="h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-[var(--brand-primary)] to-amber-300 shadow-[0_0_16px_rgba(245,166,35,0.75)] animate-preloader-rail" />
         </div>
       )}
 
-      <div className="relative z-10 w-full max-w-sm rounded-[24px] border border-slate-200/90 dark:border-outline-variant bg-white/95 dark:bg-surface-container/95 backdrop-blur-md p-8 text-center shadow-[0_24px_60px_-24px_rgba(5,21,31,0.22)] dark:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75)] space-y-5 animate-surface-enter">
-        <div className="mx-auto w-16 h-16 rounded-[18px] border border-[var(--brand-border)] bg-[var(--brand-soft)] flex items-center justify-center relative overflow-hidden">
-          <div aria-hidden="true" className="shimmer absolute inset-0 opacity-60" />
-          <div className="relative z-10">
-            <BrandLogo name={platformName} logoUrl={brand?.logoUrl} size="lg" />
+      {/* Architectural dual ambient glow */}
+      {fullScreen && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[540px] h-[540px] rounded-full bg-[var(--brand-primary)]/[0.11] dark:bg-[var(--brand-primary)]/[0.09] blur-[120px] animate-pulse-glow" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-[35%] -translate-y-[65%] w-[360px] h-[360px] rounded-full bg-sky-400/[0.08] dark:bg-sky-400/[0.05] blur-[100px]" />
+        </div>
+      )}
+
+      <div className="relative z-10 w-full max-w-[340px] rounded-[28px] border border-slate-200/85 dark:border-white/[0.08] bg-white/90 dark:bg-surface-container/88 backdrop-blur-2xl px-8 py-9 text-center shadow-[0_28px_70px_-24px_rgba(5,21,31,0.22),0_2px_10px_-2px_rgba(5,21,31,0.06)] dark:shadow-[0_32px_80px_-20px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-6 animate-surface-enter">
+        {/* Precision concentric orbital spinner framing the brand logo */}
+        <div className="relative mx-auto w-[104px] h-[104px] flex items-center justify-center">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 104 104"
+            className="w-full h-full absolute inset-0 overflow-visible"
+          >
+            {/* Outer subtle dashed counter-rotating track */}
+            <circle
+              cx="52"
+              cy="52"
+              r="48"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeDasharray="3 6"
+              className="text-slate-300/90 dark:text-white/[0.12] animate-orbit-reverse"
+            />
+            {/* Base track */}
+            <circle
+              cx="52"
+              cy="52"
+              r="41"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              className="text-slate-200/80 dark:text-white/[0.08]"
+            />
+            {/* Luminous sweeping primary arc */}
+            <circle
+              cx="52"
+              cy="52"
+              r="41"
+              fill="none"
+              stroke="var(--brand-primary)"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray="78 180"
+              className="animate-orbit-slow origin-center drop-shadow-[0_0_8px_rgba(245,166,35,0.55)]"
+            />
+          </svg>
+
+          <div className="relative z-10 w-[64px] h-[64px] rounded-[20px] border border-[var(--brand-border)] bg-white dark:bg-surface-high shadow-sm flex items-center justify-center overflow-hidden">
+            <div aria-hidden="true" className="shimmer absolute inset-0 opacity-45" />
+            <div className="relative z-10">
+              <BrandLogo name={platformName} logoUrl={brand?.logoUrl} size="lg" />
+            </div>
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <p className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-on-surface">
+          <p className="font-display text-[19px] font-bold tracking-tight text-slate-900 dark:text-on-surface">
             {platformName}
           </p>
-          <p className="text-xs font-medium text-slate-600 dark:text-on-surface-variant">
-            {message}
+          <p className="text-[11px] font-medium tracking-[0.14em] uppercase text-slate-400 dark:text-outline">
+            {tagline}
           </p>
         </div>
 
-        {/* Sleek indeterminate shimmer progress rail */}
-        <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-surface-highest overflow-hidden">
-          <div className="h-full w-1/3 rounded-full bg-[var(--brand-primary)] animate-preloader-rail" />
+        {/* Sleek dual-tone shimmer bar + animated loading status */}
+        <div className="space-y-2.5 pt-0.5">
+          <div className="h-[4px] w-full rounded-full bg-slate-200/80 dark:bg-white/[0.07] overflow-hidden">
+            <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[var(--brand-primary)]/40 via-[var(--brand-primary)] to-amber-300 shadow-[0_0_12px_rgba(245,166,35,0.5)] animate-preloader-rail" />
+          </div>
+          <div className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 dark:text-on-surface-variant">
+            <span>{message}</span>
+            <span className="inline-flex items-center gap-[3px]" aria-hidden="true">
+              <span className="w-1 h-1 rounded-full bg-[var(--brand-primary)] animate-loader-dot" />
+              <span className="w-1 h-1 rounded-full bg-[var(--brand-primary)] animate-loader-dot [animation-delay:180ms]" />
+              <span className="w-1 h-1 rounded-full bg-[var(--brand-primary)] animate-loader-dot [animation-delay:360ms]" />
+            </span>
+          </div>
         </div>
       </div>
     </div>

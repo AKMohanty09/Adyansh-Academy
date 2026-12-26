@@ -17,6 +17,7 @@ import {
 import { adminApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
+import { ActionSpinner } from '../ActionLoaderViewport';
 import type {
   AdminAuditLog,
   Announcement,
@@ -442,16 +443,24 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
           <button
             type="submit"
             disabled={sending}
-            className="inline-flex items-center gap-2 h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-[var(--brand-on-primary)] text-xs font-semibold transition-colors duration-[120ms]"
+            className="inline-flex items-center gap-2 h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-80 disabled:cursor-wait text-[var(--brand-on-primary)] text-xs font-semibold transition-all duration-[120ms] cursor-pointer"
           >
-            {deliveryMode === 'schedule' ? <Calendar className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
-            {sending
-              ? deliveryMode === 'schedule'
-                ? 'Scheduling...'
-                : 'Sending...'
-              : deliveryMode === 'schedule'
-                ? 'Schedule Bot Announcement'
-                : 'Send 1-to-1 via Telegram Bot'}
+            {sending ? (
+              <ActionSpinner size="sm" />
+            ) : deliveryMode === 'schedule' ? (
+              <Calendar className="w-3.5 h-3.5" />
+            ) : (
+              <Send className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {sending
+                ? deliveryMode === 'schedule'
+                  ? 'Scheduling...'
+                  : 'Sending...'
+                : deliveryMode === 'schedule'
+                  ? 'Schedule Bot Announcement'
+                  : 'Send 1-to-1 via Telegram Bot'}
+            </span>
           </button>
         </form>
 

@@ -18,6 +18,7 @@ import { resolveAdminBackAction, useHardwareBackNavigation } from './utils/backN
 import { AdminAuthGate } from './components/AdminAuthGate';
 import { AppPreloader } from './components/AppPreloader';
 import { ToastViewport } from './components/ToastViewport';
+import { ActionLoaderViewport } from './components/ActionLoaderViewport';
 import { AdminLayout, type AdminHeaderOverride, type AdminSection } from './components/admin/AdminLayout';
 import type { CommunitiesRouteTarget } from './components/admin/CommunitiesView';
 
@@ -617,6 +618,7 @@ export default function App() {
   return (
     <>
       {content}
+      <ActionLoaderViewport />
       <ToastViewport />
     </>
   );
