@@ -84,7 +84,13 @@ export function LegalPageView({
               }}
               className="flex items-center gap-2.5 min-w-0 hover:opacity-90 transition-opacity"
             >
-              <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
+              <BrandLogo
+                name={brand.platformName}
+                logoUrl={brand.logoUrl}
+                logoUrlLight={brand.logoUrlLight}
+                logoUrlDark={brand.logoUrlDark}
+                size="sm"
+              />
               <div className="min-w-0">
                 <p className="font-display font-bold text-sm sm:text-base truncate leading-tight">
                   {brand.platformName}

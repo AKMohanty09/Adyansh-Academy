@@ -28,7 +28,13 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
         {/* Brand & Legal Ownership Column */}
         <div className="md:col-span-5 space-y-4">
           <div className="flex items-center gap-3">
-            <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="md" />
+            <BrandLogo
+              name={brand.platformName}
+              logoUrl={brand.logoUrl}
+              logoUrlLight={brand.logoUrlLight}
+              logoUrlDark={brand.logoUrlDark}
+              size="md"
+            />
             <div className="min-w-0">
               <p className="font-display text-lg font-bold text-slate-900 dark:text-on-surface truncate">
                 {brand.platformName}

@@ -3864,8 +3864,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       businessAddress: existingIdentity?.businessAddress?.trim() || 'Bhubaneswar, Odisha, India — 751024',
       supportAvailability: existingIdentity?.supportAvailability?.trim() || 'Monday to Saturday, 9:00 AM – 7:00 PM IST',
     };
+    const hasExplicitLogos =
+      db.settings.logoUrlLight !== undefined || db.settings.logoUrlDark !== undefined;
     const settingsPayload = {
       ...db.settings,
+      logoUrlLight: db.settings.logoUrlLight ?? (hasExplicitLogos ? '' : db.settings.logoUrl || ''),
+      logoUrlDark: db.settings.logoUrlDark ?? '',
       taxRatePercent: Number(db.settings.taxRatePercent ?? 0),
       supportContact: mergedIdentity.supportEmail,
       businessIdentity: mergedIdentity,
@@ -3957,6 +3961,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const schema = z.object({
       platformName: z.string().min(2).max(80).optional(),
       logoUrl: z.string().max(450000).optional(),
+      logoUrlLight: z.string().max(450000).optional(),
+      logoUrlDark: z.string().max(450000).optional(),
       brandColor: z.string().regex(/^#[0-9a-f]{6}$/i, 'Choose a valid 6-digit hex color (e.g. #4338ca).').optional(),
       themeMode: z.enum(['system', 'light', 'dark']).optional(),
       brandTagline: z.string().max(120).optional(),
@@ -4006,24 +4012,55 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       // Keep legacy supportContact unified with the official support email
       patchData.supportContact = cleanedIdentity.supportEmail;
     }
-    if (typeof patchData.logoUrl === 'string') {
-      const cleanedLogo = patchData.logoUrl.trim();
+    const validateAndPersistLogo = async (
+      rawValue: string,
+      label: string,
+    ): Promise<{ ok: true; url: string } | { ok: false; status: number; error: string }> => {
+      const cleaned = rawValue.trim();
       if (
-        cleanedLogo &&
-        !isMediaApiUrl(cleanedLogo) &&
-        !/^https:\/\//i.test(cleanedLogo) &&
-        !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cleanedLogo)
+        cleaned &&
+        !isMediaApiUrl(cleaned) &&
+        !/^https:\/\//i.test(cleaned) &&
+        !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cleaned)
       ) {
-        res.status(400).json({ error: 'Logo must be a valid https:// image URL or uploaded PNG/JPG/WebP image.' });
+        return {
+          ok: false,
+          status: 400,
+          error: `${label} must be a valid https:// image URL or uploaded PNG/JPG/WebP image.`,
+        };
+      }
+      const persisted = await persistDataUrlIfNeeded(cleaned, 'brand_logo', actor(req));
+      if (!persisted.ok) {
+        return { ok: false, status: persisted.status, error: persisted.error };
+      }
+      return { ok: true, url: persisted.url };
+    };
+
+    if (typeof patchData.logoUrl === 'string') {
+      const result = await validateAndPersistLogo(patchData.logoUrl, 'Logo');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
         return;
       }
-      const persistedLogo = await persistDataUrlIfNeeded(cleanedLogo, 'brand_logo', actor(req));
-      if (!persistedLogo.ok) {
-        res.status(persistedLogo.status).json({ error: persistedLogo.error });
-        return;
-      }
-      patchData.logoUrl = persistedLogo.url;
+      patchData.logoUrl = result.url;
     }
+    if (typeof patchData.logoUrlLight === 'string') {
+      const result = await validateAndPersistLogo(patchData.logoUrlLight, 'Light Mode Logo');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      patchData.logoUrlLight = result.url;
+    }
+    if (typeof patchData.logoUrlDark === 'string') {
+      const result = await validateAndPersistLogo(patchData.logoUrlDark, 'Dark Mode Logo');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      patchData.logoUrlDark = result.url;
+    }
+
     if (typeof patchData.miniAppUrl === 'string') {
       const cleaned = patchData.miniAppUrl.trim();
       patchData.miniAppUrl = cleaned ? normalizeBaseUrl(cleaned) : '';
@@ -4045,6 +4082,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       businessIdentity: db.settings.businessIdentity ? { ...db.settings.businessIdentity } : undefined,
     };
     Object.assign(db.settings, patchData);
+    if (typeof patchData.logoUrlLight === 'string' || typeof patchData.logoUrlDark === 'string') {
+      db.settings.logoUrl = (db.settings.logoUrlLight || db.settings.logoUrlDark || '').trim();
+    } else if (typeof patchData.logoUrl === 'string' && db.settings.logoUrlLight === undefined) {
+      db.settings.logoUrlLight = patchData.logoUrl;
+    }
     store.addAudit(actor(req), 'Settings Updated', 'settings', 'global', 'Platform branding, business identity & settings updated.');
     const saved = await store.saveNow();
     if (!saved.ok) {
@@ -4052,9 +4094,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(500).json({ error: saved.error || 'Failed to save settings to Supabase.' });
       return;
     }
+    await appCache.invalidate('public:platform_info');
     broadcast('settings:updated', {
       platformName: db.settings.platformName,
       logoUrl: db.settings.logoUrl,
+      logoUrlLight: db.settings.logoUrlLight || '',
+      logoUrlDark: db.settings.logoUrlDark || '',
       brandColor: db.settings.brandColor,
       themeMode: db.settings.themeMode,
       brandTagline: db.settings.brandTagline,

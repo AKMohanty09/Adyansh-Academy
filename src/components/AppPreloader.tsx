@@ -25,7 +25,7 @@ export type ShimmerVariant =
   | 'admin_settings';
 
 interface AppPreloaderProps {
-  brand?: Pick<PublicBrandInfo, 'platformName' | 'logoUrl' | 'brandTagline'>;
+  brand?: Pick<PublicBrandInfo, 'platformName' | 'logoUrl' | 'logoUrlLight' | 'logoUrlDark' | 'brandTagline'>;
   message?: string;
   fullScreen?: boolean;
   variant?: ShimmerVariant;
@@ -796,7 +796,13 @@ export function AppPreloader({
     >
       <div className="w-full max-w-[300px] flex flex-col items-center text-center space-y-6 animate-surface-enter">
         <div className="w-14 h-14 rounded-[12px] border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#14171C] flex items-center justify-center shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)]">
-          <BrandLogo name={platformName} logoUrl={brand?.logoUrl} size="md" />
+          <BrandLogo
+            name={platformName}
+            logoUrl={brand?.logoUrl}
+            logoUrlLight={brand?.logoUrlLight}
+            logoUrlDark={brand?.logoUrlDark}
+            size="md"
+          />
         </div>
 
         <div className="space-y-1.5">

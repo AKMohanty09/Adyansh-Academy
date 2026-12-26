@@ -285,7 +285,7 @@ export function buildEnrollmentReceiptPdfInput(params: {
 
   return {
     platformName,
-    logoUrl: settings.logoUrl,
+    logoUrl: settings.logoUrlLight || settings.logoUrl || settings.logoUrlDark || '',
     brandColor: settings.brandColor,
     brandTagline: settings.brandTagline,
     supportContact: settings.supportContact,

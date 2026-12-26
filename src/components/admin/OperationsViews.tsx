@@ -9,10 +9,12 @@ import {
   Copy,
   Eye,
   ImagePlus,
+  Moon,
   Palette,
   RefreshCw,
   Search,
   Send,
+  Sun,
   Trash2,
   Upload,
   Users,
@@ -1479,6 +1481,7 @@ export function SettingsView({
     webhookSecretPresent: boolean;
     mode: 'live' | 'test' | 'unconfigured';
   } | null>(null);
+  const [uploadingLogoMode, setUploadingLogoMode] = useState<'light' | 'dark' | null>(null);
   const [webhookInfo, setWebhookInfo] = useState<{
     ok: boolean;
     url?: string;
@@ -1535,6 +1538,9 @@ export function SettingsView({
     }
   };
 
+  const lightLogoValue = settings.logoUrlLight ?? settings.logoUrl ?? '';
+  const darkLogoValue = settings.logoUrlDark ?? '';
+
   const saveSettings = async (e: FormEvent) => {
     e.preventDefault();
     const mergedIdentity = {
@@ -1544,8 +1550,13 @@ export function SettingsView({
       businessAddress: (settings.businessIdentity?.businessAddress ?? 'Bhubaneswar, Odisha, India — 751024').trim(),
       supportAvailability: (settings.businessIdentity?.supportAvailability ?? 'Monday to Saturday, 9:00 AM – 7:00 PM IST').trim(),
     };
+    const nextLightLogo = (settings.logoUrlLight ?? '').trim();
+    const nextDarkLogo = (settings.logoUrlDark ?? '').trim();
     const payload: PlatformSettings = {
       ...settings,
+      logoUrlLight: nextLightLogo,
+      logoUrlDark: nextDarkLogo,
+      logoUrl: nextLightLogo || nextDarkLogo,
       supportContact: mergedIdentity.supportEmail,
       businessIdentity: mergedIdentity,
     };
@@ -1556,6 +1567,8 @@ export function SettingsView({
       onBrandUpdated?.({
         platformName: updated.platformName,
         logoUrl: updated.logoUrl,
+        logoUrlLight: updated.logoUrlLight ?? '',
+        logoUrlDark: updated.logoUrlDark ?? '',
         brandColor: updated.brandColor,
         themeMode: updated.themeMode,
         brandTagline: updated.brandTagline,
@@ -1587,7 +1600,7 @@ export function SettingsView({
     });
   };
 
-  const handleLogoFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileUpload = async (mode: 'light' | 'dark', e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !settings) return;
@@ -1595,6 +1608,7 @@ export function SettingsView({
       toast.error('Please select a PNG, JPG, or WebP image file for your logo.');
       return;
     }
+    setUploadingLogoMode(mode);
     try {
       const uploaded = await uploadImageFileToDatabase(file, {
         category: 'brand_logo',
@@ -1602,10 +1616,24 @@ export function SettingsView({
         maxHeight: 256,
         outputMime: 'image/png', // keeps transparency and ensures crisp PDF logo embedding
       });
-      setSettings((prev) => (prev ? { ...prev, logoUrl: uploaded.url } : prev));
-      toast.success('Logo saved to database — click "Save Platform Settings" below to apply everywhere.');
+      setSettings((prev) => {
+        if (!prev) return prev;
+        const nextLight = mode === 'light' ? uploaded.url : (prev.logoUrlLight ?? prev.logoUrl ?? '');
+        const nextDark = mode === 'dark' ? uploaded.url : (prev.logoUrlDark ?? '');
+        return {
+          ...prev,
+          logoUrlLight: nextLight,
+          logoUrlDark: nextDark,
+          logoUrl: nextLight || nextDark,
+        };
+      });
+      toast.success(
+        `${mode === 'light' ? 'Light Mode' : 'Dark Mode'} logo saved to database — click "Save Platform Settings" below to apply everywhere.`,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to upload logo to database.');
+    } finally {
+      setUploadingLogoMode(null);
     }
   };
 
@@ -1869,76 +1897,207 @@ export function SettingsView({
             <h3 className="font-display text-sm font-semibold">Brand Identity &amp; Complete App Theme</h3>
           </div>
           <p className="text-xs text-slate-500">
-            Your App Name, Logo, Brand Color, and Default Theme apply across the Admin Console, Student Mini App, Telegram Bot messages, Live Quiz Scorecards (PDF), and Enrollment Receipts (PDF).
+            Your App Name, Light &amp; Dark Logos, Brand Color, and Default Theme apply across the Admin Console, Student Mini App, Telegram Bot messages, Live Quiz Scorecards (PDF), and Enrollment Receipts (PDF).
           </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-            <div className="md:col-span-5 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3">
-              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">App Logo (shown in headers &amp; PDFs)</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Light Mode Logo Card */}
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">Light Mode Logo</p>
+                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Headers, PDFs &amp; Checkout</span>
+              </div>
+
               <div className="flex items-center gap-3.5">
-                <BrandLogo name={settings.platformName} logoUrl={settings.logoUrl} size="lg" />
+                <BrandLogo
+                  name={settings.platformName}
+                  logoUrl={settings.logoUrl}
+                  logoUrlLight={lightLogoValue}
+                  logoUrlDark={darkLogoValue}
+                  forceTheme="light"
+                  size="lg"
+                />
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      Upload Logo
-                      <input type="file" accept="image/*" onChange={handleLogoFileUpload} className="hidden" />
+                    <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold cursor-pointer transition-colors">
+                      {uploadingLogoMode === 'light' ? (
+                        <ActionSpinner size="xs" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      {uploadingLogoMode === 'light' ? 'Uploading...' : 'Upload Light Logo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingLogoMode !== null}
+                        onChange={(e) => handleLogoFileUpload('light', e)}
+                        className="hidden"
+                      />
                     </label>
-                    {settings.logoUrl && (
+                    {lightLogoValue && (
                       <button
                         type="button"
-                        onClick={() => setSettings({ ...settings, logoUrl: '' })}
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium"
+                        onClick={() =>
+                          setSettings({
+                            ...settings,
+                            logoUrlLight: '',
+                            logoUrl: darkLogoValue,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Remove
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500">PNG/JPG resized automatically for fast web &amp; PDF rendering.</p>
+                  <p className="text-[11px] text-slate-500">Shown on light surfaces &amp; white-paper PDFs. Dark artwork works best.</p>
                 </div>
               </div>
+
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Or paste HTTPS Image URL</label>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Or paste Light Logo HTTPS URL
+                </label>
                 <input
-                  value={settings.logoUrl.startsWith('data:') || settings.logoUrl.startsWith('/api/media/') ? '' : settings.logoUrl}
-                  onChange={(e) => setSettings({ ...settings, logoUrl: e.target.value })}
+                  value={
+                    lightLogoValue.startsWith('data:') || lightLogoValue.startsWith('/api/media/')
+                      ? ''
+                      : lightLogoValue
+                  }
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      logoUrlLight: e.target.value,
+                      logoUrl: e.target.value || darkLogoValue,
+                    })
+                  }
                   placeholder={
-                    settings.logoUrl.startsWith('/api/media/')
+                    lightLogoValue.startsWith('/api/media/')
                       ? 'Stored in database (paste URL to replace)'
-                      : settings.logoUrl.startsWith('data:')
+                      : lightLogoValue.startsWith('data:')
                         ? 'Uploaded image active (paste URL to replace)'
-                        : 'https://example.com/logo.png'
+                        : 'https://example.com/logo-light.png'
                   }
                   className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                 />
               </div>
             </div>
 
-            <div className="md:col-span-7 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium mb-1">App / Brand Name</label>
-                  <input
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    value={settings.platformName}
-                    onChange={(e) => setSettings({ ...settings, platformName: e.target.value })}
-                    className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
+            {/* Dark Mode Logo Card */}
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Moon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">Dark Mode Logo</p>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1">Brand Tagline (PDFs &amp; Login Page)</label>
-                  <input
-                    maxLength={120}
-                    value={settings.brandTagline || ''}
-                    onChange={(e) => setSettings({ ...settings, brandTagline: e.target.value })}
-                    placeholder="Official Learning & Live Exam Portal"
-                    className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Dark headers &amp; login panel</span>
+              </div>
+
+              <div className="flex items-center gap-3.5">
+                <BrandLogo
+                  name={settings.platformName}
+                  logoUrl={settings.logoUrl}
+                  logoUrlLight={lightLogoValue}
+                  logoUrlDark={darkLogoValue}
+                  forceTheme="dark"
+                  size="lg"
+                />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold cursor-pointer transition-colors">
+                      {uploadingLogoMode === 'dark' ? (
+                        <ActionSpinner size="xs" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      {uploadingLogoMode === 'dark' ? 'Uploading...' : 'Upload Dark Logo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingLogoMode !== null}
+                        onChange={(e) => handleLogoFileUpload('dark', e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {darkLogoValue && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings({
+                            ...settings,
+                            logoUrlDark: '',
+                            logoUrl: lightLogoValue,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">Shown in Dark Mode. Falls back to Light Logo if left blank.</p>
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Or paste Dark Logo HTTPS URL
+                </label>
+                <input
+                  value={
+                    darkLogoValue.startsWith('data:') || darkLogoValue.startsWith('/api/media/')
+                      ? ''
+                      : darkLogoValue
+                  }
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      logoUrlDark: e.target.value,
+                      logoUrl: lightLogoValue || e.target.value,
+                    })
+                  }
+                  placeholder={
+                    darkLogoValue.startsWith('/api/media/')
+                      ? 'Stored in database (paste URL to replace)'
+                      : darkLogoValue.startsWith('data:')
+                        ? 'Uploaded image active (paste URL to replace)'
+                        : 'https://example.com/logo-dark.png'
+                  }
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pt-1">
+            <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium mb-1">App / Brand Name</label>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={settings.platformName}
+                  onChange={(e) => setSettings({ ...settings, platformName: e.target.value })}
+                  className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Brand Tagline (PDFs &amp; Login Page)</label>
+                <input
+                  maxLength={120}
+                  value={settings.brandTagline || ''}
+                  onChange={(e) => setSettings({ ...settings, brandTagline: e.target.value })}
+                  placeholder="Official Learning & Live Exam Portal"
+                  className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 space-y-4">
               <div className="space-y-2">
                 <label className="block text-xs font-medium">Primary Brand Color</label>
                 <div className="flex flex-wrap items-center gap-2">

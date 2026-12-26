@@ -47,7 +47,7 @@ export function PracticeRoom({
   hideTopBack,
 }: {
   mcqSetId: string;
-  brand?: Pick<PublicBrandInfo, 'platformName' | 'logoUrl' | 'brandTagline'>;
+  brand?: Pick<PublicBrandInfo, 'platformName' | 'logoUrl' | 'logoUrlLight' | 'logoUrlDark' | 'brandTagline'>;
   onExit: () => void;
   onLoadedTitle?: (title: string) => void;
   onOpenLeaderboard?: (mcqSetId: string) => void;

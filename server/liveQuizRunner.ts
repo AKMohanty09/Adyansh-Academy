@@ -436,7 +436,7 @@ export async function buildStudentExamPdf(
 
   const buffer = await generateStudentExamPdfBuffer({
     platformName: db.settings.platformName || 'ExamSphere',
-    logoUrl: db.settings.logoUrl,
+    logoUrl: db.settings.logoUrlLight || db.settings.logoUrl || db.settings.logoUrlDark || '',
     brandColor: db.settings.brandColor,
     brandTagline: db.settings.brandTagline,
     examTitle: exam.title,

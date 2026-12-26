@@ -85,6 +85,8 @@ export function buildDefaultSettings(): PlatformSettings {
   return {
     platformName: 'ExamSphere',
     logoUrl: '',
+    logoUrlLight: '',
+    logoUrlDark: '',
     brandColor: '#4338ca',
     themeMode: 'system',
     brandTagline: 'MCQ Learning & Live Examination Platform',
@@ -201,6 +203,13 @@ class PlatformStore {
         };
         if (!parsed.settings.supportContact && parsed.settings.businessIdentity?.supportEmail) {
           parsed.settings.supportContact = parsed.settings.businessIdentity.supportEmail;
+        }
+        if (
+          parsed.settings.logoUrl &&
+          parsed.settings.logoUrlLight === undefined &&
+          parsed.settings.logoUrlDark === undefined
+        ) {
+          parsed.settings.logoUrlLight = parsed.settings.logoUrl;
         }
         parsed.coupons = Array.isArray(parsed.coupons) ? parsed.coupons : [];
         parsed.liveExamSessions = parsed.liveExamSessions || [];

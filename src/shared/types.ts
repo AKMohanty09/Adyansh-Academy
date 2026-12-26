@@ -699,6 +699,8 @@ export interface BusinessIdentity {
 export interface PublicBrandInfo {
   platformName: string;
   logoUrl: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
   brandColor: string;
   themeMode: 'system' | 'light' | 'dark';
   brandTagline: string;
@@ -727,6 +729,8 @@ export interface ScheduledGroupMessage {
 export interface PlatformSettings {
   platformName: string;
   logoUrl: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
   brandColor: string;
   themeMode: 'system' | 'light' | 'dark';
   brandTagline: string;

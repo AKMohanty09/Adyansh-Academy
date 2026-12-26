@@ -622,6 +622,8 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   id TEXT PRIMARY KEY DEFAULT 'global',
   platform_name TEXT NOT NULL DEFAULT 'ExamSphere',
   logo_url TEXT NOT NULL DEFAULT '',
+  logo_url_light TEXT NOT NULL DEFAULT '',
+  logo_url_dark TEXT NOT NULL DEFAULT '',
   brand_color TEXT NOT NULL DEFAULT '#4338ca',
   theme_mode TEXT NOT NULL DEFAULT 'system' CHECK (theme_mode IN ('system', 'light', 'dark')),
   brand_tagline TEXT NOT NULL DEFAULT '',
@@ -648,6 +650,8 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS default_reminder_minutes INTEGER[] NOT NULL DEFAULT ARRAY[1440, 60, 15, 0];
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS logo_url_light TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS logo_url_dark TEXT NOT NULL DEFAULT '';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS brand_color TEXT NOT NULL DEFAULT '#4338ca';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS theme_mode TEXT NOT NULL DEFAULT 'system';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS brand_tagline TEXT NOT NULL DEFAULT '';

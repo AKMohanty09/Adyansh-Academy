@@ -430,7 +430,9 @@ async function bootstrap() {
       };
       return {
         platformName: db.settings.platformName || 'ExamSphere',
-        logoUrl: db.settings.logoUrl || '',
+        logoUrl: db.settings.logoUrlLight || db.settings.logoUrl || db.settings.logoUrlDark || '',
+        logoUrlLight: db.settings.logoUrlLight || '',
+        logoUrlDark: db.settings.logoUrlDark || '',
         brandColor: /^#[0-9a-f]{6}$/i.test(db.settings.brandColor || '') ? db.settings.brandColor : '#4338ca',
         themeMode: db.settings.themeMode || 'system',
         brandTagline: db.settings.brandTagline || '',

@@ -64,6 +64,7 @@ import {
   resolveBusinessIdentity,
 } from './utils/legalRoutes';
 import { getAdminSectionPath, parseAppRoute } from './utils/appRoutes';
+import { resolveThemeLogo } from './utils/brandLogo';
 import type { PublicBrandInfo } from './shared/types';
 
 type AppMode = 'admin' | 'miniapp';
@@ -72,6 +73,8 @@ type ThemePreference = 'system' | 'light' | 'dark';
 const DEFAULT_BRAND: PublicBrandInfo = {
   platformName: 'Adyansh Academy',
   logoUrl: '',
+  logoUrlLight: '',
+  logoUrlDark: '',
   brandColor: '#F5A623',
   themeMode: 'dark',
   brandTagline: 'Competitive Exam Prep & Live Quiz Platform',
@@ -163,8 +166,9 @@ function applyBrandVariables(brand: PublicBrandInfo, isDark: boolean) {
     iconLink.rel = 'icon';
     document.head.appendChild(iconLink);
   }
-  if (brand.logoUrl) {
-    iconLink.href = brand.logoUrl;
+  const activeFaviconLogo = resolveThemeLogo(brand, isDark);
+  if (activeFaviconLogo) {
+    iconLink.href = activeFaviconLogo;
   } else {
     const initials = (brand.platformName || 'AA')
       .split(/\s+/)
@@ -266,6 +270,8 @@ export default function App() {
         const next: PublicBrandInfo = {
           platformName: isLegacyDefaultName ? 'Adyansh Academy' : info.platformName || 'Adyansh Academy',
           logoUrl: info.logoUrl || '',
+          logoUrlLight: info.logoUrlLight ?? (info.logoUrl || ''),
+          logoUrlDark: info.logoUrlDark ?? '',
           brandColor: !isLegacyDefaultColor && /^#[0-9a-f]{6}$/i.test(info.brandColor || '') ? info.brandColor : '#F5A623',
           themeMode: info.themeMode && info.themeMode !== 'system' ? info.themeMode : 'dark',
           brandTagline: info.brandTagline || 'Competitive Exam Prep & Live Quiz Platform',
@@ -369,6 +375,8 @@ export default function App() {
             return {
               platformName: brandPatch.platformName || prev.platformName,
               logoUrl: brandPatch.logoUrl ?? prev.logoUrl,
+              logoUrlLight: brandPatch.logoUrlLight ?? prev.logoUrlLight,
+              logoUrlDark: brandPatch.logoUrlDark ?? prev.logoUrlDark,
               brandColor: brandPatch.brandColor || prev.brandColor,
               themeMode: brandPatch.themeMode || prev.themeMode,
               brandTagline: brandPatch.brandTagline ?? prev.brandTagline,

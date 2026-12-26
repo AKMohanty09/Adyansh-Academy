@@ -609,6 +609,8 @@ export async function loadDatabaseFromSupabase(
     ? rawToggles.__ext
     : {}) as {
     supportBotUrl?: string;
+    logoUrlLight?: string;
+    logoUrlDark?: string;
     mcqPublishMessageTemplate?: string;
     courseStartDates?: Record<string, string>;
     courseMeta?: Record<string, { originalPriceInr?: number; offerBannerHeading?: string; offerBannerSubheading?: string }>;
@@ -668,10 +670,34 @@ export async function loadDatabaseFromSupabase(
     ? (extMeta.detectedTelegramGroups as unknown as PlatformDatabase['detectedTelegramGroups'])
     : [];
 
+  const hasExplicitLogoColumns =
+    typeof settingsRow?.logo_url_light === 'string' ||
+    typeof settingsRow?.logo_url_dark === 'string' ||
+    typeof extMeta.logoUrlLight === 'string' ||
+    typeof extMeta.logoUrlDark === 'string';
+  const legacySettingsLogo =
+    typeof settingsRow?.logo_url === 'string' ? settingsRow.logo_url : defaultSettings.logoUrl;
+  const resolvedLogoLight =
+    typeof settingsRow?.logo_url_light === 'string' && settingsRow.logo_url_light
+      ? settingsRow.logo_url_light
+      : typeof extMeta.logoUrlLight === 'string'
+        ? extMeta.logoUrlLight
+        : hasExplicitLogoColumns
+          ? ''
+          : legacySettingsLogo;
+  const resolvedLogoDark =
+    typeof settingsRow?.logo_url_dark === 'string' && settingsRow.logo_url_dark
+      ? settingsRow.logo_url_dark
+      : typeof extMeta.logoUrlDark === 'string'
+        ? extMeta.logoUrlDark
+        : '';
+
   const settings: PlatformSettings = settingsRow
     ? {
         platformName: settingsRow.platform_name || defaultSettings.platformName,
-        logoUrl: typeof settingsRow.logo_url === 'string' ? settingsRow.logo_url : defaultSettings.logoUrl,
+        logoUrl: resolvedLogoLight || legacySettingsLogo || resolvedLogoDark || '',
+        logoUrlLight: resolvedLogoLight,
+        logoUrlDark: resolvedLogoDark,
         brandColor:
           typeof settingsRow.brand_color === 'string' && /^#[0-9a-f]{6}$/i.test(settingsRow.brand_color)
             ? settingsRow.brand_color
@@ -1741,7 +1767,9 @@ class SupabaseSyncer {
       {
         id: 'global',
         platform_name: db.settings.platformName,
-        logo_url: db.settings.logoUrl || '',
+        logo_url: db.settings.logoUrlLight || db.settings.logoUrl || db.settings.logoUrlDark || '',
+        logo_url_light: db.settings.logoUrlLight || '',
+        logo_url_dark: db.settings.logoUrlDark || '',
         brand_color: db.settings.brandColor || '#4338ca',
         theme_mode: db.settings.themeMode || 'system',
         brand_tagline: db.settings.brandTagline || '',
@@ -1766,6 +1794,8 @@ class SupabaseSyncer {
           ...(db.settings.notificationToggles || {}),
           __ext: {
             supportBotUrl: db.settings.supportBotUrl || '',
+            logoUrlLight: db.settings.logoUrlLight || '',
+            logoUrlDark: db.settings.logoUrlDark || '',
             mcqPublishMessageTemplate: db.settings.mcqPublishMessageTemplate || '',
             upiReceiptRetentionDays: db.settings.upiReceiptRetentionDays ?? 30,
             taxRatePercent: Number(db.settings.taxRatePercent ?? 0),

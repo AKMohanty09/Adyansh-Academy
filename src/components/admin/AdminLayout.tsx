@@ -91,7 +91,13 @@ export function AdminLayout({
     <div className="flex flex-col h-full">
       <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-outline-variant shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
+          <BrandLogo
+            name={brand.platformName}
+            logoUrl={brand.logoUrl}
+            logoUrlLight={brand.logoUrlLight}
+            logoUrlDark={brand.logoUrlDark}
+            size="sm"
+          />
           <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-on-surface truncate">
             {brand.platformName}
           </span>

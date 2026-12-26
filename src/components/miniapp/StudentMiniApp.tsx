@@ -405,7 +405,13 @@ export function StudentMiniApp({
       <div className="min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col">
         <header className="h-16 px-4 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
+            <BrandLogo
+              name={brand.platformName}
+              logoUrl={brand.logoUrl}
+              logoUrlLight={brand.logoUrlLight}
+              logoUrlDark={brand.logoUrlDark}
+              size="sm"
+            />
             <span className="font-display font-bold text-base truncate">{brand.platformName}</span>
           </div>
           <button
@@ -421,7 +427,13 @@ export function StudentMiniApp({
         <main className="flex-1 flex items-center justify-center p-4">
           <div className="w-full max-w-md p-6 sm:p-8 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-5 text-center animate-surface-enter">
             <div className="mx-auto flex justify-center">
-              <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="lg" />
+              <BrandLogo
+                name={brand.platformName}
+                logoUrl={brand.logoUrl}
+                logoUrlLight={brand.logoUrlLight}
+                logoUrlDark={brand.logoUrlDark}
+                size="lg"
+              />
             </div>
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-[var(--brand-text)] text-balance">
@@ -685,7 +697,13 @@ export function StudentMiniApp({
                 <ArrowLeft className="w-4 h-4" />
               </button>
             ) : (
-              <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
+              <BrandLogo
+                name={brand.platformName}
+                logoUrl={brand.logoUrl}
+                logoUrlLight={brand.logoUrlLight}
+                logoUrlDark={brand.logoUrlDark}
+                size="sm"
+              />
             )}
             {isStoreDetailOpen ? (
               <AutoMarqueeTitle

@@ -123,7 +123,13 @@ export function AdminAuthGate({
       {/* Focused Minimal Header (zero student/mini-app links) */}
       <header className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 lg:px-12 h-16 border-b border-slate-200/80 dark:border-outline-variant bg-white/85 dark:bg-surface-low/85 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">
-          <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="sm" />
+          <BrandLogo
+            name={brand.platformName}
+            logoUrl={brand.logoUrl}
+            logoUrlLight={brand.logoUrlLight}
+            logoUrlDark={brand.logoUrlDark}
+            size="sm"
+          />
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="font-display text-base sm:text-lg font-bold tracking-tight truncate">
               {brand.platformName}
@@ -184,7 +190,14 @@ export function AdminAuthGate({
             <div className="relative z-10 space-y-6">
               <div className="flex items-center gap-3.5">
                 <div className="p-1.5 rounded-[18px] bg-white/10 border border-white/15 backdrop-blur-xs">
-                  <BrandLogo name={brand.platformName} logoUrl={brand.logoUrl} size="lg" />
+                  <BrandLogo
+                    name={brand.platformName}
+                    logoUrl={brand.logoUrl}
+                    logoUrlLight={brand.logoUrlLight}
+                    logoUrlDark={brand.logoUrlDark}
+                    forceTheme="dark"
+                    size="lg"
+                  />
                 </div>
                 <div className="min-w-0">
                   <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#FFC880]">

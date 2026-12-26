@@ -430,7 +430,7 @@ export function CheckoutPage({
       }
 
       let handlerSettled = false;
-      const safeLogoUrl = resolveHttpsLogoUrl(brand.logoUrl);
+      const safeLogoUrl = resolveHttpsLogoUrl(brand.logoUrlLight || brand.logoUrl || brand.logoUrlDark);
 
       const rzp = new window.Razorpay({
         key: created.razorpay.keyId,
