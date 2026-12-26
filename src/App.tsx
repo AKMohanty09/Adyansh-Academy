@@ -4,7 +4,7 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { createRealtimeSocket, publicApi, setAdminToken } from './lib/api';
+import { createRealtimeSocket, publicApi, setAdminToken, setTeacherToken } from './lib/api';
 import {
   ALL_REALTIME_CHANNELS,
   bumpRealtimeChannels,
@@ -21,6 +21,8 @@ import { ToastViewport } from './components/ToastViewport';
 import { ActionLoaderViewport } from './components/ActionLoaderViewport';
 import { AdminLayout, type AdminHeaderOverride, type AdminSection } from './components/admin/AdminLayout';
 import type { CommunitiesRouteTarget } from './components/admin/CommunitiesView';
+import { TeacherAuthGate } from './components/teacher/TeacherAuthGate';
+import { TeacherLayout, type TeacherHeaderOverride, type TeacherNavSection } from './components/teacher/TeacherLayout';
 
 const DashboardView = lazy(() =>
   import('./components/admin/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -55,6 +57,27 @@ const StudentMiniApp = lazy(() =>
 const LegalPageView = lazy(() =>
   import('./components/LegalPageView').then((m) => ({ default: m.LegalPageView })),
 );
+const CategoriesView = lazy(() =>
+  import('./components/admin/CategoriesView').then((m) => ({ default: m.CategoriesView })),
+);
+const TeachersView = lazy(() =>
+  import('./components/admin/TeachersView').then((m) => ({ default: m.TeachersView })),
+);
+const TeacherDashboardView = lazy(() =>
+  import('./components/teacher/TeacherDashboardView').then((m) => ({ default: m.TeacherDashboardView })),
+);
+const TeacherCoursesView = lazy(() =>
+  import('./components/teacher/TeacherCoursesView').then((m) => ({ default: m.TeacherCoursesView })),
+);
+const TeacherLiveQuizzesView = lazy(() =>
+  import('./components/teacher/TeacherLiveQuizzesView').then((m) => ({ default: m.TeacherLiveQuizzesView })),
+);
+const TeacherAnnouncementsView = lazy(() =>
+  import('./components/teacher/TeacherAnnouncementsView').then((m) => ({ default: m.TeacherAnnouncementsView })),
+);
+const TeacherProfileView = lazy(() =>
+  import('./components/teacher/TeacherProfileView').then((m) => ({ default: m.TeacherProfileView })),
+);
 import {
   APP_NAVIGATE_EVENT,
   DEFAULT_BUSINESS_IDENTITY,
@@ -63,11 +86,11 @@ import {
   parseLegalPageFromPath,
   resolveBusinessIdentity,
 } from './utils/legalRoutes';
-import { getAdminSectionPath, parseAppRoute } from './utils/appRoutes';
+import { getAdminSectionPath, getTeacherSectionPath, parseAppRoute } from './utils/appRoutes';
 import { resolveThemeLogo } from './utils/brandLogo';
-import type { PublicBrandInfo } from './shared/types';
+import type { PublicBrandInfo, TeacherPublicInfo } from './shared/types';
 
-type AppMode = 'admin' | 'miniapp';
+type AppMode = 'admin' | 'miniapp' | 'teacher';
 type ThemePreference = 'system' | 'light' | 'dark';
 
 const DEFAULT_BRAND: PublicBrandInfo = {
@@ -203,7 +226,12 @@ export default function App() {
       ? window.location.pathname || '/miniapp'
       : '/',
   );
-  const mode: AppMode = parsedRoute.kind === 'miniapp' ? 'miniapp' : 'admin';
+  const mode: AppMode =
+    parsedRoute.kind === 'miniapp'
+      ? 'miniapp'
+      : parsedRoute.kind === 'teacher'
+        ? 'teacher'
+        : 'admin';
   const activeLegalPage = parsedRoute.kind === 'legal' ? parsedRoute.slug : null;
 
   useEffect(() => {
@@ -251,6 +279,39 @@ export default function App() {
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [communityRoute, setCommunityRoute] = useState<CommunitiesRouteTarget | null>(null);
   const [headerOverride, setHeaderOverride] = useState<AdminHeaderOverride | null>(null);
+
+  // Teacher Portal State
+  const [teacherAuth, setTeacherAuth] = useState<{
+    loaded: boolean;
+    mustChangePassword: boolean;
+    teacher: TeacherPublicInfo | null;
+  }>({ loaded: false, mustChangePassword: false, teacher: null });
+  const [teacherSection, setTeacherSection] = useState<TeacherNavSection>(() => {
+    const initial = parseAppRoute(window.location.pathname || '/', window.location.search || '');
+    if (initial.kind === 'teacher' && initial.section !== 'login' && initial.section !== 'reset_password') {
+      return initial.section;
+    }
+    return 'dashboard';
+  });
+  const [teacherHeaderOverride, setTeacherHeaderOverride] = useState<TeacherHeaderOverride | null>(null);
+  const [teacherCourseTarget, setTeacherCourseTarget] = useState('');
+
+  useEffect(() => {
+    if (
+      parsedRoute.kind === 'teacher' &&
+      parsedRoute.section !== 'login' &&
+      parsedRoute.section !== 'reset_password'
+    ) {
+      setTeacherSection(parsedRoute.section);
+    }
+  }, [parsedRoute.kind, parsedRoute.kind === 'teacher' ? parsedRoute.section : '']);
+
+  const navigateTeacherSection = useCallback((next: TeacherNavSection) => {
+    setTeacherHeaderOverride(null);
+    setTeacherSection(next);
+    navigateToPath(getTeacherSectionPath(next));
+  }, []);
+
   const [signals, setSignals] = useState<RealtimeChannelSignals>(() => createInitialRealtimeSignals());
   const pendingChannelsRef = useRef<Set<RealtimeChannel>>(new Set());
   const flushTimerRef = useRef<number | null>(null);
@@ -345,6 +406,21 @@ export default function App() {
         }),
       )
       .catch(() => setAuthStatus({ loaded: true, setupRequired: false, envConfigured: false, admin: null }));
+
+    publicApi
+      .get<{
+        authenticated: boolean;
+        mustChangePassword: boolean;
+        teacher: TeacherPublicInfo | null;
+      }>('/api/auth/teacher/status')
+      .then((res) =>
+        setTeacherAuth({
+          loaded: true,
+          mustChangePassword: Boolean(res.mustChangePassword),
+          teacher: res.authenticated && res.teacher ? res.teacher : null,
+        }),
+      )
+      .catch(() => setTeacherAuth({ loaded: true, mustChangePassword: false, teacher: null }));
 
     const enqueueChannels = (channels: RealtimeChannel[]) => {
       if (channels.length === 0) return;
@@ -531,6 +607,104 @@ export default function App() {
         />
       </Suspense>
     );
+  } else if (mode === 'teacher') {
+    if (!teacherAuth.loaded) {
+      content = <AppPreloader brand={brand} message="Preparing faculty workspace..." />;
+    } else if (!teacherAuth.teacher || teacherAuth.mustChangePassword) {
+      content = (
+        <TeacherAuthGate
+          brand={brand}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          teacher={teacherAuth.teacher}
+          mustChangePassword={teacherAuth.mustChangePassword}
+          onAuthenticated={(teacher, mustChange) => {
+            setTeacherAuth({ loaded: true, mustChangePassword: mustChange, teacher });
+            navigateToPath(mustChange ? '/teacher/reset-password' : '/teacher/dashboard');
+          }}
+          onPasswordChanged={(teacher) => {
+            setTeacherAuth({ loaded: true, mustChangePassword: false, teacher });
+            navigateToPath('/teacher/dashboard');
+          }}
+          onLogout={() => {
+            publicApi.post('/api/auth/teacher/logout', {}).catch(() => {});
+            setTeacherToken(null);
+            setTeacherAuth({ loaded: true, mustChangePassword: false, teacher: null });
+            navigateToPath('/teacher/login');
+          }}
+        />
+      );
+    } else {
+      content = (
+        <TeacherLayout
+          brand={brand}
+          teacher={teacherAuth.teacher}
+          active={teacherSection}
+          onSelect={navigateTeacherSection}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          headerOverride={teacherHeaderOverride}
+          onSignOut={() => {
+            publicApi.post('/api/auth/teacher/logout', {}).catch(() => {});
+            setTeacherToken(null);
+            setTeacherHeaderOverride(null);
+            setTeacherAuth({ loaded: true, mustChangePassword: false, teacher: null });
+            navigateToPath('/teacher/login');
+          }}
+        >
+          <Suspense
+            fallback={
+              <AppPreloader
+                fullScreen={false}
+                variant={
+                  teacherSection === 'dashboard'
+                    ? 'admin_dashboard'
+                    : teacherSection === 'courses'
+                      ? 'admin_courses'
+                      : teacherSection === 'exams'
+                        ? 'admin_groups'
+                        : 'admin_list'
+                }
+                message="Loading workspace..."
+              />
+            }
+          >
+            {teacherSection === 'dashboard' && (
+              <TeacherDashboardView
+                refreshSignal={signals.courses + signals.exams + signals.announcements}
+                onNavigate={navigateTeacherSection}
+                onOpenCourse={(courseId) => {
+                  setTeacherCourseTarget(courseId);
+                  navigateTeacherSection('courses');
+                }}
+              />
+            )}
+            {teacherSection === 'courses' && (
+              <TeacherCoursesView
+                initialCourseId={teacherCourseTarget}
+                onConsumeInitialCourse={() => setTeacherCourseTarget('')}
+                onHeaderChange={setTeacherHeaderOverride}
+                refreshSignal={signals.courses + signals.announcements}
+              />
+            )}
+            {teacherSection === 'exams' && (
+              <TeacherLiveQuizzesView refreshSignal={signals.exams} />
+            )}
+            {teacherSection === 'announcements' && (
+              <TeacherAnnouncementsView refreshSignal={signals.announcements} />
+            )}
+            {teacherSection === 'profile' && (
+              <TeacherProfileView
+                teacher={teacherAuth.teacher}
+                onUpdated={(updated) =>
+                  setTeacherAuth((prev) => ({ ...prev, teacher: updated }))
+                }
+              />
+            )}
+          </Suspense>
+        </TeacherLayout>
+      );
+    }
   } else if (!authStatus.loaded) {
     content = <AppPreloader brand={brand} message="Preparing your learning workspace..." />;
   } else if (!authStatus.admin) {
@@ -594,6 +768,12 @@ export default function App() {
               onOpenLiveQuizzes={handleOpenLiveQuizzes}
               refreshSignal={signals.dashboard}
             />
+          )}
+          {section === 'categories' && (
+            <CategoriesView refreshSignal={signals.categories} onHeaderChange={setHeaderOverride} />
+          )}
+          {section === 'teachers' && (
+            <TeachersView refreshSignal={signals.teachers} onHeaderChange={setHeaderOverride} />
           )}
           {section === 'students' && <StudentsView refreshSignal={signals.students} />}
           {section === 'courses' && (

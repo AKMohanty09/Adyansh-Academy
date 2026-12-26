@@ -4,6 +4,8 @@ import {
   Users,
   BookOpen,
   CreditCard,
+  FolderTree,
+  GraduationCap,
   Tag,
   MessageSquare,
   Megaphone,
@@ -28,6 +30,8 @@ export interface AdminHeaderOverride {
 
 export type AdminSection =
   | 'dashboard'
+  | 'categories'
+  | 'teachers'
   | 'students'
   | 'courses'
   | 'payments'
@@ -41,6 +45,8 @@ export type AdminSection =
 
 export const ADMIN_NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'categories', label: 'Category Management', icon: FolderTree },
+  { id: 'teachers', label: 'Teacher Management', icon: GraduationCap },
   { id: 'students', label: 'Student Management', icon: Users },
   { id: 'courses', label: 'Course Management', icon: BookOpen },
   { id: 'payments', label: 'Payment Management', icon: CreditCard },
@@ -125,14 +131,16 @@ export function AdminLayout({
                 setDrawerOpen(false);
               }}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-[13px] font-semibold rounded-[12px] transition-colors duration-[120ms] text-left whitespace-nowrap ${
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-[13px] font-semibold rounded-[12px] transition-colors duration-[120ms] text-left whitespace-nowrap ${
                 isActive
                   ? 'bg-[var(--brand-soft)] text-[var(--brand-text)]'
                   : 'text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high hover:text-slate-900 dark:hover:text-on-surface'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
             </button>
           );
         })}

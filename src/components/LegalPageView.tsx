@@ -95,7 +95,7 @@ export function LegalPageView({
                 <p className="font-display font-bold text-sm sm:text-base truncate leading-tight">
                   {brand.platformName}
                 </p>
-                <p className="hidden sm:block font-mono text-[10px] uppercase tracking-[0.12em] text-slate-500 dark:text-outline truncate">
+                <p className="hidden sm:block text-[10.5px] font-medium uppercase tracking-[0.08em] text-slate-500 dark:text-outline truncate">
                   Learn. Practice. Achieve.
                 </p>
               </div>
@@ -127,7 +127,7 @@ export function LegalPageView({
       {/* Main Dedicated Page Content */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 animate-surface-enter">
         <div className="space-y-3 pb-6 border-b border-slate-200 dark:border-outline-variant">
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-text)]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--brand-text)]">
             {brand.platformName} &middot; Business Type: Individual
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-on-surface">
@@ -142,7 +142,7 @@ export function LegalPageView({
         {page === 'about' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
             <section className="p-6 sm:p-7 rounded-[20px] border border-[var(--brand-border)] bg-[var(--brand-soft)] space-y-3">
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-text)]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--brand-text)]">
                 Learn. Practice. Achieve.
               </p>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-on-surface">
@@ -212,7 +212,7 @@ export function LegalPageView({
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
                 <div className="p-3.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest border border-slate-200 dark:border-outline-variant">
-                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-outline">
                     Legal Owner Name
                   </p>
                   <p className="font-semibold text-slate-900 dark:text-on-surface mt-0.5 break-words">
@@ -220,7 +220,7 @@ export function LegalPageView({
                   </p>
                 </div>
                 <div className="p-3.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest border border-slate-200 dark:border-outline-variant">
-                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-outline">
                     Business Type
                   </p>
                   <p className="font-semibold text-slate-900 dark:text-on-surface mt-0.5">
@@ -228,7 +228,7 @@ export function LegalPageView({
                   </p>
                 </div>
                 <div className="p-3.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest border border-slate-200 dark:border-outline-variant">
-                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-outline">
                     Official Support Email
                   </p>
                   <a
@@ -239,7 +239,7 @@ export function LegalPageView({
                   </a>
                 </div>
                 <div className="p-3.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest border border-slate-200 dark:border-outline-variant">
-                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-outline">
                     Customer Support Phone
                   </p>
                   <a
@@ -250,7 +250,7 @@ export function LegalPageView({
                   </a>
                 </div>
                 <div className="sm:col-span-2 p-3.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest border border-slate-200 dark:border-outline-variant">
-                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-outline">
                     Business Address
                   </p>
                   <p className="font-semibold text-slate-900 dark:text-on-surface mt-0.5">
@@ -275,7 +275,7 @@ export function LegalPageView({
                   <User className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
                     Legal Owner Name
                   </p>
                   <p className="font-display text-base font-bold text-slate-900 dark:text-on-surface mt-0.5 break-words">
@@ -292,7 +292,7 @@ export function LegalPageView({
                   <Mail className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
                     Official Support Email
                   </p>
                   <a
@@ -309,7 +309,7 @@ export function LegalPageView({
                   <Phone className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
                     Customer Support Phone
                   </p>
                   <a
@@ -326,7 +326,7 @@ export function LegalPageView({
                   <MapPin className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-outline">
                     Business Address
                   </p>
                   <p className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-on-surface mt-0.5 leading-snug">
@@ -399,7 +399,7 @@ export function LegalPageView({
         {/* TERMS & CONDITIONS */}
         {page === 'terms' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
-            <p className="text-xs font-mono text-slate-500 dark:text-outline">
+            <p className="text-xs font-medium text-slate-500 dark:text-outline">
               Last updated: 2026 &middot; Effective for all public visitors and enrolled learners
             </p>
             <p>
@@ -501,7 +501,7 @@ export function LegalPageView({
         {/* PRIVACY POLICY */}
         {page === 'privacy' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
-            <p className="text-xs font-mono text-slate-500 dark:text-outline">
+            <p className="text-xs font-medium text-slate-500 dark:text-outline">
               Last updated: 2026
             </p>
             <p>
@@ -577,7 +577,7 @@ export function LegalPageView({
         {/* NO REFUND & CANCELLATION POLICY */}
         {page === 'refund' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
-            <p className="text-xs font-mono text-slate-500 dark:text-outline">
+            <p className="text-xs font-medium text-slate-500 dark:text-outline">
               Last updated: 2026
             </p>
             <p>
@@ -649,7 +649,7 @@ export function LegalPageView({
         {/* SHIPPING & DELIVERY POLICY */}
         {page === 'shipping' && (
           <div className="space-y-6 text-sm sm:text-base text-slate-700 dark:text-on-surface-variant leading-relaxed">
-            <p className="text-xs font-mono text-slate-500 dark:text-outline">
+            <p className="text-xs font-medium text-slate-500 dark:text-outline">
               Last updated: 2026
             </p>
             <p>

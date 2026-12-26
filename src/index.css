@@ -3,11 +3,11 @@
 @import "katex/dist/katex.min.css";
 
 @theme {
-  /* Adyansh Academy — 3-Family Typography */
-  --font-display: "Wix Madefor Display", system-ui, sans-serif;
-  --font-sans: "Instrument Sans", system-ui, sans-serif;
-  --font-karla: "Instrument Sans", system-ui, sans-serif;
-  --font-mono: "Spline Sans Mono", ui-monospace, monospace;
+  /* Adyansh Academy — Unified Clean Typography (Goals Page Font) */
+  --font-display: "Wix Madefor Display", "Instrument Sans", system-ui, sans-serif;
+  --font-sans: "Wix Madefor Display", "Instrument Sans", system-ui, sans-serif;
+  --font-karla: "Wix Madefor Display", "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "Wix Madefor Display", "Instrument Sans", system-ui, sans-serif;
 
   /* Adyansh Academy — Semantic Color Tokens (Course-Card-Matched Carbon Obsidian & Warm Amber) */
   --color-primary: #FFC880;
@@ -147,9 +147,14 @@ h4,
   font-family: var(--font-sans);
 }
 
-.font-mono,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+code,
+pre,
+[data-code-editor="true"] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .text-balance {
@@ -585,3 +590,15 @@ h4,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Theme-aware tinted surfaces (teacher cards, profile headers, category tiles) */
+.theme-tint-surface {
+  background-color: var(--tint-light, #eaf5ff);
+  border-color: var(--tint-border-light, #bae0fd);
+}
+
+.dark .theme-tint-surface {
+  background-color: var(--tint-dark, #132638);
+  border-color: var(--tint-border-dark, #234563);
+}
+

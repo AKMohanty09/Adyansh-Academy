@@ -39,7 +39,7 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
               <p className="font-display text-lg font-bold text-slate-900 dark:text-on-surface truncate">
                 {brand.platformName}
               </p>
-              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--brand-text)]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--brand-text)]">
                 Learn. Practice. Achieve.
               </p>
             </div>
@@ -51,7 +51,7 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
             <p className="font-semibold text-slate-900 dark:text-on-surface break-words">
               Business operated by: {identity.ownerName}
             </p>
-            <p className="text-slate-600 dark:text-on-surface-variant font-mono text-[11px]">
+            <p className="text-slate-600 dark:text-on-surface-variant text-[11.5px]">
               Business Type: Individual
             </p>
           </div>

@@ -18,7 +18,7 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react';
-import { adminApi, getAdminToken } from '../../lib/api';
+import { adminApi, getAdminToken, getTeacherToken, teacherApi } from '../../lib/api';
 import { toast } from '../../utils/toastStore';
 import { AppPreloader } from '../AppPreloader';
 import { CustomSelect } from '../CustomSelect';
@@ -30,6 +30,7 @@ import type {
   LeaderboardEntry,
   LiveExamination,
   LiveExamSession,
+  LiveQuizGlobalLock,
 } from '../../shared/types';
 
 type RunnerPhase =
@@ -143,6 +144,7 @@ export interface GroupLiveQuizzesPageProps {
   onHeaderChange?: (override: AdminHeaderOverride | null) => void;
   initialAction?: { examId?: string; scheduleNew?: boolean } | null;
   onConsumeInitialAction?: () => void;
+  role?: 'admin' | 'teacher';
 }
 
 type QuizSubPage = 'list' | 'schedule' | 'studio';
@@ -178,7 +180,12 @@ export function GroupLiveQuizzesPage({
   onHeaderChange,
   initialAction,
   onConsumeInitialAction,
+  role = 'admin',
 }: GroupLiveQuizzesPageProps) {
+  const api = role === 'teacher' ? teacherApi : adminApi;
+  const apiPrefix = role === 'teacher' ? '/api/teacher' : '/api/admin';
+  const getToken = role === 'teacher' ? getTeacherToken : getAdminToken;
+  const isTeacherMode = role === 'teacher';
   const [page, setPage] = useState<QuizSubPage>('list');
   const [exams, setExams] = useState<EnrichedExam[]>([]);
   const [monitor, setMonitor] = useState<MonitorData | null>(null);
@@ -188,6 +195,8 @@ export function GroupLiveQuizzesPage({
   const [busyExamId, setBusyExamId] = useState('');
   const [downloadingId, setDownloadingId] = useState('');
   const [finishConfirmId, setFinishConfirmId] = useState<string | null>(null);
+  const [globalLock, setGlobalLock] = useState<LiveQuizGlobalLock | null>(null);
+  const [releasingLock, setReleasingLock] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const onBackToGroupHubRef = useRef(onBackToGroupHub);
   onBackToGroupHubRef.current = onBackToGroupHub;
@@ -231,8 +240,12 @@ export function GroupLiveQuizzesPage({
   const load = async () => {
     try {
       const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
-      const res = await adminApi.get<{ examinations: EnrichedExam[] }>(`/api/admin/exams${qs}`);
+      const [res, lockRes] = await Promise.all([
+        api.get<{ examinations: EnrichedExam[] }>(`${apiPrefix}/exams${qs}`),
+        api.get<{ lock: LiveQuizGlobalLock }>(`${apiPrefix}/live-quiz/lock`).catch(() => ({ lock: null })),
+      ]);
       setExams(Array.isArray(res.examinations) ? res.examinations : []);
+      if (lockRes && 'lock' in lockRes) setGlobalLock(lockRes.lock);
       setLoadError('');
       return Array.isArray(res.examinations) ? res.examinations : [];
     } catch (err) {
@@ -244,7 +257,7 @@ export function GroupLiveQuizzesPage({
 
   const fetchMonitor = async (examId: string, sessionId?: string) => {
     const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
-    const res = await adminApi.get<MonitorData>(`/api/admin/exams/${examId}/monitor${qs}`);
+    const res = await api.get<MonitorData>(`${apiPrefix}/exams/${examId}/monitor${qs}`);
     setMonitor(res);
     setStudioSecondsPerQ(res.exam.timePerQuestionSeconds ?? res.runner?.openPeriodSeconds ?? 30);
     if (!sessionId) {
@@ -398,11 +411,11 @@ export function GroupLiveQuizzesPage({
       const startDate = scheduledStartLocal ? new Date(scheduledStartLocal) : new Date();
       const startMs = Number.isNaN(startDate.getTime()) ? Date.now() : startDate.getTime();
       const secPerQ = Math.max(5, Math.min(600, Math.round(Number(timePerQuestionSeconds) || 30)));
-      const created = await adminApi.post<{
+      const created = await api.post<{
         examination: LiveExamination;
         scheduleNotified?: boolean;
         scheduleNoticeDetail?: string;
-      }>('/api/admin/exams', {
+      }>(`${apiPrefix}/exams`, {
         title: title.trim(),
         description: description.trim(),
         instructions: 'Group chat locks during the live exam. Answer timed Telegram polls one by one.',
@@ -437,14 +450,14 @@ export function GroupLiveQuizzesPage({
 
   const announceSchedule = (examId: string) =>
     runAction(examId, async () => {
-      await adminApi.post(`/api/admin/exams/${examId}/announce-schedule`, {});
+      await api.post(`${apiPrefix}/exams/${examId}/announce-schedule`, {});
       toast.success('Scheduled exam announcement sent to the Telegram group!');
     });
 
   const startLiveExam = (examId: string, startNewSession = false) =>
     runAction(examId, async () => {
-      const res = await adminApi.post<{ ok: boolean; warning?: string; runner: RunnerState; sessionId?: string }>(
-        `/api/admin/exams/${examId}/start-live`,
+      const res = await api.post<{ ok: boolean; warning?: string; runner: RunnerState; sessionId?: string }>(
+        `${apiPrefix}/exams/${examId}/start-live`,
         { openPeriodSeconds: Number(studioSecondsPerQ), autoAdvance, startNewSession },
       );
       toast.success(
@@ -461,13 +474,13 @@ export function GroupLiveQuizzesPage({
 
   const pauseLiveExam = (examId: string) =>
     runAction(examId, async () => {
-      await adminApi.post(`/api/admin/exams/${examId}/pause-live`, {});
+      await api.post(`${apiPrefix}/exams/${examId}/pause-live`, {});
       toast.success('Runner paused. Activate the next question when ready.');
     });
 
   const activateNextQuestion = (examId: string, expectedOrder?: number | null) =>
     runAction(examId, async () => {
-      await adminApi.post<{ ok: boolean; runner: RunnerState }>(`/api/admin/exams/${examId}/send-next-poll`, {
+      await api.post<{ ok: boolean; runner: RunnerState }>(`${apiPrefix}/exams/${examId}/send-next-poll`, {
         openPeriodSeconds: Number(studioSecondsPerQ),
       });
       toast.success(`Question ${expectedOrder ?? ''} activated (${studioSecondsPerQ}s timer).`);
@@ -475,13 +488,13 @@ export function GroupLiveQuizzesPage({
 
   const toggleChatLock = (examId: string, locked: boolean) =>
     runAction(examId, async () => {
-      await adminApi.post(`/api/admin/exams/${examId}/lock-chat`, { locked });
+      await api.post(`${apiPrefix}/exams/${examId}/lock-chat`, { locked });
       toast.success(locked ? 'Group chat muted (admin & bot only).' : 'Group chat unlocked.');
     });
 
   const publishLeaderboardAnytime = (examId: string, sessionId?: string) =>
     runAction(examId, async () => {
-      await adminApi.post(`/api/admin/exams/${examId}/publish-group-leaderboard`, {
+      await api.post(`${apiPrefix}/exams/${examId}/publish-group-leaderboard`, {
         sessionId: sessionId || undefined,
       });
       toast.success('Current leaderboard posted to the Telegram group.');
@@ -489,13 +502,13 @@ export function GroupLiveQuizzesPage({
 
   const finishExam = (examId: string) =>
     runAction(examId, async () => {
-      const res = await adminApi.post<{
+      const res = await api.post<{
         sentToTelegram: boolean;
         pdfsSent: number;
         pdfsFailed: number;
         pdfErrors?: string[];
         unlockWarning?: string;
-      }>(`/api/admin/exams/${examId}/finish`, {});
+      }>(`${apiPrefix}/exams/${examId}/finish`, {});
       setFinishConfirmId(null);
       const pdfSummary =
         res.pdfsSent > 0 || res.pdfsFailed > 0
@@ -511,11 +524,11 @@ export function GroupLiveQuizzesPage({
     const key = `${examId}:${studentId}`;
     setDownloadingId(key);
     try {
-      const token = getAdminToken();
+      const token = getToken();
       const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
       const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch(`/api/admin/exams/${examId}/students/${studentId}/pdf${qs}`, {
+      const res = await fetch(`${apiPrefix}/exams/${examId}/students/${studentId}/pdf${qs}`, {
         credentials: 'same-origin',
         headers,
       });
@@ -544,7 +557,7 @@ export function GroupLiveQuizzesPage({
     e.preventDefault();
     if (!monitor) return;
     await runAction(monitor.exam.id, async () => {
-      await adminApi.post(`/api/admin/exams/${monitor.exam.id}/questions`, {
+      await api.post(`${apiPrefix}/exams/${monitor.exam.id}/questions`, {
         questionText: qText,
         options: [optA, optB, optC, optD],
         correctOptionIndex: Number(correctIdx),
@@ -579,8 +592,8 @@ export function GroupLiveQuizzesPage({
     e.preventDefault();
     if (!monitor || !csvText.trim()) return;
     await runAction(monitor.exam.id, async () => {
-      const res = await adminApi.post<{ importedCount: number; skippedCount: number }>(
-        `/api/admin/exams/${monitor.exam.id}/questions/bulk`,
+      const res = await api.post<{ importedCount: number; skippedCount: number }>(
+        `${apiPrefix}/exams/${monitor.exam.id}/questions/bulk`,
         { csvText },
       );
       setCsvText('');
@@ -592,7 +605,7 @@ export function GroupLiveQuizzesPage({
   const deleteSnapshotQuestion = (questionId: string) => {
     if (!monitor) return;
     return runAction(monitor.exam.id, async () => {
-      await adminApi.del(`/api/admin/exams/${monitor.exam.id}/questions/${questionId}`);
+      await api.del(`${apiPrefix}/exams/${monitor.exam.id}/questions/${questionId}`);
       toast.success('Question removed from quiz queue.');
     });
   };
@@ -601,7 +614,7 @@ export function GroupLiveQuizzesPage({
     e.preventDefault();
     if (!monitor || !announceText.trim()) return;
     try {
-      await adminApi.post(`/api/admin/exams/${monitor.exam.id}/announce`, { message: announceText.trim() });
+      await api.post(`${apiPrefix}/exams/${monitor.exam.id}/announce`, { message: announceText.trim() });
       setAnnounceText('');
       toast.success('Live update posted to the Telegram group.');
     } catch (err) {
@@ -670,7 +683,7 @@ export function GroupLiveQuizzesPage({
                   required
                   value={timePerQuestionSeconds}
                   onChange={(e) => setTimePerQuestionSeconds(Math.max(5, Math.min(600, Number(e.target.value) || 30)))}
-                  className="w-full h-10 px-3 text-sm font-mono tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                  className="w-full h-10 px-3 text-sm tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                 />
               </div>
               <div>
@@ -686,7 +699,7 @@ export function GroupLiveQuizzesPage({
                   required
                   value={marksPerCorrect}
                   onChange={(e) => setMarksPerCorrect(Number(e.target.value))}
-                  className="w-full h-10 px-3 text-sm font-mono tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                  className="w-full h-10 px-3 text-sm tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                 />
               </div>
               <div>
@@ -702,7 +715,7 @@ export function GroupLiveQuizzesPage({
                   required
                   value={negativeMarking}
                   onChange={(e) => setNegativeMarking(Number(e.target.value))}
-                  className="w-full h-10 px-3 text-sm font-mono tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                  className="w-full h-10 px-3 text-sm tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                 />
               </div>
             </div>
@@ -783,14 +796,61 @@ export function GroupLiveQuizzesPage({
       ? Math.max(0, (new Date(monitor.runner.activePollClosesAt).getTime() - nowMs) / 1000)
       : totalTimerSec;
 
+    const isLockedByOther = Boolean(
+      globalLock?.isLocked &&
+        globalLock.activeExamId &&
+        globalLock.activeExamId !== monitor.exam.id
+    );
+
     const canActivateNext =
       Boolean(monitor.community) &&
       !monitor.runner?.running &&
       !isFinished &&
+      !isLockedByOther &&
       typeof monitor.runner?.nextQuestionOrder === 'number';
 
     return (
       <div className="space-y-5">
+        {isLockedByOther && globalLock && (
+          <div className="p-4 rounded-[14px] border border-amber-300 dark:border-amber-700/70 bg-amber-50/85 dark:bg-amber-950/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  Another Live Quiz Is Currently Running
+                </p>
+                <p className="text-amber-800 dark:text-amber-300/90 mt-0.5">
+                  {globalLock.activeExamTitle || 'Active Quiz'}
+                  {globalLock.courseName ? ` · ${globalLock.courseName}` : ''}
+                  {globalLock.ownerName ? ` (host: ${globalLock.ownerName})` : ''}. Wait until that test finishes before starting this live exam.
+                </p>
+              </div>
+            </div>
+            {!isTeacherMode && (
+              <button
+                type="button"
+                disabled={releasingLock}
+                onClick={async () => {
+                  setReleasingLock(true);
+                  try {
+                    await api.post('/api/admin/live-quiz/lock/release', {});
+                    toast.success('Global live quiz lock released.');
+                    await Promise.all([load(), fetchMonitor(monitor.exam.id, selectedSessionId || undefined)]);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'Could not release lock.');
+                  } finally {
+                    setReleasingLock(false);
+                  }
+                }}
+                className="h-8 px-3 rounded-[9px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>{releasingLock ? 'Releasing...' : 'Force Release Lock'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Top Live Status & Controls Card */}
         <section className="p-5 sm:p-6 rounded-[20px] border border-[var(--brand-border)] bg-white dark:bg-surface-container space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -833,7 +893,7 @@ export function GroupLiveQuizzesPage({
                 <span>
                   Scheduled: {new Date(monitor.exam.scheduledStartAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                 </span>
-                <span className="font-mono tabular-nums">
+                <span className="tabular-nums font-medium">
                   {totalQuestions} Qs · {totalTimerSec}s/Q · +{monitor.exam.marksPerCorrect}/-{monitor.exam.negativeMarking}
                 </span>
                 {monitor.liveSessions && monitor.liveSessions.length > 0 && (
@@ -875,7 +935,7 @@ export function GroupLiveQuizzesPage({
                     max={600}
                     value={studioSecondsPerQ}
                     onChange={(e) => setStudioSecondsPerQ(Math.max(5, Math.min(600, Number(e.target.value) || 30)))}
-                    className="w-16 h-8 px-2 font-mono tabular-nums rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                    className="w-16 h-8 px-2 tabular-nums rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-600 dark:text-slate-300">
@@ -916,7 +976,8 @@ export function GroupLiveQuizzesPage({
               ) : (monitor.sentPolls?.length || 0) === 0 ? (
                 <button
                   type="button"
-                  disabled={busyExamId === monitor.exam.id || !monitor.community || monitor.exam.snapshotQuestions.length === 0}
+                  disabled={busyExamId === monitor.exam.id || !monitor.community || monitor.exam.snapshotQuestions.length === 0 || isLockedByOther}
+                  title={isLockedByOther ? 'Another live quiz is running right now.' : undefined}
                   onClick={() => startLiveExam(monitor.exam.id, false)}
                   className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[12px] bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
                 >
@@ -925,7 +986,8 @@ export function GroupLiveQuizzesPage({
               ) : (
                 <button
                   type="button"
-                  disabled={busyExamId === monitor.exam.id || !monitor.community || monitor.exam.snapshotQuestions.length === 0}
+                  disabled={busyExamId === monitor.exam.id || !monitor.community || monitor.exam.snapshotQuestions.length === 0 || isLockedByOther}
+                  title={isLockedByOther ? 'Another live quiz is running right now.' : undefined}
                   onClick={() => startLiveExam(monitor.exam.id, true)}
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[12px] border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-45 text-xs font-semibold cursor-pointer"
                 >
@@ -990,7 +1052,7 @@ export function GroupLiveQuizzesPage({
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono font-bold text-[var(--brand-text)]">
+                  <span className="tabular-nums font-bold text-[var(--brand-text)]">
                     Question {activeQuestion.order} of {totalQuestions}
                   </span>
                   <span className="text-slate-400">·</span>
@@ -1023,7 +1085,7 @@ export function GroupLiveQuizzesPage({
                   key={idx}
                   className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest text-xs sm:text-sm"
                 >
-                  <span className="w-6 h-6 rounded-[8px] bg-white dark:bg-surface-container border border-slate-200 dark:border-outline-variant font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-[8px] bg-white dark:bg-surface-container border border-slate-200 dark:border-outline-variant font-display font-bold text-xs flex items-center justify-center shrink-0">
                     {String.fromCharCode(65 + idx)}
                   </span>
                   <span className="text-slate-800 dark:text-slate-200 break-words">{opt}</span>
@@ -1212,7 +1274,8 @@ export function GroupLiveQuizzesPage({
                   value={csvText}
                   onChange={(e) => setCsvText(e.target.value)}
                   placeholder={SAMPLE_CSV}
-                  className="w-full p-3 font-mono text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container"
+                  data-code-editor="true"
+                  className="w-full p-3 text-xs rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container"
                 />
                 <button
                   type="submit"
@@ -1237,7 +1300,7 @@ export function GroupLiveQuizzesPage({
                       <div key={q.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white dark:bg-surface-lowest">
                         <div className="min-w-0">
                           <p className="font-medium truncate">
-                            <span className="font-mono text-slate-500 mr-1.5">Q{q.order}.</span>
+                            <span className="tabular-nums font-semibold text-slate-500 mr-1.5">Q{q.order}.</span>
                             {q.questionText}
                           </p>
                           <p className="text-[11px] text-slate-500 truncate">
@@ -1332,13 +1395,13 @@ export function GroupLiveQuizzesPage({
                       const dlKey = `${monitor.exam.id}:${row.studentId}`;
                       return (
                         <tr key={row.studentId}>
-                          <td className="px-2 sm:px-3 py-2 font-mono font-semibold tabular-nums whitespace-nowrap">#{row.rank}</td>
+                          <td className="px-2 sm:px-3 py-2 font-semibold tabular-nums whitespace-nowrap">#{row.rank}</td>
                           <td className="px-2 sm:px-3 py-2 font-medium max-w-[120px] sm:max-w-none truncate">{row.displayName}</td>
-                          <td className="px-2 sm:px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="px-2 sm:px-3 py-2 text-right tabular-nums whitespace-nowrap">
                             <span>{row.finalScore}/{row.maxMarks}</span>
                             <span className="block sm:hidden text-[10px] text-slate-500 dark:text-outline">{row.accuracy}%</span>
                           </td>
-                          <td className="hidden sm:table-cell px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">{row.accuracy}%</td>
+                          <td className="hidden sm:table-cell px-3 py-2 text-right tabular-nums whitespace-nowrap">{row.accuracy}%</td>
                           <td className="px-2 sm:px-3 py-2 text-right whitespace-nowrap">
                             <button
                               type="button"
@@ -1384,10 +1447,10 @@ export function GroupLiveQuizzesPage({
                         <tr key={s.id}>
                           <td className="px-2 sm:px-3 py-2 font-medium max-w-[140px] sm:max-w-none truncate">
                             <span className="block truncate">{s.studentName}</span>
-                            <span className="block sm:hidden font-mono text-[10px] text-slate-500 dark:text-outline truncate">{s.telegramId}</span>
+                            <span className="block sm:hidden tabular-nums text-[10px] text-slate-500 dark:text-outline truncate">{s.telegramId}</span>
                           </td>
-                          <td className="hidden sm:table-cell px-3 py-2 font-mono text-slate-500 whitespace-nowrap">{s.telegramId}</td>
-                          <td className="px-2 sm:px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="hidden sm:table-cell px-3 py-2 tabular-nums text-slate-500 whitespace-nowrap">{s.telegramId}</td>
+                          <td className="px-2 sm:px-3 py-2 text-right tabular-nums whitespace-nowrap">
                             {s.answeredCount}/{s.totalQuestions}{s.finalScore !== undefined ? ` · ${s.finalScore}m` : ''}
                           </td>
                           <td className="px-2 sm:px-3 py-2 text-right whitespace-nowrap">
@@ -1416,6 +1479,46 @@ export function GroupLiveQuizzesPage({
   // ---------------- PAGE: LIVE QUIZZES LIST FOR THIS GROUP ----------------
   return (
     <div className="space-y-5">
+      {globalLock?.isLocked && (
+        <div className="p-4 rounded-[14px] border border-amber-300 dark:border-amber-700/70 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-bold text-amber-900 dark:text-amber-200">
+                Global Live MCQ Lock Active
+              </p>
+              <p className="text-amber-800 dark:text-amber-300/90 mt-0.5">
+                {globalLock.activeExamTitle || 'Active Quiz'}
+                {globalLock.courseName ? ` · ${globalLock.courseName}` : ''}
+                {globalLock.ownerName ? ` (host: ${globalLock.ownerName})` : ''}.
+              </p>
+            </div>
+          </div>
+          {!isTeacherMode && (
+            <button
+              type="button"
+              disabled={releasingLock}
+              onClick={async () => {
+                setReleasingLock(true);
+                try {
+                  await api.post('/api/admin/live-quiz/lock/release', {});
+                  toast.success('Global live quiz lock released.');
+                  await load();
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Could not release lock.');
+                } finally {
+                  setReleasingLock(false);
+                }
+              }}
+              className="h-8 px-3 rounded-[9px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>{releasingLock ? 'Releasing...' : 'Force Release Lock'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {!hasLinkedGroup && (
         <div className="p-4 rounded-[14px] border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
           Connect your bot to <strong>{groupName}</strong> in Telegram first before starting a live exam in the group. You can still schedule and prepare questions right now.
@@ -1489,7 +1592,7 @@ export function GroupLiveQuizzesPage({
                         {ex.status.replace('_', ' ')}
                       </span>
                       <span className="text-slate-400">·</span>
-                      <span className="font-mono tabular-nums text-slate-500 dark:text-outline">
+                      <span className="tabular-nums text-slate-500 dark:text-outline">
                         {secPerQ}s/Q · +{ex.marksPerCorrect}/-{ex.negativeMarking}
                       </span>
                     </div>
@@ -1514,13 +1617,13 @@ export function GroupLiveQuizzesPage({
                 <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant/60 text-xs">
                   <div>
                     <p className="text-slate-500 dark:text-outline">Questions</p>
-                    <p className="font-mono font-bold tabular-nums mt-0.5">
+                    <p className="font-display font-bold tabular-nums mt-0.5">
                       {isFinished ? `${totalQ} (purged)` : `${sentPolls}/${totalQ}`}
                     </p>
                   </div>
                   <div>
                     <p className="text-slate-500 dark:text-outline">Participants</p>
-                    <p className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    <p className="font-display font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
                       {ex.counts?.submitted ?? 0}
                       {(ex.counts?.submitted ?? 0) > 0 && typeof ex.avgPercentage === 'number' ? (
                         <span className="text-[11px] font-medium text-slate-500 dark:text-outline ml-1">
@@ -1533,7 +1636,7 @@ export function GroupLiveQuizzesPage({
                     <p className="text-slate-500 dark:text-outline">
                       {ex.community ? 'Group Members' : 'Enrolled'}
                     </p>
-                    <p className="font-mono font-bold tabular-nums mt-0.5">
+                    <p className="font-display font-bold tabular-nums mt-0.5">
                       {ex.community ? (ex.counts?.groupMembers ?? ex.counts?.eligible ?? 0) : (ex.counts?.enrolledCount ?? ex.counts?.eligible ?? 0)}
                     </p>
                   </div>

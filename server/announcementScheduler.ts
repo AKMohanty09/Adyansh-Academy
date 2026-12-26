@@ -23,11 +23,70 @@ export async function dispatchAnnouncementToRecipients(params: {
   const { db, announcement } = params;
   const scope =
     announcement.recipientScope ||
-    (announcement.targetStudentId
-      ? 'single_student'
-      : announcement.courseId
-        ? 'course_students'
-        : 'all_students');
+    (announcement.targetType === 'course_group'
+      ? 'course_group'
+      : announcement.targetStudentId
+        ? 'single_student'
+        : announcement.courseId
+          ? 'course_students'
+          : 'all_students');
+
+  const courseName = announcement.courseId
+    ? db.courses.find((c) => c.id === announcement.courseId)?.name
+    : undefined;
+
+  if (scope === 'course_group') {
+    if (!announcement.courseId) {
+      announcement.status = 'failed';
+      announcement.recipientCount = 0;
+      announcement.attemptedCount = 0;
+      announcement.error = 'No course selected for this Telegram group announcement.';
+      return { attempted: 0, sent: 0, failed: 0, errors: [announcement.error], createdNotificationIds: [] };
+    }
+    const community = db.communities.find((c) => c.courseId === announcement.courseId && c.isEnabled);
+    if (!community || !community.telegramGroupId) {
+      announcement.status = 'failed';
+      announcement.recipientCount = 0;
+      announcement.attemptedCount = 0;
+      announcement.error = `No enabled Telegram group is linked to ${courseName || 'this course'}. Link a group first or send to enrolled students instead.`;
+      return { attempted: 0, sent: 0, failed: 0, errors: [announcement.error], createdNotificationIds: [] };
+    }
+
+    const sendRes = await sendTelegramAnnouncementToStudent({
+      chatId: community.telegramGroupId,
+      title: announcement.title,
+      body: announcement.body,
+      courseLabel: courseName || community.groupName,
+      imageUrl: announcement.imageUrl,
+    });
+
+    announcement.attemptedCount = 1;
+    announcement.sentAt = new Date().toISOString();
+    if (sendRes.sent) {
+      announcement.status = 'sent';
+      announcement.recipientCount = 1;
+      announcement.error = undefined;
+      return {
+        attempted: 1,
+        sent: 1,
+        failed: 0,
+        errors: [],
+        createdNotificationIds: [],
+      };
+    }
+
+    const errMsg = `${community.groupName}: ${sendRes.detail || 'Could not post to Telegram group. Ensure the bot is an admin with send permission.'}`;
+    announcement.status = 'failed';
+    announcement.recipientCount = 0;
+    announcement.error = errMsg;
+    return {
+      attempted: 1,
+      sent: 0,
+      failed: 1,
+      errors: [errMsg],
+      createdNotificationIds: [],
+    };
+  }
 
   const resolved = resolveAnnouncementRecipients({
     students: db.students,
@@ -51,9 +110,6 @@ export async function dispatchAnnouncementToRecipients(params: {
     };
   }
 
-  const courseName = announcement.courseId
-    ? db.courses.find((c) => c.id === announcement.courseId)?.name
-    : undefined;
   const courseLabel =
     courseName ||
     (scope === 'not_enrolled_students'
@@ -134,12 +190,16 @@ export async function runScheduledAnnouncementsTick(deps: AnnouncementSchedulerD
     for (const ann of due) {
       const summary = await dispatchAnnouncementToRecipients({ db, announcement: ann });
       const courseName = ann.courseId ? db.courses.find((c) => c.id === ann.courseId)?.name : undefined;
+      const groupName = ann.courseId
+        ? db.communities.find((c) => c.courseId === ann.courseId && c.isEnabled)?.groupName
+        : undefined;
       const studentName = ann.targetStudentId
         ? db.students.find((s) => s.id === ann.targetStudentId)?.name
         : undefined;
       const label = describeAnnouncementAudience({
         recipientScope: ann.recipientScope,
         courseName,
+        groupName,
         studentName,
       });
       deps.addAudit(

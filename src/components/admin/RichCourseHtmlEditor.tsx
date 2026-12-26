@@ -194,7 +194,8 @@ export function RichCourseHtmlEditor({ value, onChange }: RichCourseHtmlEditorPr
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="<h2>Course Overview</h2>&#10;<p>Describe syllabus, batch schedule, features, and exam strategy...</p>"
-          className="w-full p-3 text-xs sm:text-sm font-mono leading-relaxed bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-outline focus:outline-none resize-y min-h-[150px]"
+          data-code-editor="true"
+          className="w-full p-3 text-xs sm:text-sm leading-relaxed bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-outline focus:outline-none resize-y min-h-[150px]"
         />
       ) : (
         <div className="p-4 min-h-[150px] max-h-[300px] overflow-y-auto bg-white dark:bg-surface-container">
@@ -208,7 +209,7 @@ export function RichCourseHtmlEditor({ value, onChange }: RichCourseHtmlEditorPr
       {/* Footer Info */}
       <div className="px-3 py-1.5 border-t border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-low flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-outline">
         <span>Supports headings, paragraphs, bold, italic, lists, quotes &amp; links (sanitized).</span>
-        <span className="font-mono tabular-nums shrink-0">
+        <span className="font-medium tabular-nums shrink-0">
           {charCount.toLocaleString('en-IN')} / {MAX_COURSE_DESCRIPTION_LENGTH.toLocaleString('en-IN')}
         </span>
       </div>

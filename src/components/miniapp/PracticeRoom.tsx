@@ -332,30 +332,30 @@ export function PracticeRoom({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-slate-100 dark:border-outline-variant">
             <div>
               <p className="text-xs text-slate-500 dark:text-outline">Score</p>
-              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
+              <p className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
                 {result.finalScore}/{result.maxMarks}
               </p>
             </div>
             <div>
               <p className="text-xs text-slate-500 dark:text-outline">Accuracy</p>
-              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
+              <p className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
                 {result.accuracy}%
               </p>
             </div>
             <div>
               <p className="text-xs text-slate-500 dark:text-outline">Official Rank</p>
-              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
+              <p className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
                 {rank ? `#${rank}/${totalParticipants || rank}` : '—'}
               </p>
             </div>
             <div>
               <p className="text-xs text-slate-500 dark:text-outline">Time Taken</p>
-              <p className="font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
+              <p className="font-display text-xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
                 {formatDurationClock(result.timeTakenSeconds)}
               </p>
             </div>
           </div>
-          <p className="text-xs font-mono text-slate-500 dark:text-outline tabular-nums">
+          <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums">
             Total {result.totalQuestions} · Attempted {result.attempted} · Correct {result.correct} · Incorrect {result.incorrect} · Unattempted {result.unattempted} · Negative -{result.negativeMarks}
           </p>
         </section>
@@ -365,7 +365,7 @@ export function PracticeRoom({
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-on-surface">Detailed Review</h3>
             {review.map((q, idx) => (
               <article key={q.id} className="p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-2">
-                <p className="text-xs text-slate-500 dark:text-outline font-mono">
+                <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums">
                   Q{idx + 1} · {q.topicTag} ·{' '}
                   <span
                     className={
@@ -448,7 +448,7 @@ export function PracticeRoom({
             <h1 className="font-display text-sm sm:text-base font-bold truncate leading-tight">
               {mcqSet.title}
             </h1>
-            <p className="text-[10px] sm:text-[11px] font-mono text-slate-500 dark:text-outline truncate tabular-nums">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-outline truncate tabular-nums">
               {isOfficial ? 'Official Attempt' : `Reattempt #${attemptNumber}`} · +{mcqSet.marksPerCorrect}/-{mcqSet.negativeMarking}
             </p>
           </div>
@@ -457,7 +457,7 @@ export function PracticeRoom({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div
             aria-label={`Time remaining: ${formatDurationClock(remainingSec)}`}
-            className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] font-mono text-xs sm:text-sm font-bold tabular-nums border ${
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] font-display text-xs sm:text-sm font-bold tabular-nums border ${
               isTimeLow
                 ? 'bg-red-50 border-red-200 text-red-700 dark:bg-error/15 dark:border-error/40 dark:text-error'
                 : 'bg-slate-100 border-slate-200 text-slate-900 dark:bg-surface-high dark:border-outline-variant dark:text-on-surface'
@@ -476,7 +476,7 @@ export function PracticeRoom({
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
               <span className="hidden sm:inline">Questions</span>
-              <span className="font-mono text-[11px] tabular-nums">
+              <span className="text-[11px] font-bold tabular-nums">
                 {currentIdx + 1}/{questions.length}
               </span>
             </button>
@@ -517,10 +517,10 @@ export function PracticeRoom({
           ) : q && (
             <section className="p-4 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-outline-variant">
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                <span className="font-display text-xs font-bold text-slate-900 dark:text-on-surface tabular-nums">
                   Question {currentIdx + 1} of {questions.length}
                 </span>
-                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-outline tabular-nums">
+                <div className="flex items-center gap-2 text-[11.5px] font-medium text-slate-500 dark:text-outline tabular-nums">
                   <span>{totalAnswered}/{questions.length} answered</span>
                   {q.topicTag && <span className="hidden sm:inline">· {q.topicTag}</span>}
                   {q.difficulty && (
@@ -550,7 +550,7 @@ export function PracticeRoom({
                       }`}
                     >
                       <span
-                        className={`font-mono text-xs font-semibold w-6 h-6 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                        className={`font-display text-xs font-bold w-6 h-6 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
                           sel
                             ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] border-[var(--brand-primary)]'
                             : 'border-slate-300 dark:border-outline'
@@ -564,7 +564,7 @@ export function PracticeRoom({
                 })}
               </div>
 
-              <p className="hidden lg:block text-[11px] font-mono text-slate-400 dark:text-outline pt-1">
+              <p className="hidden lg:block text-[11px] text-slate-400 dark:text-outline pt-1">
                 Shortcuts: A–D / 1–4 select · ← → navigate · M mark review · Esc close panel
               </p>
             </section>
@@ -649,7 +649,7 @@ export function PracticeRoom({
                 <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
                   Question Palette ({questions.length})
                 </h3>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-outline tabular-nums">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-outline tabular-nums">
                   {totalAnswered} answered · {formatDurationClock(remainingSec)} left
                 </p>
               </div>
@@ -665,15 +665,15 @@ export function PracticeRoom({
 
             <div className="grid grid-cols-3 gap-2 px-4 py-3 border-b border-slate-100 dark:border-outline-variant shrink-0 text-center">
               <div className="py-1.5 rounded-[10px] bg-emerald-50 dark:bg-success/10 border border-emerald-200/70 dark:border-success/25">
-                <p className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-success">{totalAnswered}</p>
+                <p className="font-display text-sm font-bold tabular-nums text-emerald-700 dark:text-success">{totalAnswered}</p>
                 <p className="text-[10px] font-medium text-emerald-800/80 dark:text-success/80">Answered</p>
               </div>
               <div className="py-1.5 rounded-[10px] bg-amber-50 dark:bg-primary/10 border border-amber-200/70 dark:border-primary/25">
-                <p className="font-mono text-sm font-bold tabular-nums text-amber-700 dark:text-primary">{totalMarked}</p>
+                <p className="font-display text-sm font-bold tabular-nums text-amber-700 dark:text-primary">{totalMarked}</p>
                 <p className="text-[10px] font-medium text-amber-800/80 dark:text-primary/80">Review</p>
               </div>
               <div className="py-1.5 rounded-[10px] bg-slate-50 dark:bg-surface-container border border-slate-200 dark:border-outline-variant">
-                <p className="font-mono text-sm font-bold tabular-nums text-slate-700 dark:text-on-surface">{remainingCount}</p>
+                <p className="font-display text-sm font-bold tabular-nums text-slate-700 dark:text-on-surface">{remainingCount}</p>
                 <p className="text-[10px] font-medium text-slate-500 dark:text-outline">Left</p>
               </div>
             </div>
@@ -703,7 +703,7 @@ export function PracticeRoom({
                         setPaletteOpen(false);
                       }}
                       aria-label={`Go to question ${idx + 1}`}
-                      className={`h-10 rounded-[10px] border font-mono text-xs font-semibold tabular-nums transition-colors ${cls} ${
+                      className={`h-10 rounded-[10px] border font-display text-xs font-bold tabular-nums transition-colors ${cls} ${
                         isCurrent ? 'ring-2 ring-[var(--brand-primary)] ring-offset-2 ring-offset-white dark:ring-offset-surface-low' : ''
                       }`}
                     >
@@ -751,15 +751,15 @@ export function PracticeRoom({
             </div>
             <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 dark:bg-surface-low p-3.5 rounded-[12px] border border-slate-200 dark:border-outline-variant">
               <div>
-                <p className="font-mono text-lg font-bold tabular-nums text-emerald-700 dark:text-success">{totalAnswered}</p>
+                <p className="font-display text-lg font-bold tabular-nums text-emerald-700 dark:text-success">{totalAnswered}</p>
                 <p className="text-[11px] text-slate-500 dark:text-outline">Answered</p>
               </div>
               <div>
-                <p className="font-mono text-lg font-bold tabular-nums text-amber-700 dark:text-primary">{totalMarked}</p>
+                <p className="font-display text-lg font-bold tabular-nums text-amber-700 dark:text-primary">{totalMarked}</p>
                 <p className="text-[11px] text-slate-500 dark:text-outline">Review</p>
               </div>
               <div>
-                <p className="font-mono text-lg font-bold tabular-nums text-slate-700 dark:text-on-surface">{remainingCount}</p>
+                <p className="font-display text-lg font-bold tabular-nums text-slate-700 dark:text-on-surface">{remainingCount}</p>
                 <p className="text-[11px] text-slate-500 dark:text-outline">Left</p>
               </div>
             </div>
@@ -791,7 +791,7 @@ export function PracticeRoom({
             <div>
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-on-surface">Leave this Exam?</h3>
               <p className="text-xs text-slate-500 dark:text-outline mt-1">
-                You have answered <strong className="font-mono">{totalAnswered}</strong> of <strong className="font-mono">{questions.length}</strong> questions. Submit now to save your score, or leave without submitting.
+                You have answered <strong className="font-semibold tabular-nums">{totalAnswered}</strong> of <strong className="font-semibold tabular-nums">{questions.length}</strong> questions. Submit now to save your score, or leave without submitting.
               </p>
             </div>
             <div className="flex flex-col sm:flex-row sm:justify-end gap-2">

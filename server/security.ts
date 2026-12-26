@@ -16,9 +16,11 @@ const ARGON2ID_OPTIONS = {
 
 export interface TokenPayload {
   sub: string;
-  role: 'admin' | 'student';
+  role: 'admin' | 'student' | 'teacher';
   adminRole?: string;
+  mustChangePassword?: boolean;
   name: string;
+  email?: string;
   jti?: string;
   exp: number;
 }
@@ -90,7 +92,7 @@ export function verifyToken(token: string | undefined): TokenPayload | null {
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as TokenPayload;
     if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    if (!parsed.sub || (parsed.role !== 'admin' && parsed.role !== 'student')) return null;
+    if (!parsed.sub || (parsed.role !== 'admin' && parsed.role !== 'student' && parsed.role !== 'teacher')) return null;
     return parsed;
   } catch {
     return null;
@@ -161,4 +163,69 @@ export function constantTimeEquals(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Generates a cryptographically secure, readable temporary password containing
+ * uppercase, lowercase, digits, and a symbol. Never derived from Math.random or name.
+ */
+export function generateSecureTempPassword(length = 14): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$%&*!?';
+  const all = upper + lower + digits + symbols;
+  const pick = (chars: string) => chars[crypto.randomInt(0, chars.length)];
+
+  const chars = [
+    pick(upper),
+    pick(lower),
+    pick(digits),
+    pick(symbols),
+  ];
+  while (chars.length < Math.max(10, length)) {
+    chars.push(pick(all));
+  }
+  // Fisher-Yates shuffle with CSPRNG
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+/**
+ * Generates a unique, clean teacher login email from the teacher's full name.
+ * Uses a domain derived from TEACHER_EMAIL_DOMAIN env var or defaults to `adyansh.academy`.
+ */
+export function generateUniqueTeacherEmail(
+  fullName: string,
+  existingEmails: Iterable<string>,
+  domain = process.env.TEACHER_EMAIL_DOMAIN?.trim() || 'adyansh.academy',
+): string {
+  const used = new Set(Array.from(existingEmails, (e) => e.trim().toLowerCase()));
+  const safeDomain = domain.replace(/[^a-z0-9.-]/gi, '').toLowerCase() || 'adyansh.academy';
+  const slug = fullName
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('.');
+
+  const base = slug || 'teacher';
+  const firstCandidate = `${base}@${safeDomain}`;
+  if (!used.has(firstCandidate)) return firstCandidate;
+
+  for (let i = 2; i <= 999; i++) {
+    const candidate = `${base}${i}@${safeDomain}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  const suffix = crypto.randomBytes(3).toString('hex');
+  return `${base}.${suffix}@${safeDomain}`;
 }

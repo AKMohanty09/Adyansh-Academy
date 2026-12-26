@@ -76,7 +76,7 @@ export function CircularCountdownTimer({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-none pointer-events-none">
-        <span className={`font-mono text-sm font-bold tabular-nums ${textToneClass}`}>
+        <span className={`font-display text-sm font-bold tabular-nums ${textToneClass}`}>
           {metrics.displaySeconds}s
         </span>
         <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 dark:text-outline mt-0.5">

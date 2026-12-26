@@ -116,7 +116,7 @@ function DashboardTooltip({
                 />
                 <span>{entry.name}</span>
               </span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+              <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
                 {prefix}
                 {typeof entry.value === 'number' ? entry.value.toLocaleString('en-IN') : entry.value}
                 {suffix}
@@ -265,7 +265,7 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
                   <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </span>
               </div>
-              <p className="mt-2 sm:mt-2.5 font-mono text-lg sm:text-[28px] font-semibold text-slate-900 dark:text-on-surface tabular-nums leading-tight truncate">
+              <p className="mt-2 sm:mt-2.5 font-display text-lg sm:text-[28px] font-semibold text-slate-900 dark:text-on-surface tabular-nums leading-tight truncate">
                 {kpi.value}
               </p>
               <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-outline truncate">
@@ -420,7 +420,7 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
                     <p className="text-sm font-semibold text-slate-900 dark:text-on-surface truncate">
                       {ex.title}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-outline mt-0.5 tabular-nums font-mono truncate">
+                    <p className="text-xs text-slate-500 dark:text-outline mt-0.5 tabular-nums truncate">
                       {ex.courseName ? `${ex.courseName} · ` : ''}
                       {new Date(ex.scheduledStartAt).toLocaleString('en-IN', {
                         month: 'short',
@@ -493,14 +493,14 @@ export function DashboardView({ onNavigate, onOpenLiveQuizzes, refreshSignal }: 
                     <td className="px-3 py-3 text-slate-600 dark:text-on-surface-variant whitespace-nowrap">
                       {p.courseName}
                     </td>
-                    <td className="px-3 py-3 text-xs text-slate-500 dark:text-outline font-mono tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 text-xs text-slate-500 dark:text-outline tabular-nums whitespace-nowrap">
                       {new Date(p.createdAt).toLocaleDateString('en-IN', {
                         day: 'numeric',
                         month: 'short',
                         year: 'numeric',
                       })}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 text-right font-semibold tabular-nums whitespace-nowrap">
                       ₹{p.expectedAmount.toLocaleString('en-IN')}
                     </td>
                     <td

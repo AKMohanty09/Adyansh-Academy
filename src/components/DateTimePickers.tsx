@@ -15,6 +15,7 @@ import {
   Clock,
   X,
 } from 'lucide-react';
+import { computeFloatingPosition } from '../utils/pickerPosition';
 
 export const MONTH_NAMES = [
   'January',
@@ -136,9 +137,9 @@ function to24Hour(hour12: number, period: 'AM' | 'PM'): number {
 }
 
 interface PopoverCoords {
-  top?: number;
-  bottom?: number;
+  top: number;
   left: number;
+  maxHeight: number;
   openUp: boolean;
 }
 
@@ -155,37 +156,36 @@ function useFloatingPosition(
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCoords(null);
+      return;
+    }
 
     const compute = () => {
       const trigger = triggerRef.current;
       if (!trigger) return;
       const rect = trigger.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const margin = 10;
-      const gap = 6;
-      const actualWidth = Math.min(vw - margin * 2, Math.max(estimatedWidth, panelRef.current?.offsetWidth || 0));
-
-      let left = rect.left;
-      if (left + actualWidth > vw - margin) {
-        left = vw - margin - actualWidth;
-      }
-      if (left < margin) left = margin;
-
-      const spaceBelow = vh - rect.bottom - margin - gap;
-      const spaceAbove = rect.top - margin - gap;
-      const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-
-      if (openUp) {
-        setCoords({ bottom: vh - rect.top + gap, left, openUp: true });
-      } else {
-        setCoords({ top: rect.bottom + gap, left, openUp: false });
-      }
+      const panelEl = panelRef.current;
+      const next = computeFloatingPosition({
+        rect: { top: rect.top, bottom: rect.bottom, left: rect.left },
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        estimatedWidth,
+        estimatedHeight,
+        actualWidth: panelEl?.offsetWidth,
+        actualHeight: panelEl?.scrollHeight,
+        margin: 10,
+        gap: 6,
+      });
+      setCoords(next);
     };
 
     compute();
-    const raf = window.requestAnimationFrame(compute);
+    const raf = window.requestAnimationFrame(() => {
+      compute();
+      // Second frame re-clamps after CSS entrance animation and fonts settle
+      window.requestAnimationFrame(compute);
+    });
 
     const onPointerDown = (e: Event) => {
       const target = e.target as Node | null;
@@ -643,7 +643,7 @@ export function TimePanel({ value, onChange, minuteStep = 1 }: TimePanelProps) {
         <span className="text-[11px] font-semibold text-slate-500 dark:text-outline">
           Select Time
         </span>
-        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-on-surface tabular-nums">
+        <span className="text-xs font-semibold text-slate-900 dark:text-on-surface tabular-nums">
           {formatDisplayTime(`${pad2(parsed.hour24)}:${pad2(parsed.minute)}`)}
         </span>
       </div>
@@ -673,7 +673,7 @@ export function TimePanel({ value, onChange, minuteStep = 1 }: TimePanelProps) {
                 role="option"
                 aria-selected={active}
                 onClick={() => setHour(h)}
-                className={`w-full h-8 inline-flex items-center justify-center rounded-[7px] text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                className={`w-full h-8 inline-flex items-center justify-center rounded-[7px] text-xs tabular-nums transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] font-semibold'
                     : 'text-slate-700 dark:text-on-surface-variant hover:bg-slate-200/70 dark:hover:bg-surface-high font-medium'
@@ -701,7 +701,7 @@ export function TimePanel({ value, onChange, minuteStep = 1 }: TimePanelProps) {
                 role="option"
                 aria-selected={active}
                 onClick={() => setMinute(m)}
-                className={`w-full h-8 inline-flex items-center justify-center rounded-[7px] text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                className={`w-full h-8 inline-flex items-center justify-center rounded-[7px] text-xs tabular-nums transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] font-semibold'
                     : 'text-slate-700 dark:text-on-surface-variant hover:bg-slate-200/70 dark:hover:bg-surface-high font-medium'
@@ -756,7 +756,7 @@ export function TimePanel({ value, onChange, minuteStep = 1 }: TimePanelProps) {
               key={preset.value}
               type="button"
               onClick={() => onChange(preset.value)}
-              className={`h-7 px-2 rounded-[7px] text-[11px] font-mono tabular-nums font-medium transition-colors cursor-pointer border ${
+              className={`h-7 px-2 rounded-[7px] text-[11px] tabular-nums font-medium transition-colors cursor-pointer border ${
                 active
                   ? 'border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)]'
                   : 'border-slate-200 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant hover:bg-slate-100 dark:hover:bg-surface-high'
@@ -845,11 +845,13 @@ export function CalendarPicker({
             style={{
               position: 'fixed',
               top: coords.top,
-              bottom: coords.bottom,
               left: coords.left,
+              maxHeight: coords.maxHeight,
+              overflowY: 'auto',
+              overscrollBehavior: 'contain',
               zIndex: 160,
             }}
-            className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#0D1014] shadow-[0_16px_40px_-10px_rgba(2,16,26,0.28)] dark:shadow-[0_20px_48px_-10px_rgba(0,0,0,0.82)] animate-surface-enter"
+            className="max-w-[calc(100vw-20px)] p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#0D1014] shadow-[0_16px_40px_-10px_rgba(2,16,26,0.28)] dark:shadow-[0_20px_48px_-10px_rgba(0,0,0,0.82)] animate-surface-enter"
           >
             <CalendarPanel
               value={value}
@@ -984,11 +986,13 @@ export function TimePicker({
             style={{
               position: 'fixed',
               top: coords.top,
-              bottom: coords.bottom,
               left: coords.left,
+              maxHeight: coords.maxHeight,
+              overflowY: 'auto',
+              overscrollBehavior: 'contain',
               zIndex: 160,
             }}
-            className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#0D1014] shadow-[0_16px_40px_-10px_rgba(2,16,26,0.28)] dark:shadow-[0_20px_48px_-10px_rgba(0,0,0,0.82)] animate-surface-enter"
+            className="max-w-[calc(100vw-20px)] p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#0D1014] shadow-[0_16px_40px_-10px_rgba(2,16,26,0.28)] dark:shadow-[0_20px_48px_-10px_rgba(0,0,0,0.82)] animate-surface-enter"
           >
             <TimePanel value={value} onChange={onChange} minuteStep={minuteStep} />
             <div className="flex items-center justify-end gap-2 mt-2.5 pt-2.5 border-t border-slate-100 dark:border-outline-variant/80">
@@ -1042,8 +1046,8 @@ export function TimePicker({
         <span className="inline-flex items-center gap-2 min-w-0 flex-1 text-left">
           <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-outline" />
           <span
-            className={`truncate font-mono tabular-nums ${
-              display ? 'font-medium' : 'font-sans text-slate-400 dark:text-outline font-normal'
+            className={`truncate tabular-nums ${
+              display ? 'font-medium' : 'text-slate-400 dark:text-outline font-normal'
             }`}
           >
             {display || placeholder}
@@ -1171,8 +1175,10 @@ export function DateTimePicker({
             style={{
               position: 'fixed',
               top: coords.top,
-              bottom: coords.bottom,
               left: coords.left,
+              maxHeight: coords.maxHeight,
+              overflowY: 'auto',
+              overscrollBehavior: 'contain',
               zIndex: 160,
             }}
             className="max-w-[calc(100vw-20px)] p-4 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-[#0D1014] shadow-[0_18px_46px_-10px_rgba(2,16,26,0.3)] dark:shadow-[0_22px_52px_-10px_rgba(0,0,0,0.85)] animate-surface-enter"

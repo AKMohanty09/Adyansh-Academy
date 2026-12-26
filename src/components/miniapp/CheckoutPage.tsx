@@ -707,7 +707,7 @@ export function CheckoutPage({
             </span>
             {courseDiscount.hasDiscount && courseDiscount.originalPrice !== null && (
               <>
-                <span className="font-mono text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
+                <span className="text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
                   ₹{formatInr(courseDiscount.originalPrice)}
                 </span>
                 <span className="text-[13px] font-bold text-emerald-700 dark:text-success tabular-nums">
@@ -800,7 +800,7 @@ export function CheckoutPage({
             <span className="text-slate-600 dark:text-on-surface-variant min-w-0 truncate">
               {course.name}
             </span>
-            <span className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums shrink-0">
+            <span className="font-semibold text-slate-900 dark:text-on-surface tabular-nums shrink-0">
               ₹{formatInr(mrpPrice)}
             </span>
           </div>
@@ -808,7 +808,7 @@ export function CheckoutPage({
           {batchDiscountAmount > 0 && (
             <div className="flex items-center justify-between gap-3">
               <span className="text-slate-600 dark:text-on-surface-variant">Discount</span>
-              <span className="font-mono font-semibold text-emerald-700 dark:text-success tabular-nums shrink-0">
+              <span className="font-semibold text-emerald-700 dark:text-success tabular-nums shrink-0">
                 - ₹{formatInr(batchDiscountAmount)}
               </span>
             </div>
@@ -819,7 +819,7 @@ export function CheckoutPage({
               <span className="text-slate-600 dark:text-on-surface-variant">
                 Coupon{bill.appliedCoupon ? ` (${bill.appliedCoupon.code})` : ''}
               </span>
-              <span className="font-mono font-semibold text-emerald-700 dark:text-success tabular-nums shrink-0">
+              <span className="font-semibold text-emerald-700 dark:text-success tabular-nums shrink-0">
                 - ₹{formatInr(couponDiscountAmount)}
               </span>
             </div>
@@ -830,7 +830,7 @@ export function CheckoutPage({
               <span className="text-slate-600 dark:text-on-surface-variant">
                 Applicable Tax ({bill.taxRatePercent}%)
               </span>
-              <span className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums shrink-0">
+              <span className="font-semibold text-slate-900 dark:text-on-surface tabular-nums shrink-0">
                 ₹{formatInr(bill.taxAmount)}
               </span>
             </div>
@@ -959,7 +959,7 @@ export function CheckoutPage({
                     if (checkoutError) setCheckoutError('');
                   }}
                   placeholder="+91 98765 43210"
-                  className="w-full h-10 px-3 font-mono text-sm rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
+                  className="w-full h-10 px-3 text-sm tabular-nums rounded-[10px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
               </div>
             </div>
@@ -1091,7 +1091,7 @@ export function CheckoutPage({
                     if (couponError) setCouponError('');
                   }}
                   placeholder="Enter or paste coupon code"
-                  className="flex-1 h-11 px-3.5 font-mono uppercase text-sm rounded-[11px] border border-slate-300 dark:border-surface-variant bg-slate-50 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
+                  className="flex-1 h-11 px-3.5 uppercase text-sm font-semibold rounded-[11px] border border-slate-300 dark:border-surface-variant bg-slate-50 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:normal-case placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)]"
                 />
                 <button
                   type="submit"
@@ -1139,7 +1139,7 @@ export function CheckoutPage({
                         <div className="flex items-start justify-between gap-2.5">
                           <div className="min-w-0 space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="px-2.5 py-0.5 rounded-[6px] border border-dashed border-emerald-500/60 dark:border-success/50 bg-white dark:bg-surface-container font-mono text-xs font-bold tracking-[0.04em] text-slate-900 dark:text-on-surface">
+                              <span className="px-2.5 py-0.5 rounded-[6px] border border-dashed border-emerald-500/60 dark:border-success/50 bg-white dark:bg-surface-container text-xs font-bold tracking-[0.04em] text-slate-900 dark:text-on-surface">
                                 {cpn.code}
                               </span>
                               <span className="text-xs font-bold text-emerald-700 dark:text-success">
@@ -1266,7 +1266,7 @@ export function CheckoutPage({
                         <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
                           {ch.label}
                         </p>
-                        <p className="text-xs font-mono text-slate-500 dark:text-outline truncate">
+                        <p className="text-xs font-medium text-slate-500 dark:text-outline truncate">
                           {ch.value}
                         </p>
                       </div>

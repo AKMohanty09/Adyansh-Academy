@@ -8,13 +8,14 @@ import {
   Moon,
   ExternalLink,
   Trophy,
+  ChevronDown,
   ChevronRight,
+  FolderTree,
   RotateCcw,
   Receipt,
   Calendar,
   Clock,
   Search,
-  SlidersHorizontal,
   X,
   Check,
   Send,
@@ -28,7 +29,7 @@ import {
   Copy,
 } from 'lucide-react';
 import { publicApi, setStudentToken, studentApi } from '../../lib/api';
-import { SubjectIcon } from '../SubjectIcon';
+import { SubjectIconTile } from '../SubjectIcon';
 import { BrandLogo } from '../BrandLogo';
 import { GlobalFooter } from '../GlobalFooter';
 import { AppPreloader } from '../AppPreloader';
@@ -41,6 +42,7 @@ import { StoreCourseCard } from './StoreCourseCard';
 import { StudentBottomNav } from './StudentBottomNav';
 import { CheckoutPage } from './CheckoutPage';
 import { PaymentStatusView } from './PaymentStatusView';
+import { GoalSelectionPage, type SelectedGoalInfo } from './GoalSelectionPage';
 import { computeExpiryVisuals } from '../../utils/expiry';
 import {
   computeCourseDiscount,
@@ -58,7 +60,7 @@ import {
   isAdminVisiblePayment,
   normalizePaymentStatus,
 } from '../../utils/upiReconciliation';
-import type { Chapter, Course, McqSet, PaymentOrder, PublicBrandInfo, Student, Subject } from '../../shared/types';
+import type { Category, Chapter, Course, McqSet, PaymentOrder, PublicBrandInfo, Student, Subcategory, Subject } from '../../shared/types';
 
 type MiniTab = 'courses' | 'home' | 'profile';
 
@@ -84,6 +86,11 @@ interface CatalogCourse extends Course {
   questionCount?: number;
   hasCommunity: boolean;
   communityName?: string;
+  categoryName?: string;
+  categoryIconUrl?: string;
+  categoryBgColor?: string;
+  categoryBgColorDark?: string;
+  subcategoryName?: string;
   inviteUrl?: string;
   membershipStatus?: 'invited' | 'active' | 'removed' | 'expired' | 'not_joined' | 'no_group';
   joinedAt?: string | null;
@@ -208,8 +215,28 @@ export function StudentMiniApp({
   const [showChapterNotice, setShowChapterNotice] = useState(false);
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
   const [storeSearch, setStoreSearch] = useState('');
-  const [storeSort, setStoreSort] = useState<'default' | 'price_asc' | 'price_desc'>('default');
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [goalPageOpen, setGoalPageOpen] = useState(false);
+  const [homeCatalogShimmer, setHomeCatalogShimmer] = useState(false);
+  const [goalIconFailed, setGoalIconFailed] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const goalLoadSeqRef = useRef(0);
+  const homeShimmerSeqRef = useRef(0);
+  const [selectedGoal, setSelectedGoal] = useState<SelectedGoalInfo | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('adyansh_selected_goal');
+      if (!saved) return null;
+      const parsed = JSON.parse(saved) as SelectedGoalInfo;
+      return parsed?.subcategoryId && parsed?.subcategoryName ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    setGoalIconFailed(false);
+  }, [selectedGoal?.categoryIconUrl]);
+  const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [selectedStoreCourseId, setSelectedStoreCourseId] = useState<string | null>(() => {
     const parsed = parseAppRoute(pathname, search);
     return parsed.kind === 'miniapp' && parsed.route.view === 'course_detail' ? parsed.route.courseId : null;
@@ -274,7 +301,6 @@ export function StudentMiniApp({
   }, [pathname, search]);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const filterDropdownRef = useRef<HTMLDivElement | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
 
   useEffect(() => {
@@ -308,11 +334,16 @@ export function StudentMiniApp({
   const loadAll = async () => {
     if (!student) return;
     if (catalog.length === 0) setCatalogLoading(true);
+    setCategoriesLoading(categories.length === 0);
     try {
-      const [d, c, p] = await Promise.all([
+      const [d, c, p, catRes] = await Promise.all([
         studentApi.get<typeof dashboard>('/api/student/dashboard'),
         studentApi.get<{ courses: CatalogCourse[] }>('/api/student/courses'),
         studentApi.get<{ orders: OrderRecord[] }>('/api/student/payments'),
+        studentApi
+          .get<{ categories: Category[]; subcategories: Subcategory[]; ok?: boolean }>('/api/student/categories')
+          .then((res) => ({ ...res, ok: true }))
+          .catch(() => ({ categories: [] as Category[], subcategories: [] as Subcategory[], ok: false })),
       ]);
       setDashboard(d);
       if (d?.avatarProxyUrl) {
@@ -320,8 +351,45 @@ export function StudentMiniApp({
       }
       setCatalog(c.courses);
       setOrders(p.orders);
+      if (catRes.ok) {
+        setCategories(catRes.categories || []);
+        setSubcategories(catRes.subcategories || []);
+      }
+      // Keep selectedGoal icon/color/name synced with latest category settings
+      setSelectedGoal((prev) => {
+        if (!prev || !catRes.ok) return prev;
+        const freshSub = (catRes.subcategories || []).find((sc) => sc.id === prev.subcategoryId);
+        const freshCat = (catRes.categories || []).find((ct) => ct.id === (freshSub?.categoryId || prev.categoryId));
+        if (!freshSub || !freshCat) {
+          if ((catRes.categories || []).length > 0) {
+            try {
+              window.localStorage.removeItem('adyansh_selected_goal');
+            } catch {
+              // ignore storage errors
+            }
+            return null;
+          }
+          return prev;
+        }
+        const updated: SelectedGoalInfo = {
+          categoryId: freshCat.id,
+          categoryName: freshCat.name,
+          categoryIconUrl: freshCat.iconUrl || undefined,
+          categoryBgColor: freshCat.bgColor || undefined,
+          categoryBgColorDark: freshCat.bgColorDark || undefined,
+          subcategoryId: freshSub.id,
+          subcategoryName: freshSub.name,
+        };
+        try {
+          window.localStorage.setItem('adyansh_selected_goal', JSON.stringify(updated));
+        } catch {
+          // ignore storage quota errors
+        }
+        return updated;
+      });
     } finally {
       setCatalogLoading(false);
+      setCategoriesLoading(false);
     }
   };
 
@@ -329,24 +397,76 @@ export function StudentMiniApp({
     loadAll().catch(() => {});
   }, [student, refreshSignal]);
 
-  // Close custom price filter dropdown on outside click or Escape
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target as Node)) {
-        setFilterOpen(false);
+  const openGoalPage = async () => {
+    const seq = ++goalLoadSeqRef.current;
+    setGoalPageOpen(true);
+    setCategoriesLoading(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const startedAt = Date.now();
+    try {
+      const catRes = await studentApi
+        .get<{ categories: Category[]; subcategories: Subcategory[] }>('/api/student/categories')
+        .catch(() => null);
+      if (catRes && seq === goalLoadSeqRef.current) {
+        setCategories(catRes.categories || []);
+        setSubcategories(catRes.subcategories || []);
       }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFilterOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [filterOpen]);
+    } finally {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 260) {
+        await new Promise((r) => window.setTimeout(r, 260 - elapsed));
+      }
+      if (seq === goalLoadSeqRef.current) {
+        setCategoriesLoading(false);
+      }
+    }
+  };
+
+  const refreshHomeCatalogWithShimmer = async () => {
+    const seq = ++homeShimmerSeqRef.current;
+    setHomeCatalogShimmer(true);
+    const startedAt = Date.now();
+    try {
+      const c = await studentApi
+        .get<{ courses: CatalogCourse[] }>('/api/student/courses')
+        .catch(() => null);
+      if (c && seq === homeShimmerSeqRef.current) {
+        setCatalog(c.courses);
+      }
+    } finally {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 260) {
+        await new Promise((r) => window.setTimeout(r, 260 - elapsed));
+      }
+      if (seq === homeShimmerSeqRef.current) {
+        setHomeCatalogShimmer(false);
+      }
+    }
+  };
+
+  const handleSelectGoal = (goal: SelectedGoalInfo) => {
+    setSelectedGoal(goal);
+    try {
+      window.localStorage.setItem('adyansh_selected_goal', JSON.stringify(goal));
+    } catch {
+      // ignore storage errors
+    }
+    setGoalPageOpen(false);
+    setSelectedStoreCourseId(null);
+    setTab('home');
+    navigateToPath(buildMiniAppPath({ view: 'home' }));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    void refreshHomeCatalogWithShimmer();
+  };
+
+  const handleBackFromGoalPage = () => {
+    setGoalPageOpen(false);
+    setSelectedStoreCourseId(null);
+    setTab('home');
+    navigateToPath(buildMiniAppPath({ view: 'home' }));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    void refreshHomeCatalogWithShimmer();
+  };
 
   const selectedStoreCourse = useMemo(
     () => (selectedStoreCourseId ? catalog.find((c) => c.id === selectedStoreCourseId) || null : null),
@@ -403,16 +523,16 @@ export function StudentMiniApp({
     const botUrl = botHandle ? `https://t.me/${botHandle}` : '';
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col">
-        <header className="h-16 px-4 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <BrandLogo
               name={brand.platformName}
               logoUrl={brand.logoUrl}
               logoUrlLight={brand.logoUrlLight}
               logoUrlDark={brand.logoUrlDark}
-              size="sm"
+              size="md"
             />
-            <span className="font-display font-bold text-base truncate">{brand.platformName}</span>
+            <span className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] truncate">{brand.platformName}</span>
           </div>
           <button
             type="button"
@@ -561,7 +681,7 @@ export function StudentMiniApp({
     setActiveCheckoutCourseId(null);
     setActivePaymentOrderId(null);
     setSelectedStoreCourseId(null);
-    setFilterOpen(false);
+    setGoalPageOpen(false);
     setClockNowMs(Date.now());
     resetCourseDrilldown();
     setTab(nextTab);
@@ -682,17 +802,32 @@ export function StudentMiniApp({
     }
   };
 
+  if (goalPageOpen) {
+    return (
+      <GoalSelectionPage
+        categories={categories}
+        subcategories={subcategories}
+        loading={categoriesLoading}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        selectedSubcategoryId={selectedGoal?.subcategoryId}
+        onSelectSubcategory={handleSelectGoal}
+        onBack={handleBackFromGoalPage}
+      />
+    );
+  }
+
   return (
     <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${activePaymentOrderId ? 'pb-0' : isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
       {!activeLeaderboardSetId && !activePaymentOrderId && (
-        <header className="sticky top-0 z-30 h-16 px-4 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <header className="sticky top-0 z-30 h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {handleBack ? (
               <button
                 type="button"
                 onClick={handleBack}
                 aria-label="Go back"
-                className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high shrink-0 transition-colors"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high shrink-0 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -702,16 +837,16 @@ export function StudentMiniApp({
                 logoUrl={brand.logoUrl}
                 logoUrlLight={brand.logoUrlLight}
                 logoUrlDark={brand.logoUrlDark}
-                size="sm"
+                size="md"
               />
             )}
             {isStoreDetailOpen ? (
               <AutoMarqueeTitle
                 text={headerTitle}
-                className="font-display font-bold text-base text-slate-900 dark:text-on-surface"
+                className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] text-slate-900 dark:text-on-surface"
               />
             ) : (
-              <span className="font-display font-bold text-base truncate">{headerTitle}</span>
+              <span className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] truncate">{headerTitle}</span>
             )}
           </div>
           {!activePracticeSetId && !isStoreDetailOpen && (
@@ -721,14 +856,14 @@ export function StudentMiniApp({
                   key={n.id}
                   type="button"
                   onClick={() => switchTab(n.id)}
-                  className={`whitespace-nowrap transition-colors ${tab === n.id ? 'text-[var(--brand-text)]' : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'}`}
+                  className={`whitespace-nowrap transition-colors cursor-pointer ${tab === n.id ? 'text-[var(--brand-text)]' : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'}`}
                 >
                   {n.label}
                 </button>
               ))}
             </nav>
           )}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isStoreDetailOpen && selectedStoreCourse ? (
               <button
                 type="button"
@@ -742,14 +877,49 @@ export function StudentMiniApp({
                 <Share2 className="w-4 h-4" />
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label="Toggle theme"
-                className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high transition-colors"
-              >
-                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-              </button>
+              <>
+                {tab === 'home' && !activePracticeSetId && !activeCheckoutCourseId && (
+                  <button
+                    type="button"
+                    onClick={() => void openGoalPage()}
+                    aria-label={selectedGoal ? `Change exam goal from ${selectedGoal.subcategoryName}` : 'Select exam goal'}
+                    className="h-10 pl-1 pr-2 sm:pl-1 sm:pr-2.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-container hover:border-[var(--brand-primary)] inline-flex items-center gap-1.5 sm:gap-2 max-w-[144px] sm:max-w-[225px] transition-colors cursor-pointer"
+                  >
+                    <span
+                      style={{
+                        ['--tint-light' as string]: selectedGoal?.categoryBgColor || '#E0F2FE',
+                        ['--tint-dark' as string]: selectedGoal?.categoryBgColorDark || '#CBE7F8',
+                        ['--tint-border-light' as string]: 'rgba(15,23,42,0.08)',
+                        ['--tint-border-dark' as string]: 'rgba(255,255,255,0.14)',
+                      }}
+                      className="theme-tint-surface w-8 h-8 rounded-[8px] border shrink-0 flex items-center justify-center overflow-hidden p-0.5"
+                    >
+                      {selectedGoal?.categoryIconUrl && !goalIconFailed ? (
+                        <img
+                          src={selectedGoal.categoryIconUrl}
+                          alt=""
+                          onError={() => setGoalIconFailed(true)}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <FolderTree className="w-4 h-4 text-slate-700" />
+                      )}
+                    </span>
+                    <span className="text-[11.5px] sm:text-xs font-bold text-slate-800 dark:text-on-surface truncate">
+                      {selectedGoal?.subcategoryName || 'Select Exam'}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-outline shrink-0" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  aria-label="Toggle theme"
+                  className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high transition-colors cursor-pointer"
+                >
+                  {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -837,112 +1007,49 @@ export function StudentMiniApp({
         {/* HOME: COURSE STOREFRONT & COURSE DETAIL PAGE */}
         {tab === 'home' && !selectedStoreCourse && (() => {
           const buyableCourses = catalog.filter((c) => !c.hasAccess);
+          const goalFiltered = selectedGoal
+            ? buyableCourses.filter((c) => c.subcategoryId === selectedGoal.subcategoryId)
+            : buyableCourses;
           const q = storeSearch.trim().toLowerCase();
-          const filteredCourses = buyableCourses
+          const filteredCourses = goalFiltered
             .filter((c) => {
               if (!q) return true;
               return (
                 c.name.toLowerCase().includes(q) ||
+                (c.courseIsFor || '').toLowerCase().includes(q) ||
+                (c.subcategoryName || '').toLowerCase().includes(q) ||
                 (c.description || '').toLowerCase().includes(q)
               );
             })
             .slice()
-            .sort((a, b) => {
-              const priceA = a.isFree ? 0 : a.priceInr;
-              const priceB = b.isFree ? 0 : b.priceInr;
-              if (storeSort === 'price_asc') return priceA - priceB;
-              if (storeSort === 'price_desc') return priceB - priceA;
-              return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-            });
-
-          const sortOptions: Array<{ value: 'default' | 'price_asc' | 'price_desc'; label: string }> = [
-            { value: 'default', label: 'Default Order' },
-            { value: 'price_asc', label: 'Price: Low to High' },
-            { value: 'price_desc', label: 'Price: High to Low' },
-          ];
-          const activeSortLabel = storeSort === 'price_asc' ? 'Low to High' : storeSort === 'price_desc' ? 'High to Low' : 'Filter';
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 
           return (
             <div className="space-y-4 animate-surface-enter">
-              {/* Search Bar & Custom Filter Dropdown directly below header */}
-              <div className="flex items-center gap-2.5">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-slate-400 dark:text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={storeSearch}
-                    onChange={(e) => setStoreSearch(e.target.value)}
-                    placeholder="Search courses..."
-                    aria-label="Search courses"
-                    className="w-full h-11 pl-10 pr-9 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-sm text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] transition-colors"
-                  />
-                  {storeSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setStoreSearch('')}
-                      aria-label="Clear search"
-                      className="h-7 w-7 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-on-surface absolute right-2 top-1/2 -translate-y-1/2"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Custom Filter Dropdown (zero native <select>) */}
-                <div ref={filterDropdownRef} className="relative shrink-0">
+              {/* Search Bar directly below header (Filter button removed per request) */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 dark:text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={storeSearch}
+                  onChange={(e) => setStoreSearch(e.target.value)}
+                  placeholder={selectedGoal ? `Search ${selectedGoal.subcategoryName} courses...` : 'Search courses...'}
+                  aria-label="Search courses"
+                  className="w-full h-11 pl-10 pr-9 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-sm text-slate-900 dark:text-on-surface placeholder:text-slate-400 dark:placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] transition-colors"
+                />
+                {storeSearch && (
                   <button
                     type="button"
-                    onClick={() => setFilterOpen((o) => !o)}
-                    aria-expanded={filterOpen}
-                    aria-haspopup="listbox"
-                    className={`h-11 px-3.5 rounded-[12px] border text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
-                      storeSort !== 'default'
-                        ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)]'
-                        : 'border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface hover:border-slate-300 dark:hover:border-outline'
-                    }`}
+                    onClick={() => setStoreSearch('')}
+                    aria-label="Clear search"
+                    className="h-7 w-7 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-on-surface absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                   >
-                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                    <span>{activeSortLabel}</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
-
-                  {filterOpen && (
-                    <div
-                      role="listbox"
-                      aria-label="Sort courses by price"
-                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-52 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low p-1.5 shadow-xl shadow-slate-950/10 dark:shadow-black/40 animate-surface-enter"
-                    >
-                      <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-outline">
-                        Sort by Price
-                      </p>
-                      {sortOptions.map((opt) => {
-                        const isActive = storeSort === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            role="option"
-                            aria-selected={isActive}
-                            onClick={() => {
-                              setStoreSort(opt.value);
-                              setFilterOpen(false);
-                            }}
-                            className={`w-full h-9 px-2.5 rounded-[10px] text-xs font-medium flex items-center justify-between gap-2 transition-colors ${
-                              isActive
-                                ? 'bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold'
-                                : 'text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high'
-                            }`}
-                          >
-                            <span>{opt.label}</span>
-                            {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
 
-              {catalogLoading && catalog.length === 0 ? (
+              {catalogLoading || homeCatalogShimmer ? (
                 <AppPreloader variant="storefront" fullScreen={false} message="Loading courses..." />
               ) : catalog.length === 0 ? (
                 <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center space-y-1">
@@ -955,25 +1062,39 @@ export function StudentMiniApp({
                   <button
                     type="button"
                     onClick={() => switchTab('courses')}
-                    className="h-10 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    className="h-10 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     Open My Courses
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
               ) : filteredCourses.length === 0 ? (
-                <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-900 dark:text-on-surface">No matching courses found</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoreSearch('');
-                      setStoreSort('default');
-                    }}
-                    className="h-9 px-3.5 rounded-[10px] border border-slate-300 dark:border-outline-variant text-xs font-medium hover:bg-slate-100 dark:hover:bg-surface-high"
-                  >
-                    Reset Search &amp; Filter
-                  </button>
+                <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center space-y-3">
+                  <p className="text-sm font-medium text-slate-900 dark:text-on-surface">
+                    {selectedGoal && !storeSearch.trim()
+                      ? `No courses available under ${selectedGoal.subcategoryName} yet`
+                      : 'No matching courses found'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {storeSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setStoreSearch('')}
+                        className="h-9 px-3.5 rounded-[10px] border border-slate-300 dark:border-outline-variant text-xs font-medium hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer"
+                      >
+                        Clear Search
+                      </button>
+                    )}
+                    {selectedGoal && (
+                      <button
+                        type="button"
+                        onClick={() => void openGoalPage()}
+                        className="h-9 px-3.5 rounded-[10px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-xs font-semibold cursor-pointer"
+                      >
+                        Change Exam Goal
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
@@ -984,12 +1105,11 @@ export function StudentMiniApp({
                       academyName={brand.platformName}
                       onSelect={(courseId) => {
                         setSelectedStoreCourseId(courseId);
-                        setFilterOpen(false);
+                        setOpenFaqId(null);
                         navigateToPath(buildMiniAppPath({ view: 'course_detail', courseId }));
                         window.scrollTo({ top: 0, behavior: 'auto' });
                       }}
                       onBuy={() => {
-                        setFilterOpen(false);
                         void openCourse(c);
                       }}
                     />
@@ -1038,7 +1158,7 @@ export function StudentMiniApp({
                     <Calendar className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                     <span>{batchStatus ? batchStatus.label : 'Start Date'}</span>
                   </p>
-                  <p className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums truncate">
+                  <p className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums truncate">
                     {batchStatus ? batchStatus.combinedLabel : 'Available Now'}
                   </p>
                 </div>
@@ -1048,7 +1168,7 @@ export function StudentMiniApp({
                     <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
                     <span>Validity</span>
                   </p>
-                  <p className="font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                  <p className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
                     {validityLabel}
                   </p>
                 </div>
@@ -1083,6 +1203,44 @@ export function StudentMiniApp({
                   Validity countdown begins on the date you enroll.
                 </p>
               </section>
+
+              {/* 4. Course FAQs Accordion */}
+              {Array.isArray(selectedStoreCourse.faqs) && selectedStoreCourse.faqs.length > 0 && (
+                <section className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-on-surface">
+                    Frequently Asked Questions
+                  </h2>
+                  <div className="divide-y divide-slate-100 dark:divide-outline-variant rounded-[12px] border border-slate-200 dark:border-outline-variant overflow-hidden">
+                    {selectedStoreCourse.faqs.map((faq) => {
+                      const expanded = openFaqId === faq.id;
+                      return (
+                        <div key={faq.id} className="bg-slate-50/40 dark:bg-surface-lowest/40">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() => setOpenFaqId(expanded ? null : faq.id)}
+                            className="w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-100/70 dark:hover:bg-surface-high/60 transition-colors cursor-pointer"
+                          >
+                            <span className="text-sm font-semibold text-slate-900 dark:text-on-surface leading-snug">
+                              {faq.question}
+                            </span>
+                            <ChevronDown
+                              className={`w-4 h-4 shrink-0 text-slate-500 dark:text-outline transition-transform duration-200 ${
+                                expanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                          {expanded && (
+                            <div className="px-4 pb-4 pt-0.5 text-xs sm:text-sm text-slate-600 dark:text-on-surface-variant leading-relaxed whitespace-pre-line">
+                              {faq.answer}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
             </div>
           );
         })()}
@@ -1168,7 +1326,7 @@ export function StudentMiniApp({
                               <span className="truncate">Expires on {expiry.expiryDateLabel}</span>
                             </span>
                             <span
-                              className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap border"
+                              className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums whitespace-nowrap border"
                               style={{
                                 color: expiry.color,
                                 backgroundColor: expiry.softBg,
@@ -1233,12 +1391,10 @@ export function StudentMiniApp({
                           className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-[var(--brand-primary)] text-left flex items-center justify-between gap-4 transition-colors"
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
-                            <div className="w-11 h-11 rounded-[12px] bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                              <SubjectIcon name={sub.icon} className="w-5 h-5" />
-                            </div>
+                            <SubjectIconTile icon={sub.icon} size="md" alt={sub.name} />
                             <div className="min-w-0">
                               <p className="font-display text-base font-semibold text-slate-900 dark:text-on-surface truncate">{sub.name}</p>
-                              <p className="text-xs font-mono text-slate-500 dark:text-outline tabular-nums">
+                              <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums mt-0.5">
                                 {sub.chapters.length} {sub.chapters.length === 1 ? 'chapter' : 'chapters'}
                               </p>
                             </div>
@@ -1271,12 +1427,12 @@ export function StudentMiniApp({
                           className="w-full p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-[var(--brand-primary)] text-left flex items-center justify-between gap-4 transition-colors"
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
-                            <span className="w-9 h-9 rounded-[10px] bg-slate-100 dark:bg-surface-high text-slate-700 dark:text-on-surface font-mono text-sm font-bold flex items-center justify-center shrink-0 tabular-nums">
+                            <span className="w-9 h-9 rounded-[10px] bg-slate-100 dark:bg-surface-high text-slate-700 dark:text-on-surface font-display text-sm font-bold flex items-center justify-center shrink-0 tabular-nums">
                               {idx + 1}
                             </span>
                             <div className="min-w-0">
                               <p className="font-display text-sm font-semibold text-slate-900 dark:text-on-surface truncate">{ch.name}</p>
-                              <p className="text-xs font-mono text-slate-500 dark:text-outline tabular-nums">
+                              <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums mt-0.5">
                                 {ch.mcqSets.length} MCQ {ch.mcqSets.length === 1 ? 'set' : 'sets'}
                               </p>
                             </div>
@@ -1315,7 +1471,7 @@ export function StudentMiniApp({
                               {hasAttempted && (
                                 <span
                                   title={`${set.attemptsUsed} ${set.attemptsUsed === 1 ? 'attempt' : 'attempts'}`}
-                                  className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-[6px] bg-slate-100 dark:bg-surface-high text-slate-600 dark:text-on-surface-variant shrink-0 tabular-nums"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-[6px] bg-slate-100 dark:bg-surface-high text-slate-600 dark:text-on-surface-variant shrink-0 tabular-nums"
                                 >
                                   <RotateCcw className="w-2.5 h-2.5" />
                                   {set.attemptsUsed}x
@@ -1331,7 +1487,7 @@ export function StudentMiniApp({
                             )}
 
                             {/* Slim icon metadata strip */}
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-600 dark:text-on-surface-variant">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-medium tabular-nums text-slate-600 dark:text-on-surface-variant">
                               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                                 <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-secondary shrink-0" />
                                 {set.questionCount} Qs
@@ -1348,7 +1504,7 @@ export function StudentMiniApp({
 
                             {/* Compact official 1st attempt summary bar (shown only once attempted) */}
                             {off && (
-                              <div className="px-2.5 py-1.5 rounded-[10px] bg-[var(--brand-soft)] border border-[var(--brand-border)] flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                              <div className="px-2.5 py-1.5 rounded-[10px] bg-[var(--brand-soft)] border border-[var(--brand-border)] flex items-center justify-between gap-2 text-[11.5px] font-medium tabular-nums">
                                 <span className="inline-flex items-center gap-1.5 min-w-0 truncate text-slate-900 dark:text-on-surface font-semibold">
                                   <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                                   <span className="truncate">
@@ -1426,7 +1582,7 @@ export function StudentMiniApp({
                       {brand.platformName} · Verified Telegram Account
                     </p>
                     <h1 className="font-display text-xl font-bold text-slate-900 dark:text-on-surface truncate">{student.name}</h1>
-                    <p className="text-xs font-mono text-slate-500 dark:text-outline truncate">
+                    <p className="text-xs font-medium text-slate-500 dark:text-outline truncate">
                       @{student.telegramUsername} · ID: {student.telegramId}
                     </p>
                   </div>
@@ -1495,9 +1651,9 @@ export function StudentMiniApp({
                           <div className="space-y-0.5 min-w-0">
                             <p className="font-medium text-sm text-slate-900 dark:text-on-surface truncate">
                               {o.courseName}{' '}
-                              <span className="font-mono text-xs text-slate-500 dark:text-outline">· {o.orderCode}</span>
+                              <span className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums">· {o.orderCode}</span>
                             </p>
-                            <p className="text-slate-500 dark:text-outline font-mono break-all">
+                            <p className="text-slate-500 dark:text-outline break-all">
                               {o.paymentGateway === 'free'
                                 ? 'Free Enrollment'
                                 : o.paymentGateway === 'coupon_100'
@@ -1505,12 +1661,12 @@ export function StudentMiniApp({
                                   : `Razorpay · ${o.razorpayPaymentId || o.razorpayOrderId || 'Pending confirmation'}`}
                               {o.couponCode && o.paymentGateway !== 'coupon_100' ? ` · Coupon ${o.couponCode}` : ''}
                             </p>
-                            <p className="text-[11px] text-slate-500 dark:text-outline font-mono">
+                            <p className="text-[11.5px] text-slate-500 dark:text-outline tabular-nums">
                               {o.paidDate ? `${o.paidDate}${o.paidTime ? ` ${o.paidTime}` : ''}` : o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
-                            <span className="font-mono font-semibold tabular-nums text-sm text-slate-900 dark:text-on-surface">
+                            <span className="font-display font-bold tabular-nums text-sm text-slate-900 dark:text-on-surface">
                               ₹{o.finalAmount ?? o.expectedAmount}
                             </span>
                             <span className={`px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold tracking-tight whitespace-nowrap ${toneClass}`}>
@@ -1658,7 +1814,7 @@ export function StudentMiniApp({
                   <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface line-clamp-1">
                     {selectedStoreCourse.name}
                   </p>
-                  <p className="font-mono text-xs font-semibold text-slate-700 dark:text-on-surface-variant tabular-nums">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-on-surface-variant tabular-nums">
                     {formatCoursePrice(selectedStoreCourse.isFree, selectedStoreCourse.priceInr)}
                     {discount.hasDiscount && discount.originalPrice !== null && (
                       <span className="ml-1.5 text-slate-400 dark:text-outline line-through font-normal">
@@ -1741,7 +1897,7 @@ export function StudentMiniApp({
                     {priceLabel}
                   </span>
                   {mrpLabel && (
-                    <span className="font-mono text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
+                    <span className="text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
                       {mrpLabel}
                     </span>
                   )}

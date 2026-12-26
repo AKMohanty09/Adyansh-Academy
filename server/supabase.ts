@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AdminAuditLog,
   Announcement,
+  Category,
   Chapter,
   CommunityMembership,
   Coupon,
@@ -22,8 +23,11 @@ import type {
   ScheduledGroupMessage,
   ScoredResult,
   Student,
+  StudyMaterial,
+  Subcategory,
   Subject,
   SupportTicket,
+  TeacherAccount,
   TelegramCommunity,
   TelegramInviteLink,
   TelegramQuizAnswer,
@@ -230,6 +234,29 @@ export async function loadDatabaseFromSupabase(
   } catch (err) {
     console.warn('[Supabase] Could not read "coupons" table (falling back to settings meta):', err instanceof Error ? err.message : err);
   }
+
+  const selectOptional = async (table: string): Promise<Record<string, any>[]> => {
+    try {
+      return await selectAll<Record<string, any>>(client, table);
+    } catch (err) {
+      console.warn(`[Supabase] Optional table "${table}" not yet available:`, err instanceof Error ? err.message : err);
+      return [];
+    }
+  };
+
+  const [
+    categoriesRows,
+    subcategoriesRows,
+    teachersRows,
+    studyMaterialsRows,
+    liveLockRows,
+  ] = await Promise.all([
+    selectOptional('categories'),
+    selectOptional('subcategories'),
+    selectOptional('teachers'),
+    selectOptional('study_materials'),
+    selectOptional('live_quiz_global_lock'),
+  ]);
 
   const adminRow = adminsRows[0];
   const admin = adminRow
@@ -820,6 +847,11 @@ export async function loadDatabaseFromSupabase(
         startDate: courseStartDates[c.id] || undefined,
         status: c.status,
         sortOrder: Number(c.sort_order || 0),
+        courseIsFor: typeof c.course_is_for === 'string' && c.course_is_for.trim() ? c.course_is_for.trim().toUpperCase() : undefined,
+        faqs: Array.isArray(c.faqs) ? c.faqs : undefined,
+        categoryId: c.category_id || undefined,
+        subcategoryId: c.subcategory_id || undefined,
+        assignedTeacherId: c.assigned_teacher_id || undefined,
         createdAt: c.created_at,
         updatedAt: c.updated_at,
       };
@@ -839,6 +871,7 @@ export async function loadDatabaseFromSupabase(
       courseId: s.course_id,
       name: s.name,
       icon: s.icon || 'BookOpen',
+      iconBgColor: s.icon_bg_color || undefined,
       sortOrder: Number(s.sort_order || 0),
       createdAt: s.created_at,
     })) as Subject[],
@@ -846,6 +879,7 @@ export async function loadDatabaseFromSupabase(
       id: c.id,
       subjectId: c.subject_id,
       name: c.name,
+      content: typeof c.content === 'string' ? c.content : '',
       isPublished: Boolean(c.is_published),
       sortOrder: Number(c.sort_order || 0),
       createdAt: c.created_at,
@@ -991,7 +1025,10 @@ export async function loadDatabaseFromSupabase(
         body: a.body,
         imageUrl: (typeof a.image_url === 'string' && a.image_url ? a.image_url : meta.imageUrl) || undefined,
         targetType: a.target_type,
-        recipientScope: a.recipient_scope || meta.recipientScope || undefined,
+        recipientScope:
+          meta.recipientScope === 'course_group'
+            ? 'course_group'
+            : a.recipient_scope || meta.recipientScope || (a.target_type === 'course_group' ? 'course_group' : undefined),
         courseId: a.course_id || undefined,
         targetStudentId: a.target_student_id || meta.targetStudentId || undefined,
         status: meta.status || a.status,
@@ -1005,6 +1042,11 @@ export async function loadDatabaseFromSupabase(
               ? meta.attemptedCount
               : undefined,
         error: a.error_detail || meta.error || undefined,
+        createdByRole: a.created_by_role === 'teacher' ? 'teacher' : 'admin',
+        createdById: a.created_by_id || undefined,
+        createdByName: a.created_by_name || undefined,
+        attachmentUrl: a.attachment_url || undefined,
+        attachmentName: a.attachment_name || undefined,
         createdAt: a.created_at,
       };
     }) as Announcement[],
@@ -1032,6 +1074,81 @@ export async function loadDatabaseFromSupabase(
         createdAt: l.created_at,
       })) as AdminAuditLog[],
     settings,
+    categories: categoriesRows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      iconUrl: c.icon_url || '',
+      bgColor: c.bg_color || '#E0F2FE',
+      bgColorDark: c.bg_color_dark || '#1E3A5F',
+      sortOrder: Number(c.sort_order || 0),
+      isActive: c.is_active !== false,
+      isPopular: Boolean(c.is_popular),
+      createdAt: c.created_at,
+      updatedAt: c.updated_at || c.created_at,
+    })) as Category[],
+    subcategories: subcategoriesRows.map((sc) => ({
+      id: sc.id,
+      categoryId: sc.category_id,
+      name: sc.name,
+      sortOrder: Number(sc.sort_order || 0),
+      isActive: sc.is_active !== false,
+      createdAt: sc.created_at,
+      updatedAt: sc.updated_at || sc.created_at,
+    })) as Subcategory[],
+    teachers: teachersRows.map((t) => ({
+      id: t.id,
+      fullName: t.full_name,
+      email: t.email,
+      mobile: t.mobile || '',
+      experience: t.experience || '',
+      shortDescription: t.short_description || '',
+      dateOfBirth: t.date_of_birth || '',
+      avatarUrl: t.avatar_url || '',
+      bgColor: typeof t.bg_color === 'string' && t.bg_color.trim() ? t.bg_color.trim().toUpperCase() : undefined,
+      bgColorDark: typeof t.bg_color_dark === 'string' && t.bg_color_dark.trim() ? t.bg_color_dark.trim().toUpperCase() : undefined,
+      passwordHash: t.password_hash,
+      role: 'teacher',
+      mustChangePassword: t.must_change_password !== false,
+      isActive: t.is_active !== false,
+      lastLoginAt: t.last_login_at || undefined,
+      createdAt: t.created_at,
+      updatedAt: t.updated_at || t.created_at,
+    })) as TeacherAccount[],
+    studyMaterials: studyMaterialsRows.map((m) => ({
+      id: m.id,
+      courseId: m.course_id,
+      subjectId: m.subject_id,
+      chapterId: m.chapter_id,
+      title: m.title,
+      description: m.description || '',
+      materialType: m.material_type,
+      attachmentId: m.attachment_id || undefined,
+      externalUrl: m.external_url || undefined,
+      originalFilename: m.original_filename || undefined,
+      mimeType: m.mime_type || undefined,
+      sizeBytes: m.size_bytes !== null && m.size_bytes !== undefined ? Number(m.size_bytes) : undefined,
+      uploadedByRole: m.uploaded_by_role === 'teacher' ? 'teacher' : 'admin',
+      uploadedById: m.uploaded_by_id,
+      uploadedByName: m.uploaded_by_name || '',
+      createdAt: m.created_at,
+    })) as StudyMaterial[],
+    liveQuizGlobalLock: (() => {
+      const row = liveLockRows.find((r) => r.id === 'global') || liveLockRows[0];
+      if (!row) return { isLocked: false };
+      return {
+        isLocked: Boolean(row.is_locked),
+        activeExamId: row.active_exam_id || null,
+        activeExamTitle: row.active_exam_title || null,
+        activeSessionId: row.active_session_id || null,
+        courseId: row.course_id || null,
+        courseName: row.course_name || null,
+        ownerRole: row.owner_role === 'teacher' ? 'teacher' : row.owner_role === 'admin' ? 'admin' : null,
+        ownerId: row.owner_id || null,
+        ownerName: row.owner_name || null,
+        lockedAt: row.locked_at || null,
+        heartbeatAt: row.heartbeat_at || null,
+      };
+    })(),
   };
 }
 
@@ -1086,11 +1203,15 @@ class SupabaseSyncer {
         continue;
       }
 
-      // If table uses legacy status check constraint on announcements
+      // If table uses legacy status/recipient_scope check constraint on announcements
       if (table === 'announcements' && /status_check|recipient_scope_check/i.test(error.message)) {
+        if (/recipient_scope_check/i.test(error.message)) {
+          console.warn('[Supabase] Older announcements_recipient_scope_check constraint detected — storing course_group fallback in recipient_scope column (target_type & metadata still preserve course_group). Run the latest SQL migration in Supabase SQL Editor.');
+        }
         const legacyRows = working.map((r) => ({
           ...r,
           status: r.status === 'failed' ? 'sent' : r.status,
+          recipient_scope: r.recipient_scope === 'course_group' ? 'course_students' : r.recipient_scope,
         }));
         const { error: retryErr } = await client.from(table).upsert(legacyRows, { onConflict });
         if (!retryErr) return;
@@ -1228,6 +1349,11 @@ class SupabaseSyncer {
       validity_days: c.validityDays,
       status: c.status,
       sort_order: c.sortOrder,
+      course_is_for: c.courseIsFor ? c.courseIsFor.trim().toUpperCase() : '',
+      faqs: Array.isArray(c.faqs) ? c.faqs : [],
+      category_id: isUuid(c.categoryId) ? c.categoryId : null,
+      subcategory_id: isUuid(c.subcategoryId) ? c.subcategoryId : null,
+      assigned_teacher_id: isUuid(c.assignedTeacherId) ? c.assignedTeacherId : null,
       created_at: c.createdAt,
       updated_at: c.updatedAt,
     }));
@@ -1248,6 +1374,7 @@ class SupabaseSyncer {
       course_id: s.courseId,
       name: s.name,
       icon: s.icon || 'BookOpen',
+      icon_bg_color: s.iconBgColor || null,
       sort_order: s.sortOrder,
       created_at: s.createdAt,
     }));
@@ -1256,6 +1383,7 @@ class SupabaseSyncer {
       id: c.id,
       subject_id: c.subjectId,
       name: c.name,
+      content: c.content || '',
       is_published: c.isPublished,
       sort_order: c.sortOrder,
       created_at: c.createdAt,
@@ -1712,6 +1840,11 @@ class SupabaseSyncer {
       recipient_count: a.recipientCount,
       attempted_count: a.attemptedCount ?? a.recipientCount,
       error_detail: a.error || null,
+      created_by_role: a.createdByRole || 'admin',
+      created_by_id: a.createdById || null,
+      created_by_name: a.createdByName || null,
+      attachment_url: a.attachmentUrl || null,
+      attachment_name: a.attachmentName || null,
       created_at: a.createdAt,
     }));
 
@@ -1962,6 +2095,64 @@ class SupabaseSyncer {
       notifications,
       admin_audit_logs,
       platform_settings,
+      categories: (db.categories || []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        icon_url: c.iconUrl || '',
+        bg_color: c.bgColor || '#E0F2FE',
+        bg_color_dark: c.bgColorDark || '#1E3A5F',
+        sort_order: c.sortOrder,
+        is_active: c.isActive !== false,
+        is_popular: Boolean(c.isPopular),
+        created_at: c.createdAt,
+        updated_at: c.updatedAt || c.createdAt,
+      })),
+      subcategories: (db.subcategories || []).map((sc) => ({
+        id: sc.id,
+        category_id: sc.categoryId,
+        name: sc.name,
+        sort_order: sc.sortOrder,
+        is_active: sc.isActive !== false,
+        created_at: sc.createdAt,
+        updated_at: sc.updatedAt || sc.createdAt,
+      })),
+      teachers: (db.teachers || []).map((t) => ({
+        id: t.id,
+        full_name: t.fullName,
+        email: t.email,
+        mobile: t.mobile || '',
+        experience: t.experience || '',
+        short_description: t.shortDescription || '',
+        date_of_birth: t.dateOfBirth || '',
+        avatar_url: t.avatarUrl || '',
+        bg_color: t.bgColor || '',
+        bg_color_dark: t.bgColorDark || '',
+        password_hash: t.passwordHash,
+        role: 'teacher',
+        must_change_password: t.mustChangePassword !== false,
+        is_active: t.isActive !== false,
+        last_login_at: t.lastLoginAt || null,
+        created_at: t.createdAt,
+        updated_at: t.updatedAt || t.createdAt,
+      })),
+      study_materials: (db.studyMaterials || []).map((m) => ({
+        id: m.id,
+        course_id: m.courseId,
+        subject_id: m.subjectId,
+        chapter_id: m.chapterId,
+        title: m.title,
+        description: m.description || '',
+        material_type: m.materialType,
+        attachment_id: isUuid(m.attachmentId) ? m.attachmentId : null,
+        external_url: m.externalUrl || null,
+        original_filename: m.originalFilename || null,
+        mime_type: m.mimeType || null,
+        size_bytes: m.sizeBytes ?? null,
+        uploaded_by_role: m.uploadedByRole,
+        uploaded_by_id: m.uploadedById,
+        uploaded_by_name: m.uploadedByName || '',
+        created_at: m.createdAt,
+      })),
     };
   }
 
@@ -1992,10 +2183,14 @@ class SupabaseSyncer {
     // platform_settings is LAST so a settings schema issue never blocks core data tables.
     const upsertOrder = [
       'admins',
+      'categories',
+      'subcategories',
+      'teachers',
       'students',
       'courses',
       'subjects',
       'chapters',
+      'study_materials',
       'mcq_sets',
       'questions',
       'examinations',
@@ -2296,6 +2491,10 @@ const DIAGNOSTIC_TABLES = [
   'notifications',
   'admin_audit_logs',
   'platform_settings',
+  'categories',
+  'subcategories',
+  'teachers',
+  'study_materials',
 ] as const;
 
 export async function fetchSupabaseTableCounts(): Promise<{

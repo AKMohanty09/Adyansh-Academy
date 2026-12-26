@@ -4,6 +4,8 @@ import type { PublicBrandInfo } from '../shared/types';
 export type ShimmerVariant =
   | 'app'
   | 'storefront'
+  | 'goal_selection'
+  | 'goal_subcategories'
   | 'checkout'
   | 'payment_status'
   | 'courses'
@@ -79,6 +81,76 @@ export function AppPreloader({
               </div>
               <SkeletonBlock className="h-9 w-full rounded-[10px]" />
             </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (variant === 'goal_selection') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={message}
+        className="space-y-6"
+      >
+        <SkeletonBlock className="h-11 w-full rounded-[12px]" />
+
+        <div className="space-y-3">
+          <SkeletonBlock className="h-4 w-28 rounded-[6px]" />
+          <div className="grid grid-cols-2 gap-3.5">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="min-h-[76px] px-3 py-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center gap-3"
+              >
+                <SkeletonBlock className="w-12 h-12 rounded-[12px] shrink-0" />
+                <div className="flex-1 space-y-2 min-w-0">
+                  <SkeletonBlock className="h-4 w-4/5" />
+                  <SkeletonBlock className="h-3 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <SkeletonBlock className="h-4 w-24 rounded-[6px]" />
+          <div className="space-y-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="p-3.5 sm:p-4 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center gap-3.5"
+              >
+                <SkeletonBlock className="w-12 h-12 rounded-[12px] shrink-0" />
+                <div className="flex-1 space-y-2 min-w-0">
+                  <SkeletonBlock className="h-4 w-3/5" />
+                  <SkeletonBlock className="h-3 w-2/5" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'goal_subcategories') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={message}
+        className="space-y-2.5"
+      >
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="w-full px-4 py-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-high/60 flex items-center gap-3.5"
+          >
+            <SkeletonBlock className="w-10 h-10 rounded-[10px] shrink-0" />
+            <SkeletonBlock className="h-4 flex-1 max-w-[60%]" />
           </div>
         ))}
       </div>
@@ -240,7 +312,7 @@ export function AppPreloader({
               key={i}
               className="p-4 sm:p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center gap-3.5"
             >
-              <SkeletonBlock className="w-11 h-11 rounded-[12px] shrink-0" />
+              <SkeletonBlock className="w-[52px] h-[52px] rounded-[12px] shrink-0" />
               <div className="flex-1 space-y-2 min-w-0">
                 <SkeletonBlock className="h-4 w-3/4" />
                 <SkeletonBlock className="h-3 w-1/3" />

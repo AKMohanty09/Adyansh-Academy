@@ -233,7 +233,7 @@ export function PaymentStatusView({
                     <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
                       {ch.label}
                     </p>
-                    <p className="text-xs font-mono text-slate-500 dark:text-outline truncate">
+                    <p className="text-xs font-medium text-slate-500 dark:text-outline truncate">
                       {ch.value}
                     </p>
                   </div>
@@ -245,7 +245,7 @@ export function PaymentStatusView({
           {order && (
             <p className="pt-2 text-[11px] text-slate-500 dark:text-outline text-center">
               Reference Order{' '}
-              <strong className="font-mono text-slate-700 dark:text-on-surface-variant">
+              <strong className="font-semibold text-slate-700 dark:text-on-surface-variant">
                 {order.orderCode}
               </strong>{' '}
               for faster help.
@@ -436,7 +436,7 @@ export function PaymentStatusView({
                     Transaction ID
                   </span>
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono text-[11.5px] font-semibold text-slate-900 dark:text-on-surface truncate">
+                    <span className="text-[12px] font-semibold text-slate-900 dark:text-on-surface truncate tabular-nums">
                       {transactionId}
                     </span>
                     <button
@@ -458,7 +458,7 @@ export function PaymentStatusView({
                   <span className="text-slate-500 dark:text-outline shrink-0 whitespace-nowrap">
                     Order Reference
                   </span>
-                  <span className="font-mono text-[12px] text-slate-800 dark:text-on-surface-variant whitespace-nowrap">
+                  <span className="text-[12px] font-medium text-slate-800 dark:text-on-surface-variant whitespace-nowrap tabular-nums">
                     {order.orderCode}
                   </span>
                 </div>
@@ -468,7 +468,7 @@ export function PaymentStatusView({
                     <span className="text-slate-500 dark:text-outline shrink-0 whitespace-nowrap">
                       Coupon Savings
                     </span>
-                    <span className="font-mono text-[12px] font-semibold text-emerald-700 dark:text-success whitespace-nowrap">
+                    <span className="text-[12px] font-semibold text-emerald-700 dark:text-success whitespace-nowrap tabular-nums">
                       {order.couponCode} (-₹{formatInr(order.discountAmount || 0)})
                     </span>
                   </div>
@@ -478,7 +478,7 @@ export function PaymentStatusView({
                   <span className="text-slate-500 dark:text-outline shrink-0 whitespace-nowrap">
                     Payment Date
                   </span>
-                  <span className="font-mono text-[11.5px] text-slate-800 dark:text-on-surface-variant whitespace-nowrap text-right">
+                  <span className="text-[12px] text-slate-800 dark:text-on-surface-variant whitespace-nowrap text-right tabular-nums">
                     {paymentDateLabel}
                   </span>
                 </div>
@@ -554,7 +554,7 @@ export function PaymentStatusView({
               </div>
 
               <div className="space-y-2">
-                <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-red-600 dark:text-red-400">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-red-600 dark:text-red-400">
                   Course Not Activated
                 </span>
                 <h1 className="font-display text-[23px] sm:text-[26px] font-bold tracking-[-0.02em] text-slate-900 dark:text-on-surface">
@@ -571,7 +571,7 @@ export function PaymentStatusView({
                   <p className="text-[13px] font-semibold text-slate-900 dark:text-on-surface leading-snug line-clamp-2">
                     {order.courseName}
                   </p>
-                  <p className="font-mono text-[11px] text-slate-500 dark:text-outline mt-0.5">
+                  <p className="text-[11.5px] text-slate-500 dark:text-outline mt-0.5 tabular-nums">
                     Order {order.orderCode}
                   </p>
                 </div>
@@ -638,7 +638,7 @@ export function PaymentStatusView({
             </div>
 
             <div className="space-y-2">
-              <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-amber-700 dark:text-[var(--brand-text)]">
+              <span className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-[var(--brand-text)]">
                 {isReviewRequired ? 'Manual Review Active' : 'Awaiting Bank Confirmation'}
               </span>
               <h1 className="font-display text-[23px] sm:text-[26px] font-bold tracking-[-0.02em] text-slate-900 dark:text-on-surface">
@@ -656,7 +656,7 @@ export function PaymentStatusView({
                 <p className="text-[13px] font-semibold text-slate-900 dark:text-on-surface leading-snug line-clamp-2">
                   {order.courseName}
                 </p>
-                <p className="font-mono text-[11px] text-slate-500 dark:text-outline mt-0.5">
+                <p className="text-[11.5px] text-slate-500 dark:text-outline mt-0.5 tabular-nums">
                   Order {order.orderCode}
                 </p>
               </div>

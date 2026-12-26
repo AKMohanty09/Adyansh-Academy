@@ -2,6 +2,8 @@ import { parseLegalPageFromPath, type LegalPageSlug } from './legalRoutes.ts';
 
 export type AdminRouteSection =
   | 'dashboard'
+  | 'categories'
+  | 'teachers'
   | 'students'
   | 'courses'
   | 'payments'
@@ -12,6 +14,15 @@ export type AdminRouteSection =
   | 'bot_settings'
   | 'settings'
   | 'profile';
+
+export type TeacherRouteSection =
+  | 'dashboard'
+  | 'courses'
+  | 'exams'
+  | 'announcements'
+  | 'profile'
+  | 'login'
+  | 'reset_password';
 
 export type MiniAppRoute =
   | { view: 'home' }
@@ -26,10 +37,13 @@ export type MiniAppRoute =
 export type AppRoute =
   | { kind: 'legal'; slug: LegalPageSlug }
   | { kind: 'miniapp'; route: MiniAppRoute }
+  | { kind: 'teacher'; section: TeacherRouteSection }
   | { kind: 'admin'; section: AdminRouteSection };
 
 const ADMIN_PATH_MAP: Record<string, AdminRouteSection> = {
   dashboard: 'dashboard',
+  categories: 'categories',
+  teachers: 'teachers',
   students: 'students',
   courses: 'courses',
   payments: 'payments',
@@ -46,6 +60,8 @@ const ADMIN_PATH_MAP: Record<string, AdminRouteSection> = {
 
 const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
   dashboard: '/admin/dashboard',
+  categories: '/admin/categories',
+  teachers: '/admin/teachers',
   students: '/admin/students',
   courses: '/admin/courses',
   payments: '/admin/payments',
@@ -56,6 +72,27 @@ const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
   bot_settings: '/admin/bot-settings',
   settings: '/admin/settings',
   profile: '/admin/profile',
+};
+
+const TEACHER_PATH_MAP: Record<string, TeacherRouteSection> = {
+  dashboard: 'dashboard',
+  courses: 'courses',
+  exams: 'exams',
+  'live-quizzes': 'exams',
+  announcements: 'announcements',
+  profile: 'profile',
+  login: 'login',
+  'reset-password': 'reset_password',
+};
+
+const TEACHER_SECTION_PATH: Record<TeacherRouteSection, string> = {
+  dashboard: '/teacher/dashboard',
+  courses: '/teacher/courses',
+  exams: '/teacher/exams',
+  announcements: '/teacher/announcements',
+  profile: '/teacher/profile',
+  login: '/teacher/login',
+  reset_password: '/teacher/reset-password',
 };
 
 function cleanPath(pathname: string): string {
@@ -77,6 +114,10 @@ function safeDecodeSegment(value: string): string {
 
 export function getAdminSectionPath(section: AdminRouteSection): string {
   return ADMIN_SECTION_PATH[section] || '/admin/dashboard';
+}
+
+export function getTeacherSectionPath(section: TeacherRouteSection): string {
+  return TEACHER_SECTION_PATH[section] || '/teacher/dashboard';
 }
 
 export function buildMiniAppPath(route: MiniAppRoute): string {
@@ -200,6 +241,12 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
     }
 
     return { kind: 'miniapp', route: { view: 'home' } };
+  }
+
+  // Teacher Portal routes
+  if (lower === '/teacher' || lower.startsWith('/teacher/')) {
+    const rest = path.slice('/teacher'.length).replace(/^\/+/, '').split('/')[0]?.toLowerCase() || 'dashboard';
+    return { kind: 'teacher', section: TEACHER_PATH_MAP[rest] || 'dashboard' };
   }
 
   // Admin Console routes

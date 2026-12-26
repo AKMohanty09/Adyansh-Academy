@@ -256,8 +256,17 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         const comm = db.communities.find((cm) => cm.courseId === c.id && cm.isEnabled);
         const memMeta = getMembershipMeta(comm?.id, studentId);
         const daysLeft = enr?.status === 'active' ? computeDaysLeft(enr.expiresAt) : null;
+        const cat = c.categoryId ? (db.categories || []).find((ct) => ct.id === c.categoryId) : undefined;
+        const sub = c.subcategoryId ? (db.subcategories || []).find((sc) => sc.id === c.subcategoryId) : undefined;
         return {
           ...c,
+          courseIsFor: c.courseIsFor ? c.courseIsFor.toUpperCase() : undefined,
+          faqs: Array.isArray(c.faqs) ? c.faqs : [],
+          categoryName: cat?.name || undefined,
+          categoryIconUrl: cat?.iconUrl || undefined,
+          categoryBgColor: cat?.bgColor || undefined,
+          categoryBgColorDark: cat?.bgColorDark || undefined,
+          subcategoryName: sub?.name || undefined,
           hasAccess,
           isEnrolled: Boolean(enr && enr.status === 'active') || (c.isFree && hasAccess),
           enrollmentStatus: hasAccess ? (enr?.status === 'active' ? 'active' : 'free') : enr?.status || 'locked',
@@ -276,6 +285,20 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
         };
       });
     res.json({ courses: catalog });
+  });
+
+  router.get('/categories', (_req, res) => {
+    const db = store.read();
+    const categories = (db.categories || [])
+      .filter((c) => c.isActive !== false)
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const activeCatIds = new Set(categories.map((c) => c.id));
+    const subcategories = (db.subcategories || [])
+      .filter((sc) => sc.isActive !== false && activeCatIds.has(sc.categoryId))
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    res.json({ categories, subcategories });
   });
 
   router.post('/courses/:courseId/verify-group', async (req, res) => {

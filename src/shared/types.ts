@@ -74,11 +74,19 @@ export interface Student {
   lastActiveAt: string;
 }
 
+export interface CourseFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
 export interface Course {
   id: string;
   name: string;
   description: string;
   thumbnailUrl: string;
+  courseIsFor?: string;
+  faqs?: CourseFaqItem[];
   isFree: boolean;
   priceInr: number;
   originalPriceInr?: number;
@@ -88,6 +96,9 @@ export interface Course {
   startDate?: string;
   status: CourseStatus;
   sortOrder: number;
+  categoryId?: string;
+  subcategoryId?: string;
+  assignedTeacherId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -108,6 +119,7 @@ export interface Subject {
   courseId: string;
   name: string;
   icon?: string;
+  iconBgColor?: string;
   sortOrder: number;
   createdAt: string;
 }
@@ -116,6 +128,7 @@ export interface Chapter {
   id: string;
   subjectId: string;
   name: string;
+  content?: string;
   isPublished: boolean;
   sortOrder: number;
   createdAt: string;
@@ -615,6 +628,7 @@ export interface CommunityMembership {
 }
 
 export type AnnouncementRecipientScope =
+  | 'course_group'
   | 'course_students'
   | 'single_student'
   | 'not_enrolled_students'
@@ -636,6 +650,11 @@ export interface Announcement {
   recipientCount: number;
   attemptedCount?: number;
   error?: string;
+  createdByRole?: 'admin' | 'teacher';
+  createdById?: string;
+  createdByName?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
   createdAt: string;
 }
 
@@ -756,4 +775,117 @@ export interface PlatformSettings {
   sessionTimeoutMinutes: number;
   taxRatePercent?: number;
   businessIdentity?: BusinessIdentity;
+}
+
+// ============================================================
+// Category Management
+// ============================================================
+
+export interface Category {
+  id: string;
+  name: string;
+  iconUrl: string;
+  bgColor: string; // Light-mode soft complementary hex color
+  bgColorDark: string; // Dark-mode soft complementary hex/rgba color
+  sortOrder: number;
+  isActive: boolean;
+  isPopular?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Subcategory {
+  id: string;
+  categoryId: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================
+// Teacher Management & Auth
+// ============================================================
+
+export interface TeacherAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  mobile: string;
+  experience: string;
+  shortDescription: string;
+  dateOfBirth: string;
+  avatarUrl: string;
+  bgColor?: string;
+  bgColorDark?: string;
+  passwordHash: string;
+  role: 'teacher';
+  mustChangePassword: boolean;
+  isActive: boolean;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherPublicInfo {
+  id: string;
+  fullName: string;
+  email: string;
+  mobile: string;
+  experience: string;
+  shortDescription: string;
+  dateOfBirth: string;
+  avatarUrl: string;
+  bgColor?: string;
+  bgColorDark?: string;
+  role: 'teacher';
+  mustChangePassword: boolean;
+  isActive: boolean;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  assignedCourseIds?: string[];
+  assignedCourseCount?: number;
+}
+
+// ============================================================
+// Study Materials (Chapter-level PDFs & notes)
+// ============================================================
+
+export interface StudyMaterial {
+  id: string;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  description?: string;
+  materialType: 'pdf' | 'note' | 'link' | 'image';
+  attachmentId?: string; // Private attachment UUID in private_attachments
+  externalUrl?: string;
+  originalFilename?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  uploadedByRole: 'admin' | 'teacher';
+  uploadedById: string;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+// ============================================================
+// Global Single Active Live MCQ Lock
+// ============================================================
+
+export interface LiveQuizGlobalLock {
+  isLocked: boolean;
+  activeExamId?: string | null;
+  activeExamTitle?: string | null;
+  activeSessionId?: string | null;
+  courseId?: string | null;
+  courseName?: string | null;
+  ownerRole?: 'admin' | 'teacher' | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  lockedAt?: string | null;
+  heartbeatAt?: string | null;
 }

@@ -391,7 +391,7 @@ export function PaymentsView({
                 <span>{statusMeta.label}</span>
               </span>
               <span aria-hidden="true" className="text-slate-300 dark:text-outline-variant">·</span>
-              <span className="font-mono text-slate-500 dark:text-outline tabular-nums">
+              <span className="text-slate-500 dark:text-outline tabular-nums">
                 {verificationSourceLabel(selectedOrder)}
               </span>
               {selectedOrder.paymentMethod && (
@@ -408,7 +408,7 @@ export function PaymentsView({
               {selectedOrder.courseName}
             </h2>
 
-            <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="text-xs text-slate-500 dark:text-outline tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>{selectedOrder.studentName}</span>
               <span aria-hidden="true">·</span>
               <span>Ordered {formatDateTime(selectedOrder.createdAt)}</span>
@@ -423,11 +423,11 @@ export function PaymentsView({
 
           <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-outline-variant">
             <div className="lg:text-right">
-              <p className="font-mono text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-on-surface tabular-nums">
+              <p className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-on-surface tabular-nums">
                 ₹{formatInr(finalAmt)}
               </p>
               {hasDiscount && (
-                <p className="text-xs font-mono text-slate-400 dark:text-outline line-through tabular-nums">
+                <p className="text-xs text-slate-400 dark:text-outline line-through tabular-nums">
                   ₹{formatInr(origAmt)}
                 </p>
               )}
@@ -476,14 +476,14 @@ export function PaymentsView({
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500 dark:text-outline">Mobile Number</p>
-                  <p className="font-mono text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
+                  <p className="font-medium text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
                     {selectedOrder.billingMobile || selectedOrder.studentMobile || '—'}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500 dark:text-outline">Telegram ID</p>
                   <div className="mt-0.5 flex items-center gap-2">
-                    <span className="font-mono text-slate-900 dark:text-on-surface tabular-nums">
+                    <span className="font-medium text-slate-900 dark:text-on-surface tabular-nums">
                       {selectedOrder.studentTelegramId || '—'}
                     </span>
                     {selectedOrder.studentTelegramId && (
@@ -504,7 +504,7 @@ export function PaymentsView({
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500 dark:text-outline">Order Created</p>
-                  <p className="font-mono text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
+                  <p className="font-medium text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
                     {formatDateTime(selectedOrder.createdAt)}
                   </p>
                 </div>
@@ -518,7 +518,7 @@ export function PaymentsView({
                   <BookOpen className="w-4 h-4 text-[var(--brand-text)]" />
                   <span>Course &amp; Bill Breakdown</span>
                 </h3>
-                <span className="font-mono text-xs text-slate-500 dark:text-outline tabular-nums">
+                <span className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums">
                   {selectedOrder.orderCode}
                 </span>
               </div>
@@ -526,7 +526,7 @@ export function PaymentsView({
               <div className="divide-y divide-slate-100 dark:divide-outline-variant text-xs">
                 <div className="px-5 py-3 flex items-center justify-between gap-3">
                   <span className="text-slate-500 dark:text-outline">Course Fee (Original)</span>
-                  <span className="font-mono tabular-nums text-slate-900 dark:text-on-surface">
+                  <span className="font-medium tabular-nums text-slate-900 dark:text-on-surface">
                     ₹{formatInr(origAmt)}
                   </span>
                 </div>
@@ -535,7 +535,7 @@ export function PaymentsView({
                     <span>
                       Coupon Discount {selectedOrder.couponCode ? `(${selectedOrder.couponCode})` : ''}
                     </span>
-                    <span className="font-mono font-semibold tabular-nums">
+                    <span className="font-semibold tabular-nums">
                       -₹{formatInr(selectedOrder.discountAmount || 0)}
                     </span>
                   </div>
@@ -545,14 +545,14 @@ export function PaymentsView({
                     <span className="text-slate-500 dark:text-outline">
                       Tax ({selectedOrder.taxRatePercent ?? 0}%)
                     </span>
-                    <span className="font-mono tabular-nums text-slate-900 dark:text-on-surface">
+                    <span className="font-medium tabular-nums text-slate-900 dark:text-on-surface">
                       ₹{formatInr(selectedOrder.taxAmount || 0)}
                     </span>
                   </div>
                 )}
                 <div className="px-5 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-surface-low/60">
                   <span className="font-bold text-slate-900 dark:text-on-surface">Total Paid</span>
-                  <span className="font-mono text-base font-bold text-[var(--brand-text)] tabular-nums">
+                  <span className="font-display text-base font-bold text-[var(--brand-text)] tabular-nums">
                     ₹{formatInr(finalAmt)}
                   </span>
                 </div>
@@ -575,10 +575,10 @@ export function PaymentsView({
                   {[...(selectedOrder.logs || [])].reverse().map((log, idx) => (
                     <div key={log.id || idx} className="py-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-[var(--brand-text)]">
+                        <span className="font-semibold text-[var(--brand-text)]">
                           {log.action}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-500 dark:text-outline tabular-nums">
+                        <span className="text-[11px] text-slate-500 dark:text-outline tabular-nums">
                           {formatDateTime(log.at)}
                         </span>
                       </div>
@@ -659,7 +659,7 @@ export function PaymentsView({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-outline">Verified Timestamp</span>
-                  <span className="font-mono text-slate-700 dark:text-on-surface-variant tabular-nums">
+                  <span className="text-slate-700 dark:text-on-surface-variant tabular-nums">
                     {formatDateTime(
                       selectedOrder.verificationTimestamp || selectedOrder.verifiedAt,
                     )}
@@ -791,7 +791,7 @@ export function PaymentsView({
                 }`}
               >
                 <span>{item.label}</span>
-                <span className="font-mono text-[11px] opacity-80 tabular-nums">{item.count}</span>
+                <span className="text-[11px] opacity-80 tabular-nums">{item.count}</span>
               </button>
             );
           })}
@@ -911,7 +911,7 @@ export function PaymentsView({
                   >
                     {/* Header: Order ID + Unboxed Status */}
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-on-surface truncate">
+                      <span className="text-xs font-bold text-slate-900 dark:text-on-surface truncate tabular-nums">
                         {p.orderCode}
                       </span>
                       <span
@@ -932,7 +932,7 @@ export function PaymentsView({
                       <p className="text-xs font-medium text-slate-600 dark:text-on-surface-variant truncate">
                         {p.courseName}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-outline font-mono truncate">
+                      <p className="text-[11px] text-slate-500 dark:text-outline truncate tabular-nums">
                         {gatewayRefText(p)}
                       </p>
                     </div>
@@ -941,11 +941,11 @@ export function PaymentsView({
                     <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant/80 text-xs">
                       <div className="min-w-0">
                         <p className="text-[10px] text-slate-500 dark:text-outline">Amount</p>
-                        <p className="font-mono font-bold text-slate-900 dark:text-on-surface tabular-nums mt-0.5 truncate">
+                        <p className="font-bold text-slate-900 dark:text-on-surface tabular-nums mt-0.5 truncate">
                           ₹{formatInr(finalAmt)}
                         </p>
                         {hasDiscount && (
-                          <p className="font-mono text-[10px] text-slate-400 line-through tabular-nums">
+                          <p className="text-[10px] text-slate-400 line-through tabular-nums">
                             ₹{formatInr(origAmt)}
                           </p>
                         )}
@@ -953,11 +953,11 @@ export function PaymentsView({
 
                       <div className="min-w-0">
                         <p className="text-[10px] text-slate-500 dark:text-outline">Date &amp; Time</p>
-                        <p className="font-mono font-semibold text-slate-800 dark:text-on-surface tabular-nums mt-0.5 truncate">
+                        <p className="font-semibold text-slate-800 dark:text-on-surface tabular-nums mt-0.5 truncate">
                           {dateLabel}
                         </p>
                         {timeLabel && (
-                          <p className="font-mono text-[10px] text-slate-500 dark:text-outline tabular-nums">
+                          <p className="text-[10px] text-slate-500 dark:text-outline tabular-nums">
                             {timeLabel}
                           </p>
                         )}
@@ -969,7 +969,7 @@ export function PaymentsView({
                           {methodText}
                         </p>
                         {p.couponCode && (
-                          <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 truncate inline-flex items-center gap-0.5 max-w-full">
+                          <p className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 truncate inline-flex items-center gap-0.5 max-w-full">
                             <Tag className="w-2.5 h-2.5 shrink-0" />
                             <span className="truncate">{p.couponCode}</span>
                           </p>
@@ -1050,10 +1050,10 @@ export function PaymentsView({
                         key={row.id}
                         className="hover:bg-slate-50/60 dark:hover:bg-surface-high/30"
                       >
-                        <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-slate-500 dark:text-outline tabular-nums">
+                        <td className="py-3 px-4 whitespace-nowrap text-[11px] text-slate-500 dark:text-outline tabular-nums">
                           {formatDateTime(row.at)}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap font-mono font-semibold text-slate-900 dark:text-on-surface">
+                        <td className="py-3 px-4 whitespace-nowrap font-semibold text-slate-900 dark:text-on-surface tabular-nums">
                           {row.orderCode}
                         </td>
                         <td className="py-3 px-4">
@@ -1064,7 +1064,7 @@ export function PaymentsView({
                             {row.courseName}
                           </p>
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] font-semibold text-[var(--brand-text)]">
+                        <td className="py-3 px-4 whitespace-nowrap text-[11px] font-semibold text-[var(--brand-text)]">
                           {row.action}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-on-surface-variant">
@@ -1119,7 +1119,7 @@ function PaginationBar({
   if (filteredCount <= 0) return null;
   return (
     <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-200/80 dark:border-outline-variant">
-      <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums">
+      <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
         Showing {startIndex}–{endIndex} of {filteredCount}{' '}
         {filteredCount === 1 ? unitSingular : unitPlural}
       </p>
@@ -1156,7 +1156,7 @@ function PaginationBar({
                     type="button"
                     onClick={() => onPageChange(num)}
                     aria-current={isCurrent ? 'page' : undefined}
-                    className={`h-9 min-w-9 px-2.5 rounded-[10px] text-xs font-mono font-semibold tabular-nums transition-colors cursor-pointer ${
+                    className={`h-9 min-w-9 px-2.5 rounded-[10px] text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                       isCurrent
                         ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)]'
                         : 'border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface-variant hover:bg-slate-50 dark:hover:bg-surface-high'
@@ -1220,9 +1220,7 @@ function KpiCard({
         <Icon className={`w-4 h-4 shrink-0 ${toneIconClass}`} />
       </div>
       <p
-        className={`text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-on-surface tabular-nums truncate ${
-          mono ? 'font-mono' : 'font-display'
-        }`}
+        className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-on-surface tabular-nums truncate"
       >
         {value}
       </p>
@@ -1245,7 +1243,7 @@ function CopyFieldRow({
     <div className="flex items-center justify-between gap-3">
       <span className="text-slate-500 dark:text-outline shrink-0">{label}</span>
       <div className="flex items-center gap-2 min-w-0">
-        <span className="font-mono font-semibold text-slate-900 dark:text-on-surface truncate">
+        <span className="font-semibold text-slate-900 dark:text-on-surface truncate tabular-nums">
           {value || '—'}
         </span>
         {value && (

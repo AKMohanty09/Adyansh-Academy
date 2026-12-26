@@ -14,6 +14,11 @@ import {
 import { generateStudentExamPdfBuffer } from './pdfReport.ts';
 import { formatGroupLeaderboardHtml, rankResults } from '../src/utils/examEngine.ts';
 import type { ExamSession, LiveExamination, LiveExamSession, TelegramCommunity } from '../src/shared/types.ts';
+import {
+  getGlobalLiveLock,
+  releaseGlobalLiveLock,
+  tryAcquireGlobalLiveLock,
+} from './liveQuizLock.ts';
 
 export type RunnerPhase =
   | 'idle'
@@ -866,20 +871,38 @@ class LiveQuizRunnerManager {
     autoAdvance?: boolean;
     startNewSession?: boolean;
     actorName: string;
+    actorRole?: 'admin' | 'teacher';
+    actorId?: string;
     broadcast: (event: string, payload: unknown) => void;
-  }): Promise<{ ok: boolean; error?: string; warning?: string; activeSession?: LiveExamSession; runner: PublicRunnerState }> {
-    const { examId, autoAdvance = false, startNewSession = false, actorName, broadcast } = params;
+  }): Promise<{
+    ok: boolean;
+    status?: number;
+    error?: string;
+    warning?: string;
+    activeSession?: LiveExamSession;
+    runner: PublicRunnerState;
+  }> {
+    const {
+      examId,
+      autoAdvance = false,
+      startNewSession = false,
+      actorName,
+      actorRole = 'admin',
+      actorId = actorRole,
+      broadcast,
+    } = params;
     const db = store.read();
     const exam = db.examinations.find((e) => e.id === examId);
-    if (!exam) return { ok: false, error: 'Quiz not found.', runner: this.getState(examId) };
+    if (!exam) return { ok: false, status: 404, error: 'Quiz not found.', runner: this.getState(examId) };
+    const course = db.courses.find((c) => c.id === exam.courseId);
     const openPeriodSeconds = params.openPeriodSeconds ?? exam.timePerQuestionSeconds ?? 30;
     exam.timePerQuestionSeconds = openPeriodSeconds;
     if (exam.snapshotQuestions.length === 0) {
-      return { ok: false, error: 'Add or upload at least one question after scheduling before starting the live quiz.', runner: this.getState(examId) };
+      return { ok: false, status: 400, error: 'Add or upload at least one question after scheduling before starting the live quiz.', runner: this.getState(examId) };
     }
     const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
     if (!comm) {
-      return { ok: false, error: 'Link a private Telegram group to this course in Telegram Groups first.', runner: this.getState(examId) };
+      return { ok: false, status: 400, error: 'Link a private Telegram group to this course in Telegram Groups first.', runner: this.getState(examId) };
     }
 
     const st = this.ensureState(examId);
@@ -895,32 +918,58 @@ class LiveQuizRunnerManager {
         ) || null
       : null;
 
-    if (!session || startNewSession) {
+    const creatingNewSession = !session || startNewSession;
+    const candidateSessionId = creatingNewSession ? uid('les') : session!.id;
+
+    // Enforce global single active live MCQ session atomically before mutating session state
+    const lockRes = await tryAcquireGlobalLiveLock({
+      examId: exam.id,
+      examTitle: exam.title,
+      sessionId: candidateSessionId,
+      courseId: exam.courseId,
+      courseName: course?.name || 'Course',
+      ownerRole: actorRole,
+      ownerId: actorId,
+      ownerName: actorName,
+    });
+    if (!lockRes.ok) {
+      return {
+        ok: false,
+        status: 409,
+        error: lockRes.error,
+        runner: this.getState(examId),
+      };
+    }
+
+    if (creatingNewSession) {
       session = this.createFreshSession(exam, comm, actorName);
+      session.id = candidateSessionId;
       st.chatLocked = false;
       st.activePollMessageId = null;
       st.activePollClosesAt = null;
     } else {
-      session.status = 'live';
+      session!.status = 'live';
     }
-    st.activeSessionId = session.id;
+    const activeSession = session!;
+    st.activeSessionId = activeSession.id;
     st.paused = false;
 
     exam.status = 'live';
     exam.snapshotLocked = true;
     exam.questionCount = exam.snapshotQuestions.length;
+    broadcast('live_quiz:lock_updated', lockRes.lock);
     store.addAudit(
       actorName,
       'Live Group Exam Started',
       'examination',
       exam.id,
-      `Started Session #${session.sessionNumber} (${openPeriodSeconds}s/Q, ${autoAdvance ? 'auto' : 'admin-activated'}) in ${comm.groupName}`,
+      `Started Session #${activeSession.sessionNumber} (${openPeriodSeconds}s/Q, ${autoAdvance ? 'auto' : 'admin-activated'}) in ${comm.groupName}`,
     );
     const startSave = await store.saveNow();
     if (!startSave.ok) {
-      console.error('[Supabase live quiz start save failed]', { examId: exam.id, sessionId: session.id, error: startSave.error });
+      console.error('[Supabase live quiz start save failed]', { examId: exam.id, sessionId: activeSession.id, error: startSave.error });
     }
-    broadcast('exam:state', { examId: exam.id, status: exam.status, activeSessionId: session.id });
+    broadcast('exam:state', { examId: exam.id, status: exam.status, activeSessionId: activeSession.id });
 
     await ensureTelegramUpdateTransport({
       onQuizAnswer: (evt) => broadcast('exam:session_update', evt),
@@ -932,7 +981,7 @@ class LiveQuizRunnerManager {
 
     void this.runQuestionLoop({
       examId,
-      sessionId: session.id,
+      sessionId: activeSession.id,
       comm,
       openPeriodSeconds,
       autoAdvance,
@@ -940,19 +989,28 @@ class LiveQuizRunnerManager {
       broadcast,
     });
 
-    return { ok: true, warning: st.lockWarning, activeSession: session, runner: this.getState(examId) };
+    return { ok: true, warning: st.lockWarning, activeSession, runner: this.getState(examId) };
   }
 
   async activateNextQuestion(params: {
     examId: string;
     openPeriodSeconds?: number;
     actorName: string;
+    actorRole?: 'admin' | 'teacher';
+    actorId?: string;
     broadcast: (event: string, payload: unknown) => void;
   }): Promise<{ ok: boolean; status?: number; error?: string; runner: PublicRunnerState }> {
-    const { examId, actorName, broadcast } = params;
+    const {
+      examId,
+      actorName,
+      actorRole = 'admin',
+      actorId = actorRole,
+      broadcast,
+    } = params;
     const db = store.read();
     const exam = db.examinations.find((e) => e.id === examId);
     if (!exam) return { ok: false, status: 404, error: 'Quiz not found.', runner: this.getState(examId) };
+    const course = db.courses.find((c) => c.id === exam.courseId);
     const openPeriodSeconds = params.openPeriodSeconds ?? exam.timePerQuestionSeconds ?? 30;
     exam.timePerQuestionSeconds = openPeriodSeconds;
     const comm = db.communities.find((c) => c.courseId === exam.courseId && c.isEnabled);
@@ -975,24 +1033,45 @@ class LiveQuizRunnerManager {
       ) ||
       null;
 
-    if (!session) {
-      session = this.createFreshSession(exam, comm, actorName);
-    } else {
-      session.status = 'live';
-    }
-    st.activeSessionId = session.id;
+    const creatingNew = !session;
+    const candidateSessionId = creatingNew ? uid('les') : session!.id;
 
-    const nextOrder = this.computeNextUnsentOrder(examId, session.id);
+    // Ensure global single active live lock is held by this session
+    const lockRes = await tryAcquireGlobalLiveLock({
+      examId: exam.id,
+      examTitle: exam.title,
+      sessionId: candidateSessionId,
+      courseId: exam.courseId,
+      courseName: course?.name || 'Course',
+      ownerRole: actorRole,
+      ownerId: actorId,
+      ownerName: actorName,
+    });
+    if (!lockRes.ok) {
+      return { ok: false, status: 409, error: lockRes.error, runner: this.getState(examId) };
+    }
+
+    if (creatingNew) {
+      session = this.createFreshSession(exam, comm, actorName);
+      session.id = candidateSessionId;
+    } else {
+      session!.status = 'live';
+    }
+    const activeSession = session!;
+    st.activeSessionId = activeSession.id;
+
+    const nextOrder = this.computeNextUnsentOrder(examId, activeSession.id);
     if (!nextOrder) {
       return { ok: false, status: 400, error: 'All questions in this session have already been posted to the Telegram group.', runner: this.getState(examId) };
     }
 
     exam.status = 'live';
     exam.snapshotLocked = true;
-    store.addAudit(actorName, 'Live Question Activated', 'examination', exam.id, `Session #${session.sessionNumber}: Activated Q${nextOrder} (${openPeriodSeconds}s) in ${comm.groupName}`);
+    broadcast('live_quiz:lock_updated', lockRes.lock);
+    store.addAudit(actorName, 'Live Question Activated', 'examination', exam.id, `Session #${activeSession.sessionNumber}: Activated Q${nextOrder} (${openPeriodSeconds}s) in ${comm.groupName}`);
     const activateSave = await store.saveNow();
     if (!activateSave.ok) {
-      console.error('[Supabase live quiz activate save failed]', { examId: exam.id, sessionId: session.id, nextOrder, error: activateSave.error });
+      console.error('[Supabase live quiz activate save failed]', { examId: exam.id, sessionId: activeSession.id, nextOrder, error: activateSave.error });
     }
 
     await ensureTelegramUpdateTransport({
@@ -1005,7 +1084,7 @@ class LiveQuizRunnerManager {
 
     void this.runQuestionLoop({
       examId,
-      sessionId: session.id,
+      sessionId: activeSession.id,
       comm,
       openPeriodSeconds,
       autoAdvance: false,
@@ -1173,6 +1252,8 @@ class LiveQuizRunnerManager {
     if (!finishSave.ok) {
       console.error('[Supabase live quiz finish save failed]', { examId: exam.id, sessionId: targetSessionId, error: finishSave.error });
     }
+    const releaseRes = await releaseGlobalLiveLock({ sessionId: targetSessionId });
+    broadcast('live_quiz:lock_updated', releaseRes.lock);
     broadcast('exam:state', { examId: exam.id, status: exam.status, activeSessionId: targetSessionId });
     broadcast('exam:session_update', { examId: exam.id, sessionId: targetSessionId, runner: this.getState(examId) });
 
@@ -1186,6 +1267,50 @@ class LiveQuizRunnerManager {
       unlockWarning: unlockRes.ok ? undefined : unlockRes.detail,
       runner: this.getState(examId),
     };
+  }
+
+  /**
+   * Admin emergency recovery for an abandoned or stuck global live MCQ lock.
+   */
+  async forceReleaseGlobalLock(
+    actorName: string,
+    broadcast: (event: string, payload: unknown) => void,
+  ) {
+    const previous = await getGlobalLiveLock();
+    if (previous.activeExamId) {
+      const st = this.ensureState(previous.activeExamId);
+      st.abortController?.abort();
+      st.abortController = null;
+      st.running = false;
+      st.paused = false;
+      st.phase = 'idle';
+      const db = store.read();
+      if (previous.activeSessionId) {
+        const sess = (db.liveExamSessions || []).find((s) => s.id === previous.activeSessionId);
+        if (sess && (sess.status === 'live' || sess.status === 'paused')) {
+          sess.status = 'cancelled';
+          sess.endedAt = new Date().toISOString();
+        }
+      }
+      const exam = db.examinations.find((e) => e.id === previous.activeExamId);
+      if (exam && exam.status === 'live') {
+        exam.status = 'completed';
+      }
+    }
+    const released = await releaseGlobalLiveLock({ force: true });
+    store.addAudit(
+      actorName,
+      'Live MCQ Global Lock Force-Released',
+      'live_quiz_lock',
+      previous.activeExamId || 'global',
+      `Recovered global lock previously held by ${previous.ownerName || 'unknown'} (${previous.activeExamTitle || 'no exam'}).`,
+    );
+    await store.saveNow();
+    broadcast('live_quiz:lock_updated', released.lock);
+    if (previous.activeExamId) {
+      broadcast('exam:state', { examId: previous.activeExamId, status: 'completed' });
+    }
+    return { ok: true, lock: released.lock, previous };
   }
 }
 

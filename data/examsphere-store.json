@@ -24,6 +24,8 @@
   "settings": {
     "platformName": "ExamSphere",
     "logoUrl": "",
+    "logoUrlLight": "",
+    "logoUrlDark": "",
     "brandColor": "#4338ca",
     "themeMode": "system",
     "brandTagline": "MCQ Learning & Live Examination Platform",
@@ -76,5 +78,12 @@
   "bankStatements": [],
   "bankTransactions": [],
   "coupons": [],
-  "scheduledGroupMessages": []
+  "scheduledGroupMessages": [],
+  "categories": [],
+  "subcategories": [],
+  "teachers": [],
+  "studyMaterials": [],
+  "liveQuizGlobalLock": {
+    "isLocked": false
+  }
 }

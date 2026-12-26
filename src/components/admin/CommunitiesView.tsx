@@ -834,7 +834,7 @@ export function CommunitiesView({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold">Group Description</label>
-              <span className="text-[11px] font-mono text-slate-500">{setupForm.description.length}/255</span>
+              <span className="text-[11px] tabular-nums text-slate-500">{setupForm.description.length}/255</span>
             </div>
             <textarea
               rows={3}
@@ -865,7 +865,7 @@ export function CommunitiesView({
               value={setupForm.telegramGroupId}
               onChange={(e) => setSetupForm((p) => ({ ...p, telegramGroupId: e.target.value }))}
               placeholder="-1002145987199"
-              className="w-full h-10 px-3 font-mono text-xs rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+              className="w-full h-10 px-3 text-xs tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
             />
           </div>
 
@@ -1002,7 +1002,7 @@ export function CommunitiesView({
                     <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-on-surface truncate mt-0.5">
                       {activeGroup.groupName}
                     </h2>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-outline truncate mt-0.5">
+                    <p className="text-[11px] tabular-nums text-slate-500 dark:text-outline truncate mt-0.5">
                       {activeGroup.telegramGroupId || 'Waiting for bot addition'}
                       {typeof activeGroup.memberCount === 'number' ? ` · ${activeGroup.memberCount} TG members` : ''}
                     </p>
@@ -1035,19 +1035,19 @@ export function CommunitiesView({
 
               <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant/60 text-center">
                 <div className="p-2.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest">
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {activeGroup.verifiedMemberCount}/{activeGroup.enrolledCount}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5">Enrolled Joined</p>
                 </div>
                 <div className="p-2.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest">
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {activeGroup.memberCount ?? '—'}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5">TG Members</p>
                 </div>
                 <div className="p-2.5 rounded-[12px] bg-slate-50 dark:bg-surface-lowest">
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {pendingPostsCount}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-outline mt-0.5">Scheduled</p>
@@ -1236,7 +1236,7 @@ export function CommunitiesView({
                     value={editForm.telegramGroupId}
                     onChange={(e) => setEditForm((p) => ({ ...p, telegramGroupId: e.target.value }))}
                     placeholder="-1002145987199"
-                    className="w-full h-10 px-3 font-mono text-xs rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
+                    className="w-full h-10 px-3 text-xs tabular-nums rounded-[12px] border border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-lowest"
                   />
                 </div>
               </div>
@@ -1244,7 +1244,7 @@ export function CommunitiesView({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold">Group Description</label>
-                  <span className="text-[11px] font-mono text-slate-500">{editForm.description.length}/255</span>
+                  <span className="text-[11px] tabular-nums text-slate-500">{editForm.description.length}/255</span>
                 </div>
                 <textarea
                   rows={3}
@@ -1451,7 +1451,7 @@ export function CommunitiesView({
                         >
                           {post.status}
                         </span>
-                        <span className="text-slate-500 font-mono">
+                        <span className="text-slate-500 tabular-nums">
                           {new Date(post.sentAt || post.scheduledAt).toLocaleString('en-IN', {
                             dateStyle: 'short',
                             timeStyle: 'short',
@@ -1535,7 +1535,7 @@ export function CommunitiesView({
             <div className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden">
               <div className="px-4 py-3 bg-slate-50 dark:bg-surface-lowest border-b border-slate-200 dark:border-outline-variant flex items-center justify-between text-xs font-semibold">
                 <span>Enrolled Student Roster</span>
-                <span className="font-mono text-slate-500">{activeGroup.verifiedMemberCount}/{activeGroup.enrolledCount} joined</span>
+                <span className="tabular-nums text-slate-500">{activeGroup.verifiedMemberCount}/{activeGroup.enrolledCount} joined</span>
               </div>
               {activeGroup.roster.length === 0 ? (
                 <p className="p-5 text-xs text-slate-500 text-center">No active enrollments in this course yet.</p>
@@ -1550,7 +1550,7 @@ export function CommunitiesView({
                             <span className="font-normal text-xs text-slate-500 ml-1.5">@{row.telegramUsername.replace(/^@/, '')}</span>
                           )}
                         </p>
-                        <p className="text-[11px] font-mono text-slate-500 mt-0.5">TG ID: {row.telegramId}</p>
+                        <p className="text-[11px] tabular-nums text-slate-500 mt-0.5">TG ID: {row.telegramId}</p>
                       </div>
                       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                         <span
@@ -1607,7 +1607,7 @@ export function CommunitiesView({
                   {activeGroup.inviteLinks.slice(0, 10).map((link) => (
                     <div key={link.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                       <div className="min-w-0">
-                        <p className={`font-mono truncate ${link.isRevoked ? 'line-through text-slate-400' : ''}`}>
+                        <p className={`font-medium truncate ${link.isRevoked ? 'line-through text-slate-400' : ''}`}>
                           {link.inviteUrl}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">
@@ -1695,7 +1695,7 @@ export function CommunitiesView({
           <div>
             <p className="font-semibold">Telegram Bot token not configured yet</p>
             <p className="mt-0.5 text-amber-900/80 dark:text-amber-200/80">
-              You can prepare course group titles, descriptions, photos, and protections now. Add <span className="font-mono">TELEGRAM_BOT_TOKEN</span> in your server secrets to enable live Telegram sync.
+              You can prepare course group titles, descriptions, photos, and protections now. Add <code>TELEGRAM_BOT_TOKEN</code> in your server secrets to enable live Telegram sync.
             </p>
           </div>
         </div>
@@ -1720,7 +1720,7 @@ export function CommunitiesView({
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold truncate">{det.title}</p>
-                  <p className="text-[11px] font-mono text-slate-500">
+                  <p className="text-[11px] tabular-nums text-slate-500">
                     {det.telegramGroupId} · {det.chatType} · {det.botIsAdmin ? 'Bot is Admin' : 'Promote Bot to Admin'}
                   </p>
                 </div>
@@ -1822,15 +1822,15 @@ export function CommunitiesView({
 
                 <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant/60 text-center">
                   <div>
-                    <p className="font-mono text-sm font-bold tabular-nums">{com.verifiedMemberCount}/{com.enrolledCount}</p>
+                    <p className="font-display text-sm font-bold tabular-nums">{com.verifiedMemberCount}/{com.enrolledCount}</p>
                     <p className="text-[11px] text-slate-500">Enrolled Joined</p>
                   </div>
                   <div>
-                    <p className="font-mono text-sm font-bold tabular-nums">{com.memberCount ?? '—'}</p>
+                    <p className="font-display text-sm font-bold tabular-nums">{com.memberCount ?? '—'}</p>
                     <p className="text-[11px] text-slate-500">TG Members</p>
                   </div>
                   <div>
-                    <p className="font-mono text-sm font-bold tabular-nums">
+                    <p className="font-display text-sm font-bold tabular-nums">
                       {com.scheduledPosts.filter((p) => p.status === 'pending').length}
                     </p>
                     <p className="text-[11px] text-slate-500">Scheduled</p>

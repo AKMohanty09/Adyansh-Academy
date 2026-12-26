@@ -383,7 +383,7 @@ export function CouponsView({
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
                 placeholder="e.g. OFFICER50"
-                className={`${THEME_INPUT_CLS} h-10 font-mono uppercase font-bold tracking-wider`}
+                className={`${THEME_INPUT_CLS} h-10 uppercase font-bold tracking-wider`}
               />
             </div>
 
@@ -414,7 +414,7 @@ export function CouponsView({
                 step="0.01"
                 value={form.discountValue}
                 onChange={(e) => setForm({ ...form, discountValue: e.target.value })}
-                className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
               />
             </div>
 
@@ -430,7 +430,7 @@ export function CouponsView({
                   value={form.maxDiscountInr}
                   onChange={(e) => setForm({ ...form, maxDiscountInr: e.target.value })}
                   placeholder="e.g. 1000 (No cap if blank)"
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
             ) : (
@@ -444,7 +444,7 @@ export function CouponsView({
                   max={500000}
                   value={form.minOrderAmountInr}
                   onChange={(e) => setForm({ ...form, minOrderAmountInr: e.target.value })}
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
             )}
@@ -460,7 +460,7 @@ export function CouponsView({
                   max={500000}
                   value={form.minOrderAmountInr}
                   onChange={(e) => setForm({ ...form, minOrderAmountInr: e.target.value })}
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
             )}
@@ -475,7 +475,7 @@ export function CouponsView({
                 max={1000000}
                 value={form.usageLimitTotal}
                 onChange={(e) => setForm({ ...form, usageLimitTotal: e.target.value })}
-                className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
               />
             </div>
 
@@ -489,7 +489,7 @@ export function CouponsView({
                 max={1000}
                 value={form.usageLimitPerStudent}
                 onChange={(e) => setForm({ ...form, usageLimitPerStudent: e.target.value })}
-                className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
               />
             </div>
 
@@ -579,7 +579,7 @@ export function CouponsView({
                         }`}
                       >
                         <span className="truncate">{course.name}</span>
-                        <span className="shrink-0 inline-flex items-center gap-2 font-mono text-xs tabular-nums">
+                        <span className="shrink-0 inline-flex items-center gap-2 font-semibold text-xs tabular-nums">
                           ₹{course.priceInr.toLocaleString('en-IN')}
                           {checked && <Check className="w-4 h-4" />}
                         </span>
@@ -739,7 +739,7 @@ export function CouponsView({
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-base font-bold text-slate-900 dark:text-on-surface tracking-wider">
+                          <span className="font-display text-base font-bold text-slate-900 dark:text-on-surface tracking-wider">
                             {c.code}
                           </span>
                           <button
@@ -765,25 +765,25 @@ export function CouponsView({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 p-3 rounded-[12px] bg-slate-50 dark:bg-surface-low border border-slate-100 dark:border-outline-variant/60 font-mono text-xs">
+                    <div className="grid grid-cols-2 gap-2 p-3 rounded-[12px] bg-slate-50 dark:bg-surface-low border border-slate-100 dark:border-outline-variant/60 text-xs">
                       <div>
-                        <p className="text-[10px] text-slate-500 dark:text-outline font-sans">Discount</p>
-                        <p className="font-bold text-slate-900 dark:text-on-surface mt-0.5">
+                        <p className="text-[10px] text-slate-500 dark:text-outline">Discount</p>
+                        <p className="font-bold text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
                           {c.discountType === 'percentage' ? `${c.discountValue}% OFF` : `₹${c.discountValue} OFF`}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-slate-500 dark:text-outline font-sans">Usage</p>
+                        <p className="text-[10px] text-slate-500 dark:text-outline">Usage</p>
                         <p className="font-bold text-slate-900 dark:text-on-surface mt-0.5 tabular-nums">
                           {c.effectiveUsedCount} / {c.usageLimitTotal > 0 ? c.usageLimitTotal : '∞'}
                         </p>
                       </div>
                     </div>
 
-                    <div className="space-y-1 text-[11px] text-slate-600 dark:text-on-surface-variant font-mono">
+                    <div className="space-y-1 text-[11px] text-slate-600 dark:text-on-surface-variant">
                       <p className="truncate">
                         Scope:{' '}
-                        <strong className="text-slate-900 dark:text-on-surface font-sans">
+                        <strong className="text-slate-900 dark:text-on-surface">
                           {c.scope === 'all_courses' ? 'Entire Catalog (All Courses)' : `${c.applicableCourseNames.length} Course(s)`}
                         </strong>
                       </p>
@@ -845,7 +845,7 @@ export function CouponsView({
           {/* Pagination Controls (Strict 10 per page) */}
           {filteredCoupons.length > PAGE_SIZE && (
             <div className="p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center justify-between gap-4">
-              <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
                 Showing {(currentPage - 1) * PAGE_SIZE + 1} to {Math.min(currentPage * PAGE_SIZE, filteredCoupons.length)} of {filteredCoupons.length} coupons
               </p>
               <div className="flex items-center gap-1.5">
@@ -858,7 +858,7 @@ export function CouponsView({
                   <ChevronLeft className="w-4 h-4" />
                   <span>Previous</span>
                 </button>
-                <span className="px-3 text-xs font-mono font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                <span className="px-3 text-xs font-bold text-slate-900 dark:text-on-surface tabular-nums">
                   Page {currentPage} of {totalPages}
                 </span>
                 <button

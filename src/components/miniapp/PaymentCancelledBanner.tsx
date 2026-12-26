@@ -88,7 +88,7 @@ export function PaymentCancelledBanner({
                   <>
                     {' '}
                     and coupon{' '}
-                    <strong className="font-mono text-emerald-700 dark:text-success">
+                    <strong className="font-semibold text-emerald-700 dark:text-success">
                       {couponCode}
                     </strong>
                   </>
@@ -116,7 +116,7 @@ export function PaymentCancelledBanner({
             </p>
             <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11.5px]">
               {couponCode && (
-                <span className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-700 dark:text-success whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-success whitespace-nowrap">
                   <Tag className="w-3 h-3" />
                   {couponCode} saved
                 </span>

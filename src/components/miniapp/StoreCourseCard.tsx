@@ -26,6 +26,9 @@ export interface StorefrontCourseItem {
   chapterCount?: number;
   mcqSetCount?: number;
   questionCount?: number;
+  courseIsFor?: string;
+  categoryName?: string;
+  subcategoryName?: string;
   hasCommunity: boolean;
   communityName?: string;
 }
@@ -148,8 +151,8 @@ export function StoreCourseCard({
             </svg>
             <div className="relative z-10 h-full px-5 py-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-white/75 truncate">
-                  {academyName}
+                <span className="font-display text-[10.5px] font-bold uppercase tracking-[0.06em] text-white/80 truncate">
+                  {(course.courseIsFor || academyName).toUpperCase()}
                 </span>
                 <BookOpen className="w-4 h-4 text-white/65 shrink-0" />
               </div>
@@ -163,13 +166,13 @@ export function StoreCourseCard({
 
       {/* Card Body (No description shown — crisp reference layout) */}
       <div className="px-4 pt-3.5 pb-4 flex flex-col gap-2.5 flex-1">
-        {/* Top Row: Academy Label (left) + Validity Box (right) */}
+        {/* Top Row: Course is For (UPPERCASE, left) + Validity Box (right) */}
         <div className="flex items-center justify-between gap-2.5 min-w-0">
-          <p className="font-display text-[12px] font-semibold tracking-[0.02em] text-[#C87A35] dark:text-[#F09A56] truncate min-w-0">
-            {academyName}
+          <p className="font-display text-[12px] font-bold uppercase tracking-[0.04em] text-[#C87A35] dark:text-[#F09A56] truncate min-w-0">
+            {(course.courseIsFor || academyName).toUpperCase()}
           </p>
 
-          <span className="shrink-0 px-2.5 py-0.5 rounded-[7px] border border-slate-300/90 dark:border-surface-variant bg-slate-50 dark:bg-surface-high/60 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-slate-700 dark:text-on-surface whitespace-nowrap tabular-nums">
+          <span className="shrink-0 px-2.5 py-0.5 rounded-[7px] border border-slate-300/90 dark:border-surface-variant bg-slate-50 dark:bg-surface-high/60 text-[11px] font-semibold uppercase tracking-[0.03em] text-slate-700 dark:text-on-surface whitespace-nowrap tabular-nums">
             {validityBadge}
           </span>
         </div>
@@ -178,6 +181,14 @@ export function StoreCourseCard({
         <h2 className="font-display text-[18px] font-bold tracking-[-0.015em] text-slate-900 dark:text-white leading-[1.28] line-clamp-2 group-hover:text-[var(--brand-text)] dark:group-hover:text-[#FFC880] transition-colors">
           {course.name}
         </h2>
+
+        {/* Book Icon + Subcategory Name */}
+        {(course.subcategoryName || course.categoryName) && (
+          <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-600 dark:text-on-surface-variant min-w-0 -mt-1">
+            <BookOpen className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" />
+            <span className="truncate">{course.subcategoryName || course.categoryName}</span>
+          </div>
+        )}
 
         {/* Batch Status Row: Ongoing / Upcoming + Start Date */}
         {batchStatus && (
@@ -210,7 +221,7 @@ export function StoreCourseCard({
                 {priceLabel}
               </span>
               {originalPriceLabel && (
-                <span className="font-mono text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
+                <span className="text-[13px] font-medium text-slate-400 dark:text-outline line-through tabular-nums">
                   {originalPriceLabel}
                 </span>
               )}

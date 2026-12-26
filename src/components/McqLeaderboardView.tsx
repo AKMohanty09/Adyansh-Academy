@@ -281,7 +281,7 @@ export function McqLeaderboardView({
                 className={ringStyle}
               />
               <span
-                className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full text-[11px] font-bold font-mono inline-flex items-center justify-center tabular-nums ${rankBadgeStyle}`}
+                className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full text-[11px] font-bold inline-flex items-center justify-center tabular-nums ${rankBadgeStyle}`}
               >
                 {place}
               </span>
@@ -289,13 +289,13 @@ export function McqLeaderboardView({
             <p className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-on-surface truncate max-w-[100px] sm:max-w-[140px]">
               {entry.displayName}
             </p>
-            <p className="font-mono text-[11px] text-[var(--brand-text)] font-semibold tabular-nums mb-2">
+            <p className="text-[11px] text-[var(--brand-text)] font-semibold tabular-nums mb-2">
               {entry.securedMarks} / {entry.totalMarks}
             </p>
           </>
         ) : (
           <div className="flex flex-col items-center mb-2 opacity-45">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-dashed border-slate-400/50 dark:border-outline/50 flex items-center justify-center text-xs font-mono font-semibold text-slate-500 dark:text-on-surface-variant">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-dashed border-slate-400/50 dark:border-outline/50 flex items-center justify-center text-xs font-semibold text-slate-500 dark:text-on-surface-variant tabular-nums">
               #{place}
             </div>
             <p className="text-xs text-slate-400 dark:text-outline mt-1.5">—</p>
@@ -440,7 +440,7 @@ export function McqLeaderboardView({
                     <ListChecks className="w-3.5 h-3.5 text-secondary shrink-0" />
                     <span>Questions</span>
                   </div>
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {data.totalQuestions}
                   </p>
                 </div>
@@ -450,7 +450,7 @@ export function McqLeaderboardView({
                     <Award className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                     <span>Marks</span>
                   </div>
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {data.totalMarks}
                   </p>
                 </div>
@@ -460,7 +460,7 @@ export function McqLeaderboardView({
                     <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
                     <span>Students</span>
                   </div>
-                  <p className="font-mono text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
+                  <p className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900 dark:text-on-surface">
                     {data.totalParticipants}
                   </p>
                 </div>
@@ -500,10 +500,10 @@ export function McqLeaderboardView({
                         className="ring-2 ring-[var(--brand-primary)]"
                       />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--brand-text)] font-mono tabular-nums">
+                        <p className="text-xs font-bold text-[var(--brand-text)] tabular-nums">
                           Your Position: Rank #{myEntry.rank} of {data.totalParticipants}
                         </p>
-                        <p className="text-xs text-slate-700 dark:text-on-surface-variant font-mono tabular-nums leading-snug">
+                        <p className="text-xs font-medium text-slate-700 dark:text-on-surface-variant tabular-nums leading-snug">
                           {myEntry.securedMarks}/{myEntry.totalMarks} Marks · {myEntry.accuracy}% acc · Avg {formatResponseTime(myEntry.avgResponseTimeSeconds)}
                         </p>
                       </div>
@@ -561,7 +561,7 @@ export function McqLeaderboardView({
                         >
                           <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3">
                             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                              <div className="w-7 sm:w-8 shrink-0 flex items-center justify-center font-mono font-semibold text-xs sm:text-sm tabular-nums">
+                              <div className="w-7 sm:w-8 shrink-0 flex items-center justify-center font-display font-bold text-xs sm:text-sm tabular-nums">
                                 {row.rank === 1 ? (
                                   <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-primary-container/20 text-[#9A5B00] dark:text-primary inline-flex items-center justify-center">
                                     <Medal className="w-4 h-4" />
@@ -601,7 +601,7 @@ export function McqLeaderboardView({
                                     </span>
                                   )}
                                 </p>
-                                <p className="text-xs font-mono text-slate-600 dark:text-on-surface-variant tabular-nums">
+                                <p className="text-xs font-medium text-slate-600 dark:text-on-surface-variant tabular-nums">
                                   Rank #{row.rank}
                                   {mode === 'admin' && row.telegramUsername ? ` · @${row.telegramUsername}` : ''}
                                 </p>
@@ -609,10 +609,10 @@ export function McqLeaderboardView({
                             </div>
 
                             <div className="text-right shrink-0">
-                              <p className="font-mono text-xs sm:text-base font-semibold text-[var(--brand-text)] tabular-nums whitespace-nowrap">
+                              <p className="font-display text-xs sm:text-base font-bold text-[var(--brand-text)] tabular-nums whitespace-nowrap">
                                 {row.securedMarks} / {row.totalMarks}
                               </p>
-                              <p className="text-[11px] sm:text-xs font-mono text-slate-600 dark:text-secondary tabular-nums whitespace-nowrap">
+                              <p className="text-[11px] sm:text-xs font-medium text-slate-600 dark:text-secondary tabular-nums whitespace-nowrap">
                                 Accuracy: {row.accuracy}%
                               </p>
                             </div>
@@ -621,10 +621,10 @@ export function McqLeaderboardView({
                           {/* Secondary Metrics Line */}
                           <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-outline-variant/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-on-surface-variant tabular-nums">
                             <span>
-                              Avg Response: <strong className="font-mono text-slate-900 dark:text-on-surface">{formatResponseTime(row.avgResponseTimeSeconds)}</strong>
+                              Avg Response: <strong className="font-semibold text-slate-900 dark:text-on-surface">{formatResponseTime(row.avgResponseTimeSeconds)}</strong>
                             </span>
                             {mode === 'admin' && (
-                              <span className="text-[11px] font-mono text-slate-600 dark:text-on-surface-variant">
+                              <span className="text-[11px] font-medium text-slate-600 dark:text-on-surface-variant">
                                 Correct: <strong className="text-emerald-700 dark:text-success">{row.correct}</strong> · Incorrect:{' '}
                                 <strong className="text-red-700 dark:text-error">{row.incorrect}</strong> · Unanswered:{' '}
                                 <strong>{row.unattempted}</strong> · Attempted: <strong>{row.attempted}</strong>

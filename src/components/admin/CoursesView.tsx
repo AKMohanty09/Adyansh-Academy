@@ -21,7 +21,8 @@ import { toast } from '../../utils/toastStore';
 import { uploadImageFileToDatabase } from '../../utils/mediaUpload';
 import { AppPreloader } from '../AppPreloader';
 import { ActionSpinner } from '../ActionLoaderViewport';
-import { SUBJECT_ICONS, SubjectIcon } from '../SubjectIcon';
+import { SubjectIconPicker, SubjectIconTile } from '../SubjectIcon';
+import { DEFAULT_SUBJECT_ICON_PATH, UNIFORM_SUBJECT_ICON_BG } from '../../utils/subjectIcons';
 import { McqLeaderboardView } from '../McqLeaderboardView';
 import { McqManagerView } from './McqManagerView';
 import { CustomSelect } from '../CustomSelect';
@@ -31,7 +32,17 @@ import { DEFAULT_MCQ_PUBLISH_TEMPLATE } from '../../utils/mcqNotification';
 import { computeCourseDiscount, formatCoursePrice } from '../../utils/courseCard';
 import { stripCourseHtmlToText } from '../../utils/courseHtml';
 import type { AdminHeaderOverride } from './AdminLayout';
-import type { Chapter, Course, CourseEnrollment, McqSet, Question, Subject } from '../../shared/types';
+import type {
+  Category,
+  Chapter,
+  Course,
+  CourseEnrollment,
+  McqSet,
+  Question,
+  Subcategory,
+  Subject,
+  TeacherPublicInfo,
+} from '../../shared/types';
 
 interface CurriculumData {
   courses: Course[];
@@ -40,6 +51,9 @@ interface CurriculumData {
   mcqSets: McqSet[];
   questions: Question[];
   enrollments: CourseEnrollment[];
+  categories?: Category[];
+  subcategories?: Subcategory[];
+  teachers?: TeacherPublicInfo[];
   mcqPublishMessageTemplate?: string;
 }
 
@@ -81,6 +95,8 @@ export function CoursesView({
     name: '',
     description: '',
     thumbnailUrl: '',
+    courseIsFor: '',
+    faqs: [] as Array<{ id: string; question: string; answer: string }>,
     isFree: false,
     originalPriceInr: '' as string | number,
     priceInr: 999,
@@ -89,6 +105,9 @@ export function CoursesView({
     validityDays: 180,
     startDate: '',
     status: 'published' as Course['status'],
+    categoryId: '',
+    subcategoryId: '',
+    assignedTeacherId: '',
     enableGroupSetup: false,
     groupName: '',
     groupDescription: '',
@@ -102,7 +121,7 @@ export function CoursesView({
 
   // Subject Create / Edit Modal Overlay
   const [subjectModalMode, setSubjectModalMode] = useState<'create' | 'edit' | null>(null);
-  const [subjectForm, setSubjectForm] = useState({ id: '', name: '', icon: 'BookOpen' });
+  const [subjectForm, setSubjectForm] = useState({ id: '', name: '', icon: DEFAULT_SUBJECT_ICON_PATH, iconBgColor: UNIFORM_SUBJECT_ICON_BG });
 
   // Chapter Create / Edit Modal Overlay
   const [chapterModalMode, setChapterModalMode] = useState<'create' | 'edit' | null>(null);
@@ -331,6 +350,8 @@ export function CoursesView({
       name: '',
       description: '',
       thumbnailUrl: THUMBNAIL_PRESETS[0].url,
+      courseIsFor: '',
+      faqs: [],
       isFree: false,
       originalPriceInr: '',
       priceInr: 999,
@@ -339,6 +360,9 @@ export function CoursesView({
       validityDays: 180,
       startDate: new Date().toISOString().slice(0, 10),
       status: 'published',
+      categoryId: '',
+      subcategoryId: '',
+      assignedTeacherId: '',
       enableGroupSetup: false,
       groupName: '',
       groupDescription: '',
@@ -358,6 +382,8 @@ export function CoursesView({
       name: c.name,
       description: c.description,
       thumbnailUrl: c.thumbnailUrl || '',
+      courseIsFor: (c.courseIsFor || '').toUpperCase(),
+      faqs: Array.isArray(c.faqs) ? c.faqs.map((item) => ({ ...item })) : [],
       isFree: c.isFree,
       originalPriceInr: typeof c.originalPriceInr === 'number' && c.originalPriceInr > 0 ? c.originalPriceInr : '',
       priceInr: c.priceInr,
@@ -366,6 +392,9 @@ export function CoursesView({
       validityDays: c.validityDays,
       startDate: c.startDate ? c.startDate.slice(0, 10) : '',
       status: c.status,
+      categoryId: c.categoryId || '',
+      subcategoryId: c.subcategoryId || '',
+      assignedTeacherId: c.assignedTeacherId || '',
       enableGroupSetup: false,
       groupName: '',
       groupDescription: '',
@@ -421,6 +450,17 @@ export function CoursesView({
         validityDays: Number(courseForm.validityDays),
         startDate: courseForm.startDate.trim() || undefined,
         status: courseForm.status,
+        categoryId: courseForm.categoryId || null,
+        subcategoryId: courseForm.categoryId ? courseForm.subcategoryId || null : null,
+        assignedTeacherId: courseForm.assignedTeacherId || null,
+        courseIsFor: courseForm.courseIsFor.trim().toUpperCase() || null,
+        faqs: courseForm.faqs
+          .map((item, idx) => ({
+            id: item.id || `faq_${idx + 1}`,
+            question: item.question.trim(),
+            answer: item.answer.trim(),
+          }))
+          .filter((item) => item.question && item.answer),
       };
       if (coursePageMode === 'create') {
         const res = await adminApi.post<{
@@ -501,12 +541,14 @@ export function CoursesView({
           courseId: selectedCourseId,
           name: subjectForm.name.trim(),
           icon: subjectForm.icon,
+          iconBgColor: subjectForm.iconBgColor || undefined,
         });
         flash(`Added subject "${subjectForm.name.trim()}".`);
       } else if (subjectModalMode === 'edit') {
         await adminApi.patch(`/api/admin/subjects/${subjectForm.id}`, {
           name: subjectForm.name.trim(),
           icon: subjectForm.icon,
+          iconBgColor: subjectForm.iconBgColor || undefined,
         });
         flash(`Updated subject "${subjectForm.name.trim()}".`);
       }
@@ -699,7 +741,7 @@ export function CoursesView({
   actionsRef.current = {
     createCourse: openCreateCourse,
     addSubject: () => {
-      setSubjectForm({ id: '', name: '', icon: 'BookOpen' });
+      setSubjectForm({ id: '', name: '', icon: DEFAULT_SUBJECT_ICON_PATH, iconBgColor: UNIFORM_SUBJECT_ICON_BG });
       setSubjectModalMode('create');
     },
     addChapter: () => {
@@ -792,15 +834,46 @@ export function CoursesView({
                         >
                           {course.status}
                         </span>
-                        <span className="font-mono text-slate-500 dark:text-outline tabular-nums">
+                        <span className="text-slate-500 dark:text-outline tabular-nums">
                           {course.validityDays}d validity
                         </span>
                       </div>
 
-                      <div className="space-y-1 flex-1">
+                      <div className="space-y-1.5 flex-1">
                         <h3 className="font-display text-[15px] font-bold text-slate-900 dark:text-on-surface leading-snug line-clamp-2">
                           {course.name}
                         </h3>
+                        {(() => {
+                          const cat = (data.categories || []).find((c) => c.id === course.categoryId);
+                          const sub = (data.subcategories || []).find((sc) => sc.id === course.subcategoryId);
+                          const tch = (data.teachers || []).find((t) => t.id === course.assignedTeacherId);
+                          if (!cat && !tch) return null;
+                          return (
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-outline">
+                              {cat && (
+                                <span className="inline-flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className="w-5 h-5 rounded-[5px] border border-black/10 inline-flex items-center justify-center p-0.5 shrink-0"
+                                    style={{ backgroundColor: cat.bgColor || '#E0F2FE' }}
+                                  >
+                                    {cat.iconUrl && (
+                                      <img src={cat.iconUrl} alt="" className="w-full h-full object-contain" />
+                                    )}
+                                  </span>
+                                  <span className="truncate font-medium text-slate-700 dark:text-on-surface-variant">
+                                    {cat.name}
+                                    {sub ? ` · ${sub.name}` : ''}
+                                  </span>
+                                </span>
+                              )}
+                              {tch && (
+                                <span className="truncate">
+                                  Teacher: <strong className="font-semibold text-slate-700 dark:text-on-surface-variant">{tch.fullName}</strong>
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <p className="text-xs text-slate-500 dark:text-outline line-clamp-2">
                           {stripCourseHtmlToText(course.description, 150) || 'Open course to manage subjects, chapters & MCQ sets.'}
                         </p>
@@ -819,22 +892,22 @@ export function CoursesView({
 
                       <div className="pt-2.5 border-t border-slate-100 dark:border-outline-variant/80 flex items-center justify-between gap-2">
                         <div className="flex items-baseline gap-1.5 flex-wrap min-w-0">
-                          <span className="font-mono text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
+                          <span className="font-display text-sm font-bold text-slate-900 dark:text-on-surface tabular-nums">
                             {formatCoursePrice(course.isFree, course.priceInr)}
                           </span>
                           {disc.hasDiscount && disc.originalPrice !== null && (
-                            <span className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                            <span className="text-[11px] text-slate-400 line-through tabular-nums">
                               {formatCoursePrice(false, disc.originalPrice)}
                             </span>
                           )}
                           {disc.hasDiscount && (
-                            <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                               {disc.discountPercent}% OFF
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2.5 text-[11px] font-mono text-slate-500 dark:text-outline tabular-nums shrink-0">
+                        <div className="flex items-center gap-2.5 text-[11px] font-medium text-slate-500 dark:text-outline tabular-nums shrink-0">
                           <span className="inline-flex items-center gap-1">
                             <Users className="w-3 h-3" />
                             {enrolled}
@@ -919,6 +992,21 @@ export function CoursesView({
                   />
                 </div>
                 <div>
+                  <label htmlFor="course-is-for-input" className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                    Course is For <span className="font-normal text-slate-500 dark:text-outline">(displayed in CAPITAL on course card)</span>
+                  </label>
+                  <input
+                    id="course-is-for-input"
+                    maxLength={80}
+                    value={courseForm.courseIsFor}
+                    onChange={(e) =>
+                      setCourseForm({ ...courseForm, courseIsFor: e.target.value.toUpperCase() })
+                    }
+                    placeholder="e.g., OSSC CGL / RI / AMIN / SSC"
+                    className={`${THEME_INPUT_CLS} h-10 uppercase tracking-wide font-semibold`}
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
                     Course Description (Rich HTML supported)
                   </label>
@@ -927,6 +1015,97 @@ export function CoursesView({
                     onChange={(next) => setCourseForm((f) => ({ ...f, description: next }))}
                   />
                 </div>
+              </section>
+
+              {/* Course FAQs Section */}
+              <section className="p-5 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                      Frequently Asked Questions (FAQs)
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-outline mt-0.5">
+                      Add helpful Q&amp;As shown in an accordion on the student course details page.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCourseForm((f) => ({
+                        ...f,
+                        faqs: [
+                          ...f.faqs,
+                          { id: `faq_${Date.now()}_${f.faqs.length + 1}`, question: '', answer: '' },
+                        ],
+                      }))
+                    }
+                    className="h-8 px-3 rounded-[9px] bg-[var(--brand-soft)] text-[var(--brand-text)] hover:bg-[var(--brand-primary)] hover:text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add FAQ</span>
+                  </button>
+                </div>
+
+                {courseForm.faqs.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-outline py-3 text-center rounded-[12px] border border-dashed border-slate-200 dark:border-outline-variant">
+                    No FAQs added yet. Click &ldquo;Add FAQ&rdquo; to include common questions.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {courseForm.faqs.map((faq, idx) => (
+                      <div
+                        key={faq.id}
+                        className="p-3.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-outline tabular-nums">
+                            FAQ #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove FAQ ${idx + 1}`}
+                            onClick={() =>
+                              setCourseForm((f) => ({
+                                ...f,
+                                faqs: f.faqs.filter((item) => item.id !== faq.id),
+                              }))
+                            }
+                            className="h-7 w-7 rounded-[8px] border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          value={faq.question}
+                          onChange={(e) =>
+                            setCourseForm((f) => ({
+                              ...f,
+                              faqs: f.faqs.map((item) =>
+                                item.id === faq.id ? { ...item, question: e.target.value } : item,
+                              ),
+                            }))
+                          }
+                          placeholder="Question (e.g., How long will I have access?)"
+                          className={`${THEME_INPUT_CLS} h-9 text-xs`}
+                        />
+                        <textarea
+                          rows={2}
+                          value={faq.answer}
+                          onChange={(e) =>
+                            setCourseForm((f) => ({
+                              ...f,
+                              faqs: f.faqs.map((item) =>
+                                item.id === faq.id ? { ...item, answer: e.target.value } : item,
+                              ),
+                            }))
+                          }
+                          placeholder="Answer..."
+                          className={`${THEME_INPUT_CLS} py-2 text-xs`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
 
               {/* Promotional Offer Banner */}
@@ -1174,7 +1353,7 @@ export function CoursesView({
                       max={1825}
                       value={courseForm.validityDays}
                       onChange={(e) => setCourseForm({ ...courseForm, validityDays: Number(e.target.value) })}
-                      className={`${THEME_INPUT_CLS} h-10 tabular-nums font-mono`}
+                      className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                     />
                   </div>
                 </div>
@@ -1192,6 +1371,117 @@ export function CoursesView({
                     ]}
                     ariaLabel="Course status"
                   />
+                </div>
+              </section>
+
+              {/* Category, Subcategory & Assigned Teacher Card */}
+              <section className="p-5 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                  Category &amp; Faculty Assignment
+                </h2>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                    Main Category
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    {(() => {
+                      const selCat = (data.categories || []).find((c) => c.id === courseForm.categoryId);
+                      return selCat ? (
+                        <div
+                          className="w-11 h-11 rounded-[10px] border border-black/10 p-1 flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: selCat.bgColor || '#E0F2FE' }}
+                        >
+                          {selCat.iconUrl ? (
+                            <img src={selCat.iconUrl} alt={selCat.name} className="w-full h-full object-contain" />
+                          ) : (
+                            <FolderOpen className="w-5 h-5 text-slate-600" />
+                          )}
+                        </div>
+                      ) : null;
+                    })()}
+                    <div className="flex-1 min-w-0">
+                      <CustomSelect
+                        value={courseForm.categoryId}
+                        onChange={(val) =>
+                          setCourseForm((f) => ({
+                            ...f,
+                            categoryId: val,
+                            subcategoryId: '',
+                          }))
+                        }
+                        options={[
+                          { value: '', label: 'None / Uncategorized' },
+                          ...(data.categories || [])
+                            .filter((c) => c.isActive || c.id === courseForm.categoryId)
+                            .map((c) => ({ value: c.id, label: c.name })),
+                        ]}
+                        ariaLabel="Main category"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                    Subcategory
+                  </label>
+                  <CustomSelect
+                    value={courseForm.subcategoryId}
+                    onChange={(val) => setCourseForm((f) => ({ ...f, subcategoryId: val }))}
+                    options={
+                      !courseForm.categoryId
+                        ? [{ value: '', label: 'Select a main category first' }]
+                        : [
+                            { value: '', label: 'None' },
+                            ...(data.subcategories || [])
+                              .filter(
+                                (sc) =>
+                                  sc.categoryId === courseForm.categoryId &&
+                                  (sc.isActive || sc.id === courseForm.subcategoryId),
+                              )
+                              .map((sc) => ({ value: sc.id, label: sc.name })),
+                          ]
+                    }
+                    ariaLabel="Subcategory"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
+                    Assigned Teacher
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    {(() => {
+                      const selTch = (data.teachers || []).find((t) => t.id === courseForm.assignedTeacherId);
+                      return selTch ? (
+                        <div className="w-10 h-10 rounded-[10px] overflow-hidden border border-slate-200 dark:border-outline-variant bg-slate-100 dark:bg-surface-high shrink-0 flex items-center justify-center">
+                          {selTch.avatarUrl ? (
+                            <img src={selTch.avatarUrl} alt={selTch.fullName} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="text-xs font-bold text-slate-500">
+                              {selTch.fullName.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                      ) : null;
+                    })()}
+                    <div className="flex-1 min-w-0">
+                      <CustomSelect
+                        value={courseForm.assignedTeacherId}
+                        onChange={(val) => setCourseForm((f) => ({ ...f, assignedTeacherId: val }))}
+                        options={[
+                          { value: '', label: 'Unassigned (Admin only)' },
+                          ...(data.teachers || [])
+                            .filter((t) => t.isActive || t.id === courseForm.assignedTeacherId)
+                            .map((t) => ({
+                              value: t.id,
+                              label: t.isActive ? `${t.fullName} (${t.email})` : `${t.fullName} (Inactive)`,
+                            })),
+                        ]}
+                        ariaLabel="Assigned teacher"
+                      />
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -1229,7 +1519,7 @@ export function CoursesView({
                             value={courseForm.originalPriceInr}
                             onChange={(e) => setCourseForm({ ...courseForm, originalPriceInr: e.target.value })}
                             placeholder="e.g., 4599"
-                            className={`${THEME_INPUT_CLS} h-9 font-mono tabular-nums`}
+                            className={`${THEME_INPUT_CLS} h-9 tabular-nums`}
                           />
                         </div>
                         <div>
@@ -1244,7 +1534,7 @@ export function CoursesView({
                             value={courseForm.priceInr}
                             onChange={(e) => setCourseForm({ ...courseForm, priceInr: Number(e.target.value) })}
                             placeholder="e.g., 2999"
-                            className={`${THEME_INPUT_CLS} h-9 font-mono tabular-nums`}
+                            className={`${THEME_INPUT_CLS} h-9 tabular-nums`}
                           />
                         </div>
                       </div>
@@ -1311,7 +1601,7 @@ export function CoursesView({
             <button
               type="button"
               onClick={() => {
-                setSubjectForm({ id: '', name: '', icon: 'BookOpen' });
+                setSubjectForm({ id: '', name: '', icon: DEFAULT_SUBJECT_ICON_PATH, iconBgColor: UNIFORM_SUBJECT_ICON_BG });
                 setSubjectModalMode('create');
               }}
               className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
@@ -1337,14 +1627,12 @@ export function CoursesView({
                     }}
                     className="flex items-center gap-3 text-left flex-1 min-w-0 cursor-pointer"
                   >
-                    <div className="w-11 h-11 rounded-[12px] bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                      <SubjectIcon name={s.icon} className="w-5 h-5" />
-                    </div>
+                    <SubjectIconTile icon={s.icon} bgColor={s.iconBgColor} size="md" alt={s.name} />
                     <div className="min-w-0">
                       <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface line-clamp-2">
                         {s.name}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums mt-0.5">
+                      <p className="text-xs text-slate-500 dark:text-outline tabular-nums mt-0.5">
                         {chCount} {chCount === 1 ? 'chapter' : 'chapters'}
                       </p>
                     </div>
@@ -1355,7 +1643,12 @@ export function CoursesView({
                       aria-label={`Edit subject ${s.name}`}
                       title={`Edit ${s.name}`}
                       onClick={() => {
-                        setSubjectForm({ id: s.id, name: s.name, icon: s.icon || 'BookOpen' });
+                        setSubjectForm({
+                          id: s.id,
+                          name: s.name,
+                          icon: s.icon || DEFAULT_SUBJECT_ICON_PATH,
+                          iconBgColor: UNIFORM_SUBJECT_ICON_BG,
+                        });
                         setSubjectModalMode('edit');
                       }}
                       className="h-8 w-8 rounded-[9px] border border-slate-200 dark:border-outline-variant text-slate-600 dark:text-on-surface-variant hover:text-[var(--brand-text)] hover:bg-slate-50 dark:hover:bg-surface-high inline-flex items-center justify-center transition-colors cursor-pointer"
@@ -1397,7 +1690,7 @@ export function CoursesView({
                       onClick={() => setSelectedChapterId(ch.id)}
                       className="flex items-center gap-3 text-left flex-1 min-w-0 cursor-pointer"
                     >
-                      <span className="w-9 h-9 rounded-[10px] bg-slate-100 dark:bg-surface-high font-mono text-sm font-bold flex items-center justify-center shrink-0 tabular-nums text-slate-900 dark:text-on-surface">
+                      <span className="w-9 h-9 rounded-[10px] bg-slate-100 dark:bg-surface-high font-display text-sm font-bold flex items-center justify-center shrink-0 tabular-nums text-slate-900 dark:text-on-surface">
                         {ch.sortOrder}
                       </span>
                       <div className="min-w-0">
@@ -1456,7 +1749,7 @@ export function CoursesView({
                   <article key={m.id} className="p-5 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-outline capitalize tabular-nums">
+                        <p className="text-[11px] text-slate-500 dark:text-outline capitalize tabular-nums">
                           {m.status} · +{m.marksPerCorrect} / -{m.negativeMarking} · {m.durationMinutes || 30} min
                         </p>
                         <h3 className="font-display text-base font-bold mt-0.5 text-slate-900 dark:text-on-surface">{m.title}</h3>
@@ -1483,7 +1776,7 @@ export function CoursesView({
                       </div>
                     </div>
                     {m.description && <p className="text-xs text-slate-500 dark:text-outline">{m.description}</p>}
-                    <p className="text-xs text-slate-600 dark:text-on-surface-variant font-mono tabular-nums">
+                    <p className="text-xs text-slate-600 dark:text-on-surface-variant tabular-nums">
                       {qCount} {qCount === 1 ? 'question' : 'questions'} · {m.durationMinutes || 30} min · 1st attempt official
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1584,7 +1877,7 @@ export function CoursesView({
                   step="0.25"
                   value={setForm.marksPerCorrect}
                   onChange={(e) => setSetForm({ ...setForm, marksPerCorrect: Number(e.target.value) })}
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
 
@@ -1597,7 +1890,7 @@ export function CoursesView({
                   step="0.01"
                   value={setForm.negativeMarking}
                   onChange={(e) => setSetForm({ ...setForm, negativeMarking: Number(e.target.value) })}
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
 
@@ -1611,7 +1904,7 @@ export function CoursesView({
                   max={360}
                   value={setForm.durationMinutes}
                   onChange={(e) => setSetForm({ ...setForm, durationMinutes: Number(e.target.value) })}
-                  className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                  className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                 />
               </div>
 
@@ -1688,7 +1981,7 @@ export function CoursesView({
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-outline">
-                    Placeholders: <code className="font-mono">{'{studentName}'}</code>, <code className="font-mono">{'{courseName}'}</code>, <code className="font-mono">{'{chapterName}'}</code>, <code className="font-mono">{'{setTitle}'}</code>, <code className="font-mono">{'{questionCount}'}</code>, <code className="font-mono">{'{durationMinutes}'}</code>.
+                    Placeholders: <code>{'{studentName}'}</code>, <code>{'{courseName}'}</code>, <code>{'{chapterName}'}</code>, <code>{'{setTitle}'}</code>, <code>{'{questionCount}'}</code>, <code>{'{durationMinutes}'}</code>.
                   </p>
                 </div>
               )}
@@ -1784,28 +2077,12 @@ export function CoursesView({
                   className={`${THEME_INPUT_CLS} h-10`}
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-2">
-                  Choose Subject Icon
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {SUBJECT_ICONS.map((ic) => (
-                    <button
-                      key={ic.name}
-                      type="button"
-                      onClick={() => setSubjectForm({ ...subjectForm, icon: ic.name })}
-                      className={`p-2.5 rounded-[10px] border flex flex-col items-center gap-1 text-[10px] transition-colors cursor-pointer ${
-                        subjectForm.icon === ic.name
-                          ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold'
-                          : 'border-slate-200 dark:border-outline-variant bg-slate-50/50 dark:bg-surface-low text-slate-600 dark:text-on-surface-variant hover:border-[var(--brand-border)] hover:bg-slate-100 dark:hover:bg-surface-high'
-                      }`}
-                    >
-                      <SubjectIcon name={ic.name} className="w-4 h-4" />
-                      <span className="truncate max-w-full">{ic.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <SubjectIconPicker
+                value={subjectForm.icon}
+                onChange={(iconPath, bgLight) =>
+                  setSubjectForm((f) => ({ ...f, icon: iconPath, iconBgColor: bgLight }))
+                }
+              />
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-100 dark:border-outline-variant bg-slate-50/60 dark:bg-surface-low flex justify-end gap-2">
@@ -1872,7 +2149,7 @@ export function CoursesView({
                     required
                     value={chapterForm.sortOrder}
                     onChange={(e) => setChapterForm({ ...chapterForm, sortOrder: Number(e.target.value) })}
-                    className={`${THEME_INPUT_CLS} h-10 font-mono tabular-nums`}
+                    className={`${THEME_INPUT_CLS} h-10 tabular-nums`}
                   />
                 </div>
                 <div className="col-span-3">
@@ -1977,7 +2254,7 @@ export function CoursesView({
                   className="w-full p-3 text-xs rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest text-slate-900 dark:text-on-surface focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
                 />
                 <p className="text-[11px] text-slate-500 dark:text-outline mt-1.5">
-                  Placeholders: <code className="font-mono">{'{studentName}'}</code>, <code className="font-mono">{'{courseName}'}</code>, <code className="font-mono">{'{chapterName}'}</code>, <code className="font-mono">{'{setTitle}'}</code>, <code className="font-mono">{'{questionCount}'}</code>, <code className="font-mono">{'{durationMinutes}'}</code>, <code className="font-mono">{'{marksPerCorrect}'}</code>, <code className="font-mono">{'{negativeMarking}'}</code>.
+                  Placeholders: <code>{'{studentName}'}</code>, <code>{'{courseName}'}</code>, <code>{'{chapterName}'}</code>, <code>{'{setTitle}'}</code>, <code>{'{questionCount}'}</code>, <code>{'{durationMinutes}'}</code>, <code>{'{marksPerCorrect}'}</code>, <code>{'{negativeMarking}'}</code>.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-on-surface-variant cursor-pointer">

@@ -5,6 +5,7 @@ import type {
   AdminAccount,
   AdminAuditLog,
   Announcement,
+  Category,
   Chapter,
   CommunityMembership,
   Coupon,
@@ -14,6 +15,7 @@ import type {
   ExamSession,
   LiveExamination,
   LiveExamSession,
+  LiveQuizGlobalLock,
   McqSet,
   NotificationRecord,
   PaymentOrder,
@@ -22,8 +24,11 @@ import type {
   Question,
   ScheduledGroupMessage,
   Student,
+  StudyMaterial,
+  Subcategory,
   Subject,
   SupportTicket,
+  TeacherAccount,
   TelegramCommunity,
   TelegramInviteLink,
   TelegramQuizAnswer,
@@ -69,6 +74,11 @@ export interface PlatformDatabase {
   notifications: NotificationRecord[];
   auditLogs: AdminAuditLog[];
   settings: PlatformSettings;
+  categories: Category[];
+  subcategories: Subcategory[];
+  teachers: TeacherAccount[];
+  studyMaterials: StudyMaterial[];
+  liveQuizGlobalLock: LiveQuizGlobalLock;
 }
 
 export type StorageMode = 'supabase' | 'local_empty' | 'supabase_error';
@@ -164,6 +174,11 @@ export function buildEmptyDatabase(): PlatformDatabase {
     notifications: [],
     auditLogs: [],
     settings: buildDefaultSettings(),
+    categories: [],
+    subcategories: [],
+    teachers: [],
+    studyMaterials: [],
+    liveQuizGlobalLock: { isLocked: false },
   };
 }
 
@@ -218,6 +233,13 @@ class PlatformStore {
         parsed.bankStatements = parsed.bankStatements || [];
         parsed.bankTransactions = parsed.bankTransactions || [];
         parsed.scheduledGroupMessages = parsed.scheduledGroupMessages || [];
+        parsed.categories = Array.isArray(parsed.categories) ? parsed.categories : [];
+        parsed.subcategories = Array.isArray(parsed.subcategories) ? parsed.subcategories : [];
+        parsed.teachers = Array.isArray(parsed.teachers) ? parsed.teachers : [];
+        parsed.studyMaterials = Array.isArray(parsed.studyMaterials) ? parsed.studyMaterials : [];
+        parsed.liveQuizGlobalLock = parsed.liveQuizGlobalLock && typeof parsed.liveQuizGlobalLock === 'object'
+          ? parsed.liveQuizGlobalLock
+          : { isLocked: false };
         return parsed;
       }
     } catch (err) {
@@ -376,6 +398,10 @@ class PlatformStore {
       notifications: db.notifications.length,
       admin_audit_logs: db.auditLogs.length,
       platform_settings: 1,
+      categories: (db.categories || []).length,
+      subcategories: (db.subcategories || []).length,
+      teachers: (db.teachers || []).length,
+      study_materials: (db.studyMaterials || []).length,
     };
     const { counts: remoteCounts, errors: readErrors } =
       this.mode === 'supabase' ? await fetchSupabaseTableCounts() : { counts: {}, errors: {} };

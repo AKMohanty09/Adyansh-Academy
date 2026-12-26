@@ -566,7 +566,7 @@ CREATE TABLE IF NOT EXISTS announcements (
   image_url TEXT,
   target_type TEXT NOT NULL CHECK (target_type IN ('bot_broadcast', 'course_group')),
   recipient_scope TEXT NOT NULL DEFAULT 'course_students' CHECK (recipient_scope IN (
-    'course_students', 'single_student', 'not_enrolled_students', 'enrolled_any_students', 'all_students'
+    'course_group', 'course_students', 'single_student', 'not_enrolled_students', 'enrolled_any_students', 'all_students'
   )),
   course_id UUID REFERENCES courses(id) ON DELETE SET NULL,
   target_student_id UUID REFERENCES students(id) ON DELETE SET NULL,
@@ -894,6 +894,297 @@ CREATE INDEX IF NOT EXISTS idx_media_assets_sha256
 
 ALTER TABLE media_assets ENABLE ROW LEVEL SECURITY;
 GRANT ALL PRIVILEGES ON TABLE media_assets TO service_role;
+
+-- ============================================================
+-- CATEGORY MANAGEMENT, TEACHER MANAGEMENT, TEACHER DASHBOARD,
+-- GLOBAL LIVE MCQ LOCK & INTERNAL REALTIME MESSAGING MIGRATION
+-- Safe, incremental, idempotent. Preserves all existing data.
+-- ============================================================
+
+-- 1. Main Categories & Subcategories
+CREATE TABLE IF NOT EXISTS categories (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  icon_url TEXT NOT NULL DEFAULT '',
+  bg_color TEXT NOT NULL DEFAULT '#E0F2FE',
+  bg_color_dark TEXT NOT NULL DEFAULT '#1E3A5F',
+  sort_order INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_categories_active_order ON categories (is_active, sort_order, created_at);
+
+CREATE TABLE IF NOT EXISTS subcategories (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  category_id UUID NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_subcategories_category ON subcategories (category_id, sort_order);
+
+-- 2. Teachers (custom auth compatible with Argon2id hashes, never plaintext passwords)
+CREATE TABLE IF NOT EXISTS teachers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  mobile TEXT NOT NULL DEFAULT '',
+  experience TEXT NOT NULL DEFAULT '',
+  short_description TEXT NOT NULL DEFAULT '',
+  date_of_birth TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'teacher' CHECK (role = 'teacher'),
+  must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_teachers_email ON teachers (email);
+CREATE INDEX IF NOT EXISTS idx_teachers_active ON teachers (is_active);
+
+-- 3. Extend existing courses, subjects, chapters, and announcements safely
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS category_id UUID REFERENCES categories(id) ON DELETE SET NULL;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS subcategory_id UUID REFERENCES subcategories(id) ON DELETE SET NULL;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS assigned_teacher_id UUID REFERENCES teachers(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_courses_category ON courses (category_id);
+CREATE INDEX IF NOT EXISTS idx_courses_subcategory ON courses (subcategory_id);
+CREATE INDEX IF NOT EXISTS idx_courses_teacher ON courses (assigned_teacher_id);
+
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS icon_bg_color TEXT;
+ALTER TABLE chapters ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS created_by_role TEXT DEFAULT 'admin';
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS created_by_id TEXT;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS created_by_name TEXT;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachment_url TEXT;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+
+-- 4. Access-controlled private attachments (chat images/PDFs & chapter study materials)
+CREATE TABLE IF NOT EXISTS private_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scope TEXT NOT NULL CHECK (scope IN ('chat', 'study_material', 'announcement')),
+  owner_key TEXT NOT NULL,
+  course_id UUID REFERENCES courses(id) ON DELETE CASCADE,
+  conversation_id UUID,
+  mime_type TEXT NOT NULL,
+  original_filename TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+  data_base64 TEXT NOT NULL,
+  sha256 TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_private_attachments_conv ON private_attachments (conversation_id) WHERE conversation_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_private_attachments_course ON private_attachments (course_id) WHERE course_id IS NOT NULL;
+
+-- 5. Chapter Study Materials
+CREATE TABLE IF NOT EXISTS study_materials (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  subject_id UUID NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  chapter_id UUID NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  material_type TEXT NOT NULL CHECK (material_type IN ('pdf', 'note', 'link', 'image')),
+  attachment_id UUID REFERENCES private_attachments(id) ON DELETE SET NULL,
+  external_url TEXT,
+  original_filename TEXT,
+  mime_type TEXT,
+  size_bytes INTEGER,
+  uploaded_by_role TEXT NOT NULL CHECK (uploaded_by_role IN ('admin', 'teacher')),
+  uploaded_by_id TEXT NOT NULL,
+  uploaded_by_name TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_study_materials_chapter ON study_materials (chapter_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_study_materials_course ON study_materials (course_id);
+
+-- 6. Global Single Active Live MCQ Lock (atomic concurrency enforcement across Admin & Teachers)
+CREATE TABLE IF NOT EXISTS live_quiz_global_lock (
+  id TEXT PRIMARY KEY CHECK (id = 'global'),
+  is_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  active_exam_id TEXT,
+  active_exam_title TEXT,
+  active_session_id TEXT,
+  course_id TEXT,
+  course_name TEXT,
+  owner_role TEXT CHECK (owner_role IS NULL OR owner_role IN ('admin', 'teacher')),
+  owner_id TEXT,
+  owner_name TEXT,
+  locked_at TIMESTAMPTZ,
+  heartbeat_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO live_quiz_global_lock (id, is_locked)
+VALUES ('global', FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION acquire_live_quiz_lock(
+  p_exam_id TEXT,
+  p_exam_title TEXT,
+  p_session_id TEXT,
+  p_course_id TEXT,
+  p_course_name TEXT,
+  p_owner_role TEXT,
+  p_owner_id TEXT,
+  p_owner_name TEXT
+) RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_updated INT := 0;
+BEGIN
+  UPDATE live_quiz_global_lock
+  SET is_locked = TRUE,
+      active_exam_id = p_exam_id,
+      active_exam_title = p_exam_title,
+      active_session_id = p_session_id,
+      course_id = p_course_id,
+      course_name = p_course_name,
+      owner_role = p_owner_role,
+      owner_id = p_owner_id,
+      owner_name = p_owner_name,
+      locked_at = NOW(),
+      heartbeat_at = NOW(),
+      updated_at = NOW()
+  WHERE id = 'global'
+    AND (is_locked = FALSE OR active_session_id = p_session_id);
+
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated > 0;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION release_live_quiz_lock(
+  p_session_id TEXT DEFAULT NULL,
+  p_force BOOLEAN DEFAULT FALSE
+) RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_updated INT := 0;
+BEGIN
+  UPDATE live_quiz_global_lock
+  SET is_locked = FALSE,
+      active_exam_id = NULL,
+      active_exam_title = NULL,
+      active_session_id = NULL,
+      course_id = NULL,
+      course_name = NULL,
+      owner_role = NULL,
+      owner_id = NULL,
+      owner_name = NULL,
+      locked_at = NULL,
+      heartbeat_at = NULL,
+      updated_at = NOW()
+  WHERE id = 'global'
+    AND (p_force = TRUE OR (p_session_id IS NOT NULL AND active_session_id = p_session_id));
+
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated > 0;
+END;
+$$;
+
+-- 7. Internal Real-Time Messaging (Admin <-> Teacher <-> Teacher)
+CREATE TABLE IF NOT EXISTS chat_conversations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  participant_a_key TEXT NOT NULL,
+  participant_b_key TEXT NOT NULL,
+  last_message_preview TEXT NOT NULL DEFAULT '',
+  last_message_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (participant_a_key, participant_b_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_a ON chat_conversations (participant_a_key, last_message_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_b ON chat_conversations (participant_b_key, last_message_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+  sender_key TEXT NOT NULL,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('admin', 'teacher')),
+  sender_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  attachment_id UUID REFERENCES private_attachments(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'delivered', 'read')),
+  delivered_at TIMESTAMPTZ,
+  read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created ON chat_messages (conversation_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_unread ON chat_messages (conversation_id, status) WHERE status <> 'read';
+
+-- 8. Extend media_assets checks for category icons, teacher avatars & sanitized SVGs
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_assets_category_check') THEN
+    ALTER TABLE media_assets DROP CONSTRAINT media_assets_category_check;
+  END IF;
+  ALTER TABLE media_assets
+    ADD CONSTRAINT media_assets_category_check
+    CHECK (category IN (
+      'course_thumbnail', 'group_photo', 'group_message', 'announcement',
+      'brand_logo', 'avatar', 'category_icon', 'teacher_avatar', 'chat_media', 'general'
+    ));
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_assets_mime_type_check') THEN
+    ALTER TABLE media_assets DROP CONSTRAINT media_assets_mime_type_check;
+  END IF;
+  ALTER TABLE media_assets
+    ADD CONSTRAINT media_assets_mime_type_check
+    CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'));
+END $$;
+
+-- 9. Enable Row Level Security (backend uses service_role with explicit app-level RBAC)
+ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE subcategories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE teachers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE study_materials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE live_quiz_global_lock ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
+
+GRANT ALL PRIVILEGES ON TABLE categories, subcategories, teachers, private_attachments, study_materials, live_quiz_global_lock, chat_conversations, chat_messages TO service_role;
+GRANT EXECUTE ON FUNCTION acquire_live_quiz_lock(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION release_live_quiz_lock(TEXT, BOOLEAN) TO service_role;
+
+-- 10. Popular Exams toggle, Course target/FAQs, and Teacher unique theme-aware colors
+ALTER TABLE categories
+  ADD COLUMN IF NOT EXISTS is_popular BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE courses
+  ADD COLUMN IF NOT EXISTS course_is_for TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE courses
+  ADD COLUMN IF NOT EXISTS faqs JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE teachers
+  ADD COLUMN IF NOT EXISTS bg_color TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE teachers
+  ADD COLUMN IF NOT EXISTS bg_color_dark TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_categories_is_popular
+  ON categories (is_popular, sort_order)
+  WHERE is_active = TRUE;
 
 -- Immediately refresh Supabase PostgREST API schema cache
 NOTIFY pgrst, 'reload schema';

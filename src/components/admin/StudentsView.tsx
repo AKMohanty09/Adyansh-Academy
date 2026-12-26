@@ -483,7 +483,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                       <h3 className="font-display text-[15px] font-bold text-slate-900 dark:text-on-surface truncate">
                         {st.name}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-on-surface-variant font-mono tabular-nums truncate mt-0.5">
+                      <p className="text-xs text-slate-500 dark:text-on-surface-variant tabular-nums truncate mt-0.5">
                         {st.telegramUsername ? `@${st.telegramUsername.replace(/^@/, '')} · ` : ''}
                         ID {st.telegramId}
                       </p>
@@ -510,20 +510,20 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                 <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-outline-variant/70 text-xs">
                   <div>
                     <p className="text-[11px] text-slate-500 dark:text-outline">Courses</p>
-                    <p className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
+                    <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
                       {activeCourses} active
                       {totalEnrolled > activeCourses ? ` / ${totalEnrolled}` : ''}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-slate-500 dark:text-outline">CBT / Live</p>
-                    <p className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
+                    <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
                       {cbtCount} CBT · {liveCount} Live
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-slate-500 dark:text-outline">Groups</p>
-                    <p className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
+                    <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums mt-0.5">
                       {groupsCount} joined
                     </p>
                   </div>
@@ -584,7 +584,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
       {/* Bottom Pagination Bar (10 cards per page) */}
       {paginated.filteredCount > 0 && (
         <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-200/80 dark:border-outline-variant">
-          <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
             Showing {paginated.startIndex}–{paginated.endIndex} of {paginated.filteredCount} student
             {paginated.filteredCount === 1 ? '' : 's'}
           </p>
@@ -623,7 +623,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                         type="button"
                         onClick={() => setPage(num)}
                         aria-current={isCurrent ? 'page' : undefined}
-                        className={`h-9 min-w-9 px-2.5 rounded-[10px] text-xs font-mono font-semibold tabular-nums transition-colors cursor-pointer ${
+                        className={`h-9 min-w-9 px-2.5 rounded-[10px] text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                           isCurrent
                             ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)]'
                             : 'border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container text-slate-700 dark:text-on-surface-variant hover:bg-slate-50 dark:hover:bg-surface-high'
@@ -696,7 +696,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                         · {selected.student.status}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-on-surface-variant font-mono tabular-nums truncate">
+                    <p className="text-xs text-slate-500 dark:text-on-surface-variant tabular-nums truncate">
                       {selected.student.telegramUsername
                         ? `@${selected.student.telegramUsername.replace(/^@/, '')} · `
                         : ''}
@@ -726,7 +726,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
                 {/* Account Metadata + Primary Controls (Block/Unblock & Delete) */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-slate-200 dark:border-outline-variant">
-                  <div className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums space-y-0.5">
+                  <div className="text-xs text-slate-500 dark:text-outline tabular-nums space-y-0.5">
                     <p>
                       Joined:{' '}
                       {new Date(selected.student.registeredAt).toLocaleDateString('en-IN', {
@@ -822,9 +822,9 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                   />
                                 </div>
 
-                                <p className="text-xs text-slate-500 dark:text-outline mt-1 font-mono tabular-nums">
+                                <p className="text-xs text-slate-500 dark:text-outline mt-1 tabular-nums">
                                   <span
-                                    className={`font-sans font-semibold capitalize ${
+                                    className={`font-semibold capitalize ${
                                       cp.isActive
                                         ? 'text-emerald-700 dark:text-success'
                                         : 'text-slate-500 dark:text-outline'
@@ -846,7 +846,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                   })}
                                 </p>
 
-                                <p className="text-xs text-slate-600 dark:text-on-surface-variant mt-1.5 font-mono tabular-nums">
+                                <p className="text-xs text-slate-600 dark:text-on-surface-variant mt-1.5 tabular-nums">
                                   {cp.group ? `${cp.group.groupName} (${cp.group.status})` : 'No group'} ·{' '}
                                   {cp.cbtAttempts.length} CBT · {cp.liveExams.length} Live
                                 </p>
@@ -902,7 +902,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                     <Layers className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
                                     <div className="min-w-0">
                                       <p className="text-[11px] text-slate-500 dark:text-outline">CBT Exams Given</p>
-                                      <p className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums">
+                                      <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
                                         {cp.cbtAttempts.length} attempt{cp.cbtAttempts.length === 1 ? '' : 's'}
                                       </p>
                                     </div>
@@ -912,7 +912,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                     <Radio className="w-3.5 h-3.5 text-sky-500 mt-0.5 shrink-0" />
                                     <div className="min-w-0">
                                       <p className="text-[11px] text-slate-500 dark:text-outline">Live Exams Given</p>
-                                      <p className="font-mono font-semibold text-slate-900 dark:text-on-surface tabular-nums">
+                                      <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
                                         {cp.liveExams.length} exam{cp.liveExams.length === 1 ? '' : 's'}
                                       </p>
                                     </div>
@@ -930,7 +930,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                         <span className="truncate text-slate-600 dark:text-on-surface-variant">
                                           CBT · {pa.setTitle}
                                         </span>
-                                        <span className="font-mono tabular-nums text-slate-900 dark:text-on-surface shrink-0">
+                                        <span className="font-medium tabular-nums text-slate-900 dark:text-on-surface shrink-0">
                                           {pa.result
                                             ? `${pa.result.finalScore}/${pa.result.maxMarks} (${pa.result.percentage}%)`
                                             : pa.status}
@@ -942,7 +942,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                                         <span className="truncate text-slate-600 dark:text-on-surface-variant">
                                           Live · {es.examTitle}
                                         </span>
-                                        <span className="font-mono tabular-nums text-slate-900 dark:text-on-surface shrink-0">
+                                        <span className="font-medium tabular-nums text-slate-900 dark:text-on-surface shrink-0">
                                           {es.result
                                             ? `${es.result.finalScore}/${es.result.maxMarks} (${es.result.percentage}%)`
                                             : es.state}
@@ -974,13 +974,13 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                             <p className="font-semibold text-slate-900 dark:text-on-surface truncate">
                               {p.courseName}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-outline truncate">
+                            <p className="text-[11px] tabular-nums text-slate-500 dark:text-outline truncate">
                               {p.orderCode} {p.utrReference ? `· Ref ${p.utrReference}` : ''} ·{' '}
                               {new Date(p.createdAt).toLocaleDateString('en-IN')}
                             </p>
                           </div>
                           <div className="text-right shrink-0">
-                            <p className="font-mono font-semibold tabular-nums text-slate-900 dark:text-on-surface">
+                            <p className="font-semibold tabular-nums text-slate-900 dark:text-on-surface">
                               ₹{p.expectedAmount.toLocaleString('en-IN')}
                             </p>
                             <p
@@ -1053,7 +1053,7 @@ export function StudentsView({ refreshSignal = 0 }: { refreshSignal?: number }) 
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-on-surface-variant mt-1 leading-relaxed">
                   You are about to permanently delete <strong>{deleteTarget.name}</strong> (ID{' '}
-                  <span className="font-mono">{deleteTarget.telegramId}</span>). All course
+                  <span className="font-semibold tabular-nums">{deleteTarget.telegramId}</span>). All course
                   enrollments, CBT &amp; live exam attempts, payments, and active Telegram group
                   memberships will be removed.
                 </p>

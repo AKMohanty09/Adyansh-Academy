@@ -1,7 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { store, uid } from '../store.ts';
-import { hashPassword, verifyPassword, verifyToken } from '../security.ts';
+import {
+  generateSecureTempPassword,
+  generateUniqueTeacherEmail,
+  hashPassword,
+  verifyPassword,
+  verifyToken,
+} from '../security.ts';
+import { getGlobalLiveLock } from '../liveQuizLock.ts';
+import { sanitizeTeacherPublic } from '../teacherAuth.ts';
+import { pickUniqueTeacherPalette } from '../../src/utils/teacherColors.ts';
+import { normalizeCourseIsFor, sanitizeCourseFaqs } from '../../src/utils/courseExtras.ts';
 import { extractAdminTokenFromRequest, verifyCookieMutationOrigin } from '../authCookies.ts';
 import { hasPermission, inferAdminPermission } from '../rbac.ts';
 import { appCache } from '../cache.ts';
@@ -696,6 +706,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       questions: db.questions,
       enrollments: db.enrollments,
       communities: db.communities,
+      categories: db.categories || [],
+      subcategories: db.subcategories || [],
+      teachers: (db.teachers || []).map((t) => sanitizeTeacherPublic(t, true)),
       mcqPublishMessageTemplate: db.settings.mcqPublishMessageTemplate || DEFAULT_MCQ_PUBLISH_TEMPLATE,
     });
   });
@@ -727,6 +740,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
           'announcement',
           'brand_logo',
           'avatar',
+          'category_icon',
+          'teacher_avatar',
           'general',
         ])
         .optional()
@@ -797,6 +812,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       validityDays: z.number().int().min(1).max(1825).default(180),
       startDate: z.string().max(40).optional(),
       status: z.enum(['draft', 'published', 'archived']).default('published'),
+      categoryId: z.string().max(80).nullable().optional(),
+      subcategoryId: z.string().max(80).nullable().optional(),
+      assignedTeacherId: z.string().max(80).nullable().optional(),
+      courseIsFor: z.string().max(100).nullable().optional(),
+      faqs: z.array(z.object({
+        id: z.string().max(64).optional(),
+        question: z.string().max(280),
+        answer: z.string().max(2000),
+      })).max(30).optional(),
       groupSetup: z.object({
         enabled: z.boolean().default(false),
         groupName: z.string().max(128).optional(),
@@ -856,6 +880,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       startDate: parsed.data.startDate?.trim() || undefined,
       status: parsed.data.status,
       sortOrder: db.courses.length + 1,
+      categoryId: parsed.data.categoryId || undefined,
+      subcategoryId: parsed.data.subcategoryId || undefined,
+      assignedTeacherId: parsed.data.assignedTeacherId || undefined,
+      courseIsFor: normalizeCourseIsFor(parsed.data.courseIsFor) || undefined,
+      faqs: sanitizeCourseFaqs(parsed.data.faqs),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -926,6 +955,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       startDate: z.string().max(40).optional(),
       status: z.enum(['draft', 'published', 'archived']).optional(),
       sortOrder: z.number().int().optional(),
+      categoryId: z.string().max(80).nullable().optional(),
+      subcategoryId: z.string().max(80).nullable().optional(),
+      assignedTeacherId: z.string().max(80).nullable().optional(),
+      courseIsFor: z.string().max(100).nullable().optional(),
+      faqs: z.array(z.object({
+        id: z.string().max(64).optional(),
+        question: z.string().max(280),
+        answer: z.string().max(2000),
+      })).max(30).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -956,6 +994,11 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     Object.assign(course, rest, { updatedAt: new Date().toISOString() });
     if (rawDesc !== undefined) course.description = sanitizeCourseHtml(rawDesc);
     if (parsed.data.startDate !== undefined) course.startDate = parsed.data.startDate.trim() || undefined;
+    if (parsed.data.categoryId !== undefined) course.categoryId = parsed.data.categoryId || undefined;
+    if (parsed.data.subcategoryId !== undefined) course.subcategoryId = parsed.data.subcategoryId || undefined;
+    if (parsed.data.assignedTeacherId !== undefined) course.assignedTeacherId = parsed.data.assignedTeacherId || undefined;
+    if (parsed.data.courseIsFor !== undefined) course.courseIsFor = normalizeCourseIsFor(parsed.data.courseIsFor) || undefined;
+    if (parsed.data.faqs !== undefined) course.faqs = sanitizeCourseFaqs(parsed.data.faqs);
     if (nextCourseThumb !== undefined) course.thumbnailUrl = nextCourseThumb;
     if (rawHeading !== undefined) course.offerBannerHeading = rawHeading?.trim() || undefined;
     if (rawSubheading !== undefined) course.offerBannerSubheading = rawSubheading?.trim() || undefined;
@@ -1054,7 +1097,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const parsed = z.object({
       courseId: z.string().min(1),
       name: z.string().min(1).max(120),
-      icon: z.string().min(1).max(40).default('BookOpen'),
+      icon: z.string().min(1).max(260).default('/assets/aistudio/ADYANSH_20261226_163349_0019_f4ccaa8f.png'),
+      iconBgColor: z.string().max(40).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Course and subject name required.' });
@@ -1066,6 +1110,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       courseId: parsed.data.courseId,
       name: parsed.data.name,
       icon: parsed.data.icon,
+      iconBgColor: parsed.data.iconBgColor || undefined,
       sortOrder: db.subjects.filter((s) => s.courseId === parsed.data.courseId).length + 1,
       createdAt: new Date().toISOString(),
     };
@@ -1089,7 +1134,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const parsed = z.object({
       name: z.string().min(1).max(120).optional(),
-      icon: z.string().min(1).max(40).optional(),
+      icon: z.string().min(1).max(260).optional(),
+      iconBgColor: z.string().max(40).nullable().optional(),
       sortOrder: z.number().int().min(1).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
@@ -2040,10 +2086,12 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       autoAdvance,
       startNewSession,
       actorName: actor(req),
+      actorRole: 'admin',
+      actorId: store.read().admin?.id || 'admin',
       broadcast,
     });
     if (!out.ok) {
-      res.status(400).json({ error: out.error || 'Unable to start live quiz.' });
+      res.status(out.status || 400).json({ error: out.error || 'Unable to start live quiz.' });
       return;
     }
     res.json({ ok: true, warning: out.warning, activeSession: out.activeSession, runner: out.runner });
@@ -2077,6 +2125,8 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       examId: req.params.id,
       openPeriodSeconds: openPeriod,
       actorName: actor(req),
+      actorRole: 'admin',
+      actorId: store.read().admin?.id || 'admin',
       broadcast,
     });
     if (!out.ok) {
@@ -3269,23 +3319,35 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         : 'all';
 
     const courseNameById = new Map(db.courses.map((c) => [c.id, c.name || 'Course']));
+    const groupByCourseId = new Map(
+      db.communities.filter((c) => c.isEnabled).map((c) => [c.courseId, c]),
+    );
     const studentsById = new Map(db.students.map((s) => [s.id, s]));
 
     const enrich = (a: Announcement) => {
       const courseName = a.courseId ? courseNameById.get(a.courseId) : undefined;
+      const groupName = a.courseId ? groupByCourseId.get(a.courseId)?.groupName : undefined;
       const targetStudent = a.targetStudentId ? studentsById.get(a.targetStudentId) : undefined;
       const scope =
         a.recipientScope ||
-        (targetStudent ? 'single_student' : a.courseId ? 'course_students' : 'all_students');
+        (a.targetType === 'course_group'
+          ? 'course_group'
+          : targetStudent
+            ? 'single_student'
+            : a.courseId
+              ? 'course_students'
+              : 'all_students');
       const audienceLabel = describeAnnouncementAudience({
         recipientScope: scope,
         courseName,
+        groupName,
         studentName: targetStudent?.name,
       });
       return {
         ...a,
         recipientScope: scope,
         courseName: audienceLabel,
+        groupName,
         audienceLabel,
         targetStudentName: targetStudent?.name,
         sentCount: a.recipientCount,
@@ -3334,6 +3396,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       pagination,
       counts,
       announcements: items,
+      linkedGroups: db.communities
+        .filter((c) => c.isEnabled)
+        .map((c) => ({ courseId: c.courseId, groupName: c.groupName, botIsAdmin: c.botIsAdmin })),
     });
   });
 
@@ -3343,7 +3408,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       body: z.string().min(1).max(3000),
       imageUrl: z.string().max(600_000).optional(),
       recipientScope: z
-        .enum(['single_student', 'course_students', 'not_enrolled_students', 'enrolled_any_students', 'all_students'])
+        .enum(['course_group', 'single_student', 'course_students', 'not_enrolled_students', 'enrolled_any_students', 'all_students'])
         .optional(),
       deliveryMode: z.enum(['now', 'schedule']).default('now'),
       scheduledFor: z.string().optional(),
@@ -3377,7 +3442,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         return;
       }
     }
-    if (scope === 'course_students') {
+    if (scope === 'course_students' || scope === 'course_group') {
       if (!parsed.data.courseId || !db.courses.some((c) => c.id === parsed.data.courseId)) {
         res.status(400).json({ error: 'Please select a valid course.' });
         return;
@@ -3395,34 +3460,50 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       scheduledIso = new Date(dueMs).toISOString();
     }
 
+    const linkedGroup =
+      scope === 'course_group' && parsed.data.courseId
+        ? db.communities.find((c) => c.courseId === parsed.data.courseId && c.isEnabled)
+        : undefined;
+
+    if (scope === 'course_group' && !isSchedule && (!linkedGroup || !linkedGroup.telegramGroupId)) {
+      res.status(400).json({
+        error: 'No enabled Telegram group is linked to this course. Link a group first or send to enrolled students instead.',
+      });
+      return;
+    }
+
     const resolved = resolveAnnouncementRecipients({
       students: db.students,
       enrollments: db.enrollments,
       recipientScope: scope,
-      courseId: scope === 'course_students' ? parsed.data.courseId : undefined,
+      courseId: scope === 'course_students' || scope === 'course_group' ? parsed.data.courseId : undefined,
       studentId: scope === 'single_student' ? parsed.data.studentId : undefined,
     });
 
-    if (!isSchedule && resolved.recipients.length === 0) {
+    if (scope !== 'course_group' && !isSchedule && resolved.recipients.length === 0) {
       res.status(400).json({
         error: resolved.reasonIfEmpty || 'No matching active students found to send this announcement.',
       });
       return;
     }
 
+    const estimatedCount = scope === 'course_group' ? (linkedGroup ? 1 : 0) : resolved.recipients.length;
+
     const ann: Announcement = {
       id: uid('ann'),
       title: parsed.data.title.trim(),
       body: parsed.data.body.trim(),
       imageUrl: persistedAnnImg.url || undefined,
-      targetType: 'bot_broadcast',
+      targetType: scope === 'course_group' ? 'course_group' : 'bot_broadcast',
       recipientScope: scope,
-      courseId: scope === 'course_students' ? parsed.data.courseId : undefined,
+      courseId: scope === 'course_students' || scope === 'course_group' ? parsed.data.courseId : undefined,
       targetStudentId: scope === 'single_student' ? parsed.data.studentId : undefined,
       status: isSchedule ? 'scheduled' : 'sent',
       scheduledFor: scheduledIso,
       recipientCount: 0,
-      attemptedCount: resolved.recipients.length,
+      attemptedCount: estimatedCount,
+      createdByRole: 'admin',
+      createdByName: actor(req),
       createdAt: new Date().toISOString(),
     };
 
@@ -3431,6 +3512,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const audienceLabel = describeAnnouncementAudience({
       recipientScope: scope,
       courseName,
+      groupName: linkedGroup?.groupName,
       studentName,
     });
 
@@ -3438,7 +3520,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       db.announcements.unshift(ann);
       store.addAudit(
         actor(req),
-        'Bot Announcement Scheduled',
+        scope === 'course_group' ? 'Group Announcement Scheduled' : 'Bot Announcement Scheduled',
         'announcement',
         ann.id,
         `${ann.title} → ${audienceLabel} @ ${scheduledIso}`,
@@ -3450,7 +3532,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         return;
       }
       broadcast('announcement:created', ann);
-      res.status(201).json({ announcement: ann, scheduled: true, estimatedRecipients: resolved.recipients.length });
+      res.status(201).json({ announcement: ann, scheduled: true, estimatedRecipients: estimatedCount });
       return;
     }
 
@@ -3458,7 +3540,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     db.announcements.unshift(ann);
     store.addAudit(
       actor(req),
-      'Bot Notification Sent',
+      scope === 'course_group' ? 'Group Announcement Sent' : 'Bot Notification Sent',
       'announcement',
       ann.id,
       `${ann.title} → ${audienceLabel} (${delivery.sent}/${delivery.attempted} delivered)`,
@@ -3495,19 +3577,20 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const delivery = await dispatchAnnouncementToRecipients({ db, announcement: ann });
     const courseName = ann.courseId ? db.courses.find((c) => c.id === ann.courseId)?.name : undefined;
+    const groupName = ann.courseId ? db.communities.find((c) => c.courseId === ann.courseId && c.isEnabled)?.groupName : undefined;
     const studentName = ann.targetStudentId ? db.students.find((s) => s.id === ann.targetStudentId)?.name : undefined;
     store.addAudit(
       actor(req),
       'Scheduled Announcement Sent Now',
       'announcement',
       ann.id,
-      `${ann.title} → ${describeAnnouncementAudience({ recipientScope: ann.recipientScope, courseName, studentName })} (${delivery.sent}/${delivery.attempted} delivered)`,
+      `${ann.title} → ${describeAnnouncementAudience({ recipientScope: ann.recipientScope, courseName, groupName, studentName })} (${delivery.sent}/${delivery.attempted} delivered)`,
     );
     await store.saveNow();
     broadcast('announcement:updated', ann);
     broadcast('notification:updated', { announcementId: ann.id });
     if (delivery.attempted === 0) {
-      res.status(400).json({ error: ann.error || 'No matching active students found.', announcement: ann, delivery });
+      res.status(400).json({ error: ann.error || 'No matching active recipients found.', announcement: ann, delivery });
       return;
     }
     res.json({ ok: true, announcement: ann, delivery });
@@ -4276,6 +4359,451 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       res.status(500).json({ error: saved.error || 'Failed to save password change to Supabase.' });
       return;
     }
+    res.json({ ok: true });
+  });
+
+  // ============================================================
+  // GLOBAL LIVE MCQ LOCK MONITOR & EMERGENCY RECOVERY
+  // ============================================================
+  router.get('/live-quiz/lock', async (_req, res) => {
+    const lock = await getGlobalLiveLock();
+    res.json({ lock });
+  });
+
+  router.post('/live-quiz/lock/release', async (req, res) => {
+    const result = await liveQuizRunner.forceReleaseGlobalLock(actor(req), broadcast);
+    res.json(result);
+  });
+
+  // ============================================================
+  // CATEGORY & SUBCATEGORY MANAGEMENT (CRUD + safe delete guard)
+  // ============================================================
+  router.get('/categories', (_req, res) => {
+    const db = store.read();
+    const categories = (db.categories || []).slice().sort((a, b) => a.sortOrder - b.sortOrder);
+    const subcategories = (db.subcategories || []).slice().sort((a, b) => a.sortOrder - b.sortOrder);
+    const courseCountsByCategory: Record<string, number> = {};
+    const courseCountsBySubcategory: Record<string, number> = {};
+    for (const c of db.courses) {
+      if (c.categoryId) {
+        courseCountsByCategory[c.categoryId] = (courseCountsByCategory[c.categoryId] || 0) + 1;
+      }
+      if (c.subcategoryId) {
+        courseCountsBySubcategory[c.subcategoryId] = (courseCountsBySubcategory[c.subcategoryId] || 0) + 1;
+      }
+    }
+    res.json({
+      categories,
+      subcategories,
+      courseCountsByCategory,
+      courseCountsBySubcategory,
+    });
+  });
+
+  router.post('/categories', async (req, res) => {
+    const schema = z.object({
+      name: z.string().trim().min(2, 'Category name is required.').max(100),
+      iconUrl: z.string().max(2_500_000).optional().default(''),
+      bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#E0F2FE'),
+      bgColorDark: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#1E3A5F'),
+      isActive: z.boolean().optional().default(true),
+      isPopular: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid category.' });
+      return;
+    }
+    const persisted = await persistDataUrlIfNeeded(parsed.data.iconUrl, 'category_icon', actor(req));
+    if (!persisted.ok) {
+      res.status(persisted.status).json({ error: persisted.error });
+      return;
+    }
+    const db = store.read();
+    db.categories = db.categories || [];
+    const nowIso = new Date().toISOString();
+    const category = {
+      id: uid('cat'),
+      name: parsed.data.name,
+      iconUrl: persisted.url,
+      bgColor: parsed.data.bgColor.toUpperCase(),
+      bgColorDark: parsed.data.bgColorDark.toUpperCase(),
+      sortOrder: db.categories.length,
+      isActive: parsed.data.isActive,
+      isPopular: parsed.data.isPopular,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.categories.push(category);
+    store.addAudit(actor(req), 'Category Created', 'category', category.id, category.name);
+    await store.saveNow();
+    broadcast('category:updated', { id: category.id });
+    res.status(201).json({ category });
+  });
+
+  router.patch('/categories/:id', async (req, res) => {
+    const db = store.read();
+    const category = (db.categories || []).find((c) => c.id === req.params.id);
+    if (!category) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    const schema = z.object({
+      name: z.string().trim().min(2).max(100).optional(),
+      iconUrl: z.string().max(2_500_000).optional(),
+      bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      bgColorDark: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      sortOrder: z.number().int().min(0).optional(),
+      isActive: z.boolean().optional(),
+      isPopular: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid category update.' });
+      return;
+    }
+    if (parsed.data.iconUrl !== undefined) {
+      const persisted = await persistDataUrlIfNeeded(parsed.data.iconUrl, 'category_icon', actor(req));
+      if (!persisted.ok) {
+        res.status(persisted.status).json({ error: persisted.error });
+        return;
+      }
+      category.iconUrl = persisted.url;
+    }
+    if (parsed.data.name !== undefined) category.name = parsed.data.name;
+    if (parsed.data.bgColor !== undefined) category.bgColor = parsed.data.bgColor.toUpperCase();
+    if (parsed.data.bgColorDark !== undefined) category.bgColorDark = parsed.data.bgColorDark.toUpperCase();
+    if (parsed.data.sortOrder !== undefined) category.sortOrder = parsed.data.sortOrder;
+    if (parsed.data.isActive !== undefined) category.isActive = parsed.data.isActive;
+    if (parsed.data.isPopular !== undefined) category.isPopular = parsed.data.isPopular;
+    category.updatedAt = new Date().toISOString();
+    store.addAudit(actor(req), 'Category Updated', 'category', category.id, category.name);
+    await store.saveNow();
+    broadcast('category:updated', { id: category.id });
+    res.json({ category });
+  });
+
+  router.delete('/categories/:id', async (req, res) => {
+    const db = store.read();
+    const category = (db.categories || []).find((c) => c.id === req.params.id);
+    if (!category) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    const referencedCourses = db.courses.filter((c) => c.categoryId === category.id);
+    const reassignCategoryId = typeof req.query.reassignTo === 'string' ? req.query.reassignTo.trim() : '';
+    const reassignSubcategoryId = typeof req.query.reassignSubcategoryTo === 'string' ? req.query.reassignSubcategoryTo.trim() : '';
+
+    if (referencedCourses.length > 0) {
+      if (!reassignCategoryId || reassignCategoryId === category.id) {
+        res.status(409).json({
+          code: 'CATEGORY_IN_USE',
+          referencedCourseCount: referencedCourses.length,
+          error: `Cannot delete "${category.name}" because ${referencedCourses.length} course(s) are using it. Please reassign those courses to another category first.`,
+        });
+        return;
+      }
+      const targetCat = (db.categories || []).find((c) => c.id === reassignCategoryId);
+      if (!targetCat) {
+        res.status(400).json({ error: 'Target reassignment category not found.' });
+        return;
+      }
+      for (const course of referencedCourses) {
+        course.categoryId = targetCat.id;
+        course.subcategoryId = reassignSubcategoryId || undefined;
+        course.updatedAt = new Date().toISOString();
+      }
+    }
+
+    db.subcategories = (db.subcategories || []).filter((sc) => sc.categoryId !== category.id);
+    db.categories = (db.categories || []).filter((c) => c.id !== category.id);
+    store.addAudit(actor(req), 'Category Deleted', 'category', category.id, category.name);
+    await store.saveNow();
+    broadcast('category:updated', { id: category.id, deleted: true });
+    broadcast('course:updated', { reason: 'category_reassigned' });
+    res.json({ ok: true, reassignedCourses: referencedCourses.length });
+  });
+
+  // Subcategories inherit parent icon & background colors automatically
+  router.post('/subcategories', async (req, res) => {
+    const schema = z.object({
+      categoryId: z.string().min(1),
+      name: z.string().trim().min(2, 'Subcategory name is required.').max(100),
+      isActive: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid subcategory.' });
+      return;
+    }
+    const db = store.read();
+    const parent = (db.categories || []).find((c) => c.id === parsed.data.categoryId);
+    if (!parent) {
+      res.status(404).json({ error: 'Parent category not found.' });
+      return;
+    }
+    db.subcategories = db.subcategories || [];
+    const nowIso = new Date().toISOString();
+    const subcategory = {
+      id: uid('subcat'),
+      categoryId: parent.id,
+      name: parsed.data.name,
+      sortOrder: db.subcategories.filter((sc) => sc.categoryId === parent.id).length,
+      isActive: parsed.data.isActive,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.subcategories.push(subcategory);
+    store.addAudit(actor(req), 'Subcategory Created', 'subcategory', subcategory.id, `${parent.name} → ${subcategory.name}`);
+    await store.saveNow();
+    broadcast('category:updated', { categoryId: parent.id });
+    res.status(201).json({ subcategory });
+  });
+
+  router.patch('/subcategories/:id', async (req, res) => {
+    const db = store.read();
+    const subcategory = (db.subcategories || []).find((sc) => sc.id === req.params.id);
+    if (!subcategory) {
+      res.status(404).json({ error: 'Subcategory not found.' });
+      return;
+    }
+    const schema = z.object({
+      name: z.string().trim().min(2).max(100).optional(),
+      sortOrder: z.number().int().min(0).optional(),
+      isActive: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid subcategory update.' });
+      return;
+    }
+    if (parsed.data.name !== undefined) subcategory.name = parsed.data.name;
+    if (parsed.data.sortOrder !== undefined) subcategory.sortOrder = parsed.data.sortOrder;
+    if (parsed.data.isActive !== undefined) subcategory.isActive = parsed.data.isActive;
+    subcategory.updatedAt = new Date().toISOString();
+    await store.saveNow();
+    broadcast('category:updated', { categoryId: subcategory.categoryId });
+    res.json({ subcategory });
+  });
+
+  router.delete('/subcategories/:id', async (req, res) => {
+    const db = store.read();
+    const subcategory = (db.subcategories || []).find((sc) => sc.id === req.params.id);
+    if (!subcategory) {
+      res.status(404).json({ error: 'Subcategory not found.' });
+      return;
+    }
+    const referencedCourses = db.courses.filter((c) => c.subcategoryId === subcategory.id);
+    const reassignTo = typeof req.query.reassignTo === 'string' ? req.query.reassignTo.trim() : '';
+    if (referencedCourses.length > 0) {
+      if (reassignTo === 'none') {
+        for (const c of referencedCourses) {
+          c.subcategoryId = undefined;
+          c.updatedAt = new Date().toISOString();
+        }
+      } else if (reassignTo && reassignTo !== subcategory.id) {
+        const target = (db.subcategories || []).find((sc) => sc.id === reassignTo);
+        if (!target) {
+          res.status(400).json({ error: 'Target reassignment subcategory not found.' });
+          return;
+        }
+        for (const c of referencedCourses) {
+          c.subcategoryId = target.id;
+          c.categoryId = target.categoryId;
+          c.updatedAt = new Date().toISOString();
+        }
+      } else {
+        res.status(409).json({
+          code: 'SUBCATEGORY_IN_USE',
+          referencedCourseCount: referencedCourses.length,
+          error: `Cannot delete "${subcategory.name}" because ${referencedCourses.length} course(s) are using it. Reassign those courses first.`,
+        });
+        return;
+      }
+    }
+    db.subcategories = (db.subcategories || []).filter((sc) => sc.id !== subcategory.id);
+    await store.saveNow();
+    broadcast('category:updated', { categoryId: subcategory.categoryId });
+    res.json({ ok: true });
+  });
+
+  // ============================================================
+  // TEACHER MANAGEMENT (Auto email + CSPRNG temp password shown once)
+  // ============================================================
+  router.get('/teachers', (_req, res) => {
+    const teachers = (store.read().teachers || [])
+      .map((t) => sanitizeTeacherPublic(t, true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    res.json({ teachers });
+  });
+
+  router.post('/teachers', async (req, res) => {
+    const schema = z.object({
+      fullName: z.string().trim().min(2, 'Full name is required.').max(120),
+      mobile: z.string().trim().min(7, 'Enter a valid mobile number.').max(24),
+      experience: z.string().trim().min(1, 'Teaching experience is required.').max(120),
+      shortDescription: z.string().trim().max(600).optional().default(''),
+      dateOfBirth: z.string().trim().max(32).optional().default(''),
+      avatarUrl: z.string().max(2_500_000).optional().default(''),
+      bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      bgColorDark: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid teacher details.' });
+      return;
+    }
+
+    let avatarUrl = '';
+    if (parsed.data.avatarUrl) {
+      const persisted = await persistDataUrlIfNeeded(parsed.data.avatarUrl, 'teacher_avatar', actor(req));
+      if (!persisted.ok) {
+        res.status(persisted.status).json({ error: persisted.error });
+        return;
+      }
+      avatarUrl = persisted.url;
+    }
+
+    const db = store.read();
+    db.teachers = db.teachers || [];
+    const existingEmails = [
+      ...db.teachers.map((t) => t.email),
+      ...(db.admin?.email ? [db.admin.email] : []),
+    ];
+    const generatedEmail = generateUniqueTeacherEmail(parsed.data.fullName, existingEmails);
+    const temporaryPassword = generateSecureTempPassword(14);
+    const nowIso = new Date().toISOString();
+
+    const uniquePalette = pickUniqueTeacherPalette(db.teachers, db.teachers.length);
+    const teacher = {
+      id: uid('tch'),
+      fullName: parsed.data.fullName,
+      email: generatedEmail,
+      mobile: parsed.data.mobile,
+      experience: parsed.data.experience,
+      shortDescription: parsed.data.shortDescription,
+      dateOfBirth: parsed.data.dateOfBirth,
+      avatarUrl,
+      bgColor: (parsed.data.bgColor || uniquePalette.bgColor).toUpperCase(),
+      bgColorDark: (parsed.data.bgColorDark || uniquePalette.bgColorDark).toUpperCase(),
+      passwordHash: hashPassword(temporaryPassword),
+      role: 'teacher' as const,
+      mustChangePassword: true,
+      isActive: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.teachers.unshift(teacher);
+    store.addAudit(actor(req), 'Teacher Account Created', 'teacher', teacher.id, `${teacher.fullName} (${teacher.email})`);
+    await store.saveNow();
+    broadcast('teacher:updated', { id: teacher.id });
+
+    const loginBaseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers.host}`;
+    // Return temporary password ONCE ONLY during creation. Never stored in plaintext or re-fetched.
+    res.status(201).json({
+      teacher: sanitizeTeacherPublic(teacher, true),
+      credentials: {
+        teacherName: teacher.fullName,
+        email: teacher.email,
+        temporaryPassword,
+        loginUrl: `${loginBaseUrl}/teacher/login`,
+      },
+    });
+  });
+
+  router.patch('/teachers/:id', async (req, res) => {
+    const db = store.read();
+    const teacher = (db.teachers || []).find((t) => t.id === req.params.id);
+    if (!teacher) {
+      res.status(404).json({ error: 'Teacher not found.' });
+      return;
+    }
+    const schema = z.object({
+      fullName: z.string().trim().min(2).max(120).optional(),
+      mobile: z.string().trim().min(7).max(24).optional(),
+      experience: z.string().trim().max(120).optional(),
+      shortDescription: z.string().trim().max(600).optional(),
+      dateOfBirth: z.string().trim().max(32).optional(),
+      avatarUrl: z.string().max(2_500_000).optional(),
+      bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      bgColorDark: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      isActive: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid teacher update.' });
+      return;
+    }
+    if (parsed.data.avatarUrl !== undefined) {
+      const persisted = await persistDataUrlIfNeeded(parsed.data.avatarUrl, 'teacher_avatar', actor(req));
+      if (!persisted.ok) {
+        res.status(persisted.status).json({ error: persisted.error });
+        return;
+      }
+      teacher.avatarUrl = persisted.url;
+    }
+    if (parsed.data.fullName !== undefined) teacher.fullName = parsed.data.fullName;
+    if (parsed.data.mobile !== undefined) teacher.mobile = parsed.data.mobile;
+    if (parsed.data.experience !== undefined) teacher.experience = parsed.data.experience;
+    if (parsed.data.shortDescription !== undefined) teacher.shortDescription = parsed.data.shortDescription;
+    if (parsed.data.dateOfBirth !== undefined) teacher.dateOfBirth = parsed.data.dateOfBirth;
+    if (parsed.data.bgColor !== undefined) teacher.bgColor = parsed.data.bgColor.toUpperCase();
+    if (parsed.data.bgColorDark !== undefined) teacher.bgColorDark = parsed.data.bgColorDark.toUpperCase();
+    if (parsed.data.isActive !== undefined) teacher.isActive = parsed.data.isActive;
+    teacher.updatedAt = new Date().toISOString();
+    store.addAudit(actor(req), 'Teacher Updated', 'teacher', teacher.id, `${teacher.fullName} (active: ${teacher.isActive})`);
+    await store.saveNow();
+    broadcast('teacher:updated', { id: teacher.id });
+    res.json({ teacher: sanitizeTeacherPublic(teacher, true) });
+  });
+
+  // Regenerate temporary password (old password is never retrievable)
+  router.post('/teachers/:id/reset-password', async (req, res) => {
+    const db = store.read();
+    const teacher = (db.teachers || []).find((t) => t.id === req.params.id);
+    if (!teacher) {
+      res.status(404).json({ error: 'Teacher not found.' });
+      return;
+    }
+    const temporaryPassword = generateSecureTempPassword(14);
+    teacher.passwordHash = hashPassword(temporaryPassword);
+    teacher.mustChangePassword = true;
+    teacher.updatedAt = new Date().toISOString();
+    store.addAudit(actor(req), 'Teacher Password Regenerated', 'teacher', teacher.id, `Temporary password reset for ${teacher.email}`);
+    await store.saveNow();
+
+    const loginBaseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers.host}`;
+    res.json({
+      teacher: sanitizeTeacherPublic(teacher, true),
+      credentials: {
+        teacherName: teacher.fullName,
+        email: teacher.email,
+        temporaryPassword,
+        loginUrl: `${loginBaseUrl}/teacher/login`,
+      },
+    });
+  });
+
+  router.delete('/teachers/:id', async (req, res) => {
+    const db = store.read();
+    const teacher = (db.teachers || []).find((t) => t.id === req.params.id);
+    if (!teacher) {
+      res.status(404).json({ error: 'Teacher not found.' });
+      return;
+    }
+    // Unassign teacher from any courses safely so no course data is lost
+    for (const c of db.courses) {
+      if (c.assignedTeacherId === teacher.id) {
+        c.assignedTeacherId = undefined;
+        c.updatedAt = new Date().toISOString();
+      }
+    }
+    db.teachers = (db.teachers || []).filter((t) => t.id !== teacher.id);
+    store.addAudit(actor(req), 'Teacher Deleted', 'teacher', teacher.id, `${teacher.fullName} (${teacher.email})`);
+    await store.saveNow();
+    broadcast('teacher:updated', { id: teacher.id, deleted: true });
+    broadcast('course:updated', { reason: 'teacher_unassigned' });
     res.json({ ok: true });
   });
 

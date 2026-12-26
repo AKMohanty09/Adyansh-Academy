@@ -170,7 +170,7 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
               <p className="font-display text-sm font-bold text-slate-900 dark:text-on-surface truncate">
                 {activeSet.title}
               </p>
-              <p className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-outline tabular-nums">
                 {questions.length} {questions.length === 1 ? 'question' : 'questions'} · +{activeSet.marksPerCorrect} / -{activeSet.negativeMarking} · {activeSet.durationMinutes || 30} min
               </p>
             </div>
@@ -195,7 +195,7 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
               className="min-w-[240px] flex-1 sm:flex-none"
             />
             {activeSet && (
-              <span className="text-xs text-slate-500 dark:text-outline font-mono tabular-nums">
+              <span className="text-xs text-slate-500 dark:text-outline tabular-nums">
                 {questions.length} questions · +{activeSet.marksPerCorrect} / -{activeSet.negativeMarking}
               </span>
             )}
@@ -286,7 +286,7 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
                     onChange={() => setCorrectIndex(i)}
                     className="accent-[var(--brand-primary)] w-4 h-4 shrink-0 cursor-pointer"
                   />
-                  <span className="text-xs font-mono font-semibold w-5 text-slate-600 dark:text-on-surface-variant">
+                  <span className="text-xs font-semibold w-5 text-slate-600 dark:text-on-surface-variant">
                     {String.fromCharCode(65 + i)}.
                   </span>
                   <input
@@ -368,7 +368,7 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
                   className="p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <p className="text-xs font-mono text-slate-500 dark:text-outline tabular-nums">
+                    <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums">
                       Q{idx + 1} · {q.topicTag} · {q.difficulty} · v{q.version}
                     </p>
                     <div className="flex items-center gap-2 text-xs shrink-0">
@@ -435,7 +435,8 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
             placeholder="question,option_a,option_b,option_c,option_d,correct,explanation,difficulty,topic"
             value={csvText}
             onChange={(e) => setCsvText(e.target.value)}
-            className="w-full p-3 font-mono text-xs rounded-[11px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+            data-code-editor="true"
+            className="w-full p-3 text-xs rounded-[11px] border border-slate-200 dark:border-outline-variant bg-slate-50/70 dark:bg-surface-lowest text-slate-900 dark:text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
           />
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -472,9 +473,9 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
                 <tbody className="divide-y divide-slate-100 dark:divide-outline-variant">
                   {previewRows.map((r) => (
                     <tr key={r.rowNumber}>
-                      <td className="px-3 py-2 tabular-nums font-mono">{r.rowNumber}</td>
+                      <td className="px-3 py-2 tabular-nums">{r.rowNumber}</td>
                       <td className="px-3 py-2 max-w-md truncate">{r.questionText || '(empty)'}</td>
-                      <td className="px-3 py-2 font-mono">{String.fromCharCode(65 + r.correctOptionIndex)}</td>
+                      <td className="px-3 py-2 font-semibold">{String.fromCharCode(65 + r.correctOptionIndex)}</td>
                       <td className={`px-3 py-2 font-medium ${r.errors.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>
                         {r.errors.length === 0 ? 'Valid' : r.errors.join('; ')}
                       </td>
@@ -520,7 +521,7 @@ export function McqManagerView({ initialSetId, lockToInitialSet = false }: McqMa
             <div className="p-5 divide-y divide-slate-100 dark:divide-outline-variant max-h-80 overflow-y-auto">
               {[...historyQuestion.versions].reverse().map((v) => (
                 <div key={v.version} className="py-3 first:pt-0 last:pb-0 text-xs space-y-1">
-                  <p className="font-semibold text-slate-900 dark:text-on-surface font-mono tabular-nums">
+                  <p className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
                     Version {v.version} · {v.editedBy} · {new Date(v.editedAt).toLocaleString('en-IN')}
                   </p>
                   <p className="text-slate-600 dark:text-on-surface-variant">{v.questionText}</p>

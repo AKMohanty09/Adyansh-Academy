@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getSupabaseServiceClient, isSupabaseConfigured } from './supabase.ts';
+import { sanitizeSvgIcon } from './svgSanitizer.ts';
 
 export type MediaCategory =
   | 'course_thumbnail'
@@ -8,6 +9,8 @@ export type MediaCategory =
   | 'announcement'
   | 'brand_logo'
   | 'avatar'
+  | 'category_icon'
+  | 'teacher_avatar'
   | 'general';
 
 export const ALLOWED_MEDIA_CATEGORIES: readonly MediaCategory[] = [
@@ -17,17 +20,21 @@ export const ALLOWED_MEDIA_CATEGORIES: readonly MediaCategory[] = [
   'announcement',
   'brand_logo',
   'avatar',
+  'category_icon',
+  'teacher_avatar',
   'general',
 ];
 
-export type AllowedImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export type AllowedImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
 
 export const MAX_IMAGE_BYTES = 1_500_000; // 1.5 MB decoded binary cap
+export const MAX_PRIVATE_ATTACHMENT_BYTES = 8_000_000; // 8 MB decoded binary cap for study material attachments
 export const MEDIA_URL_PREFIX = '/api/media/';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MEDIA_PATH_RE = /^\/api\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|webp|svg\+xml));base64,([A-Za-z0-9+/=\s]+)$/i;
+const DATA_ATTACHMENT_RE = /^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/;
 
 export interface StoredMediaMeta {
   id: string;
@@ -152,7 +159,7 @@ export function detectImageMimeFromMagicBytes(buf: Buffer): AllowedImageMime | n
   return null;
 }
 
-export function parseImageDataUrl(dataUrl: string): {
+export function parseImageDataUrl(dataUrl: string, options?: { allowSvg?: boolean }): {
   ok: true;
   buffer: Buffer;
   mimeType: AllowedImageMime;
@@ -166,7 +173,9 @@ export function parseImageDataUrl(dataUrl: string): {
   if (!match) {
     return {
       ok: false,
-      error: 'Only PNG, JPEG, or WebP images are supported for database storage.',
+      error: options?.allowSvg
+        ? 'Only PNG, JPEG, WebP, or sanitized SVG images are supported.'
+        : 'Only PNG, JPEG, or WebP images are supported for database storage.',
     };
   }
   const declaredMime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
@@ -183,20 +192,28 @@ export function parseImageDataUrl(dataUrl: string): {
   if (buffer.length > MAX_IMAGE_BYTES) {
     return { ok: false, error: `Image must be ${(MAX_IMAGE_BYTES / 1_000_000).toFixed(1)} MB or smaller.` };
   }
+
+  if (declaredMime === 'image/svg+xml') {
+    if (!options?.allowSvg) {
+      return { ok: false, error: 'SVG upload is only permitted for category icons.' };
+    }
+    const sanitized = sanitizeSvgIcon(buffer);
+    if (!sanitized.ok) {
+      return { ok: false, error: sanitized.error };
+    }
+    return {
+      ok: true,
+      buffer: sanitized.buffer,
+      mimeType: 'image/svg+xml',
+      sha256: crypto.createHash('sha256').update(sanitized.buffer).digest('hex'),
+    };
+  }
+
   const detectedMime = detectImageMimeFromMagicBytes(buffer);
   if (!detectedMime) {
     return {
       ok: false,
       error: 'Image file header could not be verified as a valid PNG, JPEG, or WebP image.',
-    };
-  }
-  if (detectedMime !== declaredMime) {
-    // Trust verified magic bytes over the client-declared MIME type
-    return {
-      ok: true,
-      buffer,
-      mimeType: detectedMime,
-      sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
     };
   }
   return {
@@ -221,7 +238,9 @@ export async function saveImageToDatabase(input: {
   originalFilename?: string;
   uploadedBy?: string;
 }): Promise<{ ok: true; asset: StoredMediaMeta } | { ok: false; status: number; error: string }> {
-  const parsed = parseImageDataUrl(input.dataUrl);
+  const category = normalizeMediaCategory(input.category);
+  const allowSvg = category === 'category_icon';
+  const parsed = parseImageDataUrl(input.dataUrl, { allowSvg });
   if (!parsed.ok) {
     return { ok: false, status: 400, error: parsed.error };
   }
@@ -241,7 +260,6 @@ export async function saveImageToDatabase(input: {
     };
   }
 
-  const category = normalizeMediaCategory(input.category);
   const originalFilename = sanitizeFilename(input.originalFilename);
   const uploadedBy = (input.uploadedBy || 'Admin').trim().slice(0, 80) || 'Admin';
 
@@ -373,15 +391,22 @@ export async function getImageFromDatabase(id: string): Promise<StoredMediaRecor
     if (error || !data || typeof data.data_base64 !== 'string') return null;
 
     const buffer = Buffer.from(data.data_base64, 'base64');
-    const verifiedMime = detectImageMimeFromMagicBytes(buffer);
-    if (!verifiedMime || buffer.length === 0) return null;
+    let verifiedMime: AllowedImageMime | null = detectImageMimeFromMagicBytes(buffer);
+    let safeBuffer: Buffer = buffer;
+    if (!verifiedMime && data.mime_type === 'image/svg+xml') {
+      const sanitized = sanitizeSvgIcon(buffer);
+      if (!sanitized.ok) return null;
+      verifiedMime = 'image/svg+xml';
+      safeBuffer = Buffer.from(sanitized.buffer);
+    }
+    if (!verifiedMime || safeBuffer.length === 0) return null;
 
     const record: StoredMediaRecord = {
       id: normalizedId,
       mimeType: verifiedMime,
-      buffer,
-      sizeBytes: Number(data.size_bytes || buffer.length),
-      sha256: String(data.sha256 || crypto.createHash('sha256').update(buffer).digest('hex')),
+      buffer: safeBuffer,
+      sizeBytes: Number(data.size_bytes || safeBuffer.length),
+      sha256: String(data.sha256 || crypto.createHash('sha256').update(safeBuffer).digest('hex')),
     };
     cacheMedia(record);
     return record;
@@ -495,3 +520,187 @@ export async function persistDataUrlIfNeeded(
   if (!stored.ok) return stored;
   return { ok: true, url: stored.asset.url };
 }
+
+// ============================================================
+// Access-Controlled Private Attachments (Chat PDFs/Images & Study Materials)
+// Stored in PostgreSQL `private_attachments` (never exposed on public /api/media/*)
+// with bounded in-memory fallback when running without Supabase configured.
+// ============================================================
+
+export type PrivateAttachmentScope = 'chat' | 'study_material' | 'announcement';
+
+export interface PrivateAttachmentRecord {
+  id: string;
+  scope: PrivateAttachmentScope;
+  ownerKey: string;
+  courseId?: string;
+  conversationId?: string;
+  mimeType: string;
+  originalFilename: string;
+  sizeBytes: number;
+  buffer: Buffer;
+  sha256: string;
+  createdAt: string;
+}
+
+const localPrivateAttachments = new Map<string, PrivateAttachmentRecord>();
+const MAX_LOCAL_PRIVATE_ATTACHMENTS = 100;
+
+function isAllowedPrivateMime(buffer: Buffer, declaredMime: string): string | null {
+  const imgMime = detectImageMimeFromMagicBytes(buffer);
+  if (imgMime) return imgMime;
+  // PDF magic bytes: %PDF-
+  if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return 'application/pdf';
+  }
+  if (declaredMime === 'text/plain' && !buffer.includes(0)) {
+    return 'text/plain';
+  }
+  return null;
+}
+
+export async function savePrivateAttachment(input: {
+  dataUrl: string;
+  scope: PrivateAttachmentScope;
+  ownerKey: string;
+  originalFilename?: string;
+  courseId?: string;
+  conversationId?: string;
+}): Promise<
+  | { ok: true; attachment: Omit<PrivateAttachmentRecord, 'buffer'> }
+  | { ok: false; status: number; error: string }
+> {
+  const trimmed = (input.dataUrl || '').trim();
+  const match = trimmed.match(DATA_ATTACHMENT_RE);
+  if (!match) {
+    return { ok: false, status: 400, error: 'Unsupported file format. Only PNG, JPEG, WebP, or PDF files are allowed.' };
+  }
+  const declaredMime = match[1].toLowerCase();
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, status: 400, error: 'Uploaded file is empty.' };
+  }
+  if (buffer.length > MAX_PRIVATE_ATTACHMENT_BYTES) {
+    return {
+      ok: false,
+      status: 400,
+      error: `File must be ${(MAX_PRIVATE_ATTACHMENT_BYTES / 1_000_000).toFixed(0)} MB or smaller.`,
+    };
+  }
+  const verifiedMime = isAllowedPrivateMime(buffer, declaredMime);
+  if (!verifiedMime) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'File content could not be verified as a valid PNG, JPEG, WebP image, or PDF document.',
+    };
+  }
+
+  const id = crypto.randomUUID();
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const originalFilename = sanitizeFilename(input.originalFilename) || (verifiedMime === 'application/pdf' ? 'document.pdf' : 'attachment');
+  const createdAt = new Date().toISOString();
+
+  const record: PrivateAttachmentRecord = {
+    id,
+    scope: input.scope,
+    ownerKey: input.ownerKey,
+    courseId: input.courseId,
+    conversationId: input.conversationId,
+    mimeType: verifiedMime,
+    originalFilename,
+    sizeBytes: buffer.length,
+    buffer,
+    sha256,
+    createdAt,
+  };
+
+  if (isSupabaseConfigured()) {
+    const client = getSupabaseServiceClient();
+    if (client) {
+      const { error } = await client.from('private_attachments').insert({
+        id,
+        scope: input.scope,
+        owner_key: input.ownerKey,
+        course_id: isValidMediaId(input.courseId) ? input.courseId : null,
+        conversation_id: isValidMediaId(input.conversationId) ? input.conversationId : null,
+        mime_type: verifiedMime,
+        original_filename: originalFilename,
+        size_bytes: buffer.length,
+        data_base64: buffer.toString('base64'),
+        sha256,
+        created_at: createdAt,
+      });
+      if (error) {
+        if (/private_attachments/i.test(error.message) && /(does not exist|schema cache)/i.test(error.message)) {
+          // Graceful fallback if migration SQL hasn't been executed yet
+          console.warn('[privateAttachments] Table not yet migrated; caching in memory temporarily.');
+        } else {
+          return { ok: false, status: 500, error: `Failed to store attachment: ${error.message}` };
+        }
+      } else {
+        const { buffer: _b, ...meta } = record;
+        return { ok: true, attachment: meta };
+      }
+    }
+  }
+
+  if (localPrivateAttachments.size >= MAX_LOCAL_PRIVATE_ATTACHMENTS) {
+    const oldest = localPrivateAttachments.keys().next().value;
+    if (oldest !== undefined) localPrivateAttachments.delete(oldest);
+  }
+  localPrivateAttachments.set(id, record);
+  const { buffer: _b, ...meta } = record;
+  return { ok: true, attachment: meta };
+}
+
+export async function getPrivateAttachment(id: string): Promise<PrivateAttachmentRecord | null> {
+  if (!isValidMediaId(id)) return null;
+  const normalizedId = id.trim().toLowerCase();
+  const cached = localPrivateAttachments.get(normalizedId) || localPrivateAttachments.get(id);
+  if (cached) return cached;
+
+  if (!isSupabaseConfigured()) return null;
+  const client = getSupabaseServiceClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('private_attachments')
+      .select('id, scope, owner_key, course_id, conversation_id, mime_type, original_filename, size_bytes, data_base64, sha256, created_at')
+      .eq('id', normalizedId)
+      .maybeSingle();
+    if (error || !data || typeof data.data_base64 !== 'string') return null;
+    const buffer = Buffer.from(data.data_base64, 'base64');
+    return {
+      id: String(data.id).toLowerCase(),
+      scope: data.scope as PrivateAttachmentScope,
+      ownerKey: String(data.owner_key || ''),
+      courseId: data.course_id || undefined,
+      conversationId: data.conversation_id || undefined,
+      mimeType: String(data.mime_type || 'application/octet-stream'),
+      originalFilename: String(data.original_filename || 'attachment'),
+      sizeBytes: Number(data.size_bytes || buffer.length),
+      buffer,
+      sha256: String(data.sha256 || ''),
+      createdAt: String(data.created_at || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePrivateAttachment(id: string): Promise<void> {
+  if (!isValidMediaId(id)) return;
+  localPrivateAttachments.delete(id);
+  localPrivateAttachments.delete(id.toLowerCase());
+  if (!isSupabaseConfigured()) return;
+  const client = getSupabaseServiceClient();
+  if (!client) return;
+  try {
+    await client.from('private_attachments').delete().eq('id', id.toLowerCase());
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+

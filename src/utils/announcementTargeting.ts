@@ -46,6 +46,16 @@ export function resolveAnnouncementRecipients(params: {
     return { recipients: [match], excludedBlockedCount: 0 };
   }
 
+  if (recipientScope === 'course_group') {
+    return {
+      recipients: [],
+      excludedBlockedCount: 0,
+      reasonIfEmpty: courseId
+        ? undefined
+        : 'Please select a course with a linked Telegram group.',
+    };
+  }
+
   if (recipientScope === 'course_students') {
     if (!courseId) {
       return { recipients: [], excludedBlockedCount: 0, reasonIfEmpty: 'Please select a course first.' };
@@ -137,9 +147,13 @@ export function countAudienceVariants(params: {
 export function describeAnnouncementAudience(params: {
   recipientScope?: AnnouncementRecipientScope;
   courseName?: string;
+  groupName?: string;
   studentName?: string;
 }): string {
   switch (params.recipientScope) {
+    case 'course_group':
+      if (params.groupName) return `Group: ${params.groupName}`;
+      return params.courseName ? `Course Group: ${params.courseName}` : 'Course Telegram Group';
     case 'single_student':
       return params.studentName ? `Student: ${params.studentName}` : 'Single Student';
     case 'not_enrolled_students':

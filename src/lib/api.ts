@@ -2,6 +2,7 @@ import { actionLoader } from '../utils/actionLoaderStore';
 
 let adminToken: string | null = null;
 let studentToken: string | null = null;
+let teacherToken: string | null = null;
 
 export interface RequestLoaderMeta {
   /** Override the default inferred action loader title */
@@ -28,6 +29,14 @@ export function setStudentToken(token: string | null) {
 
 export function getStudentToken(): string | null {
   return studentToken;
+}
+
+export function setTeacherToken(token: string | null) {
+  teacherToken = token;
+}
+
+export function getTeacherToken(): string | null {
+  return teacherToken;
 }
 
 async function request<T>(
@@ -90,6 +99,45 @@ export const studentApi = {
   post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
     request<T>(url, { method: 'POST', body: JSON.stringify(body) }, studentToken, meta),
 };
+
+export const teacherApi = {
+  get: <T>(url: string) => request<T>(url, {}, teacherToken),
+  post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'POST', body: JSON.stringify(body) }, teacherToken, meta),
+  patch: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'PATCH', body: JSON.stringify(body) }, teacherToken, meta),
+  del: <T>(url: string, meta?: RequestLoaderMeta) =>
+    request<T>(url, { method: 'DELETE' }, teacherToken, meta),
+};
+
+export async function downloadProtectedFile(
+  url: string,
+  fallbackFilename: string,
+  role: 'admin' | 'student' | 'teacher',
+): Promise<void> {
+  const token = role === 'admin' ? adminToken : role === 'teacher' ? teacherToken : studentToken;
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(url, { credentials: 'same-origin', headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as { error?: string }).error || `Download failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+}
 
 export async function downloadProtectedPdf(
   url: string,

@@ -130,7 +130,7 @@ function ToastCard({ item, onDismiss }: ToastCardProps) {
             {item.message}
           </p>
           {item.count > 1 && (
-            <span className="font-mono text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+            <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
               ×{item.count}
             </span>
           )}

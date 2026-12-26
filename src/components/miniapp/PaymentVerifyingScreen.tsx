@@ -67,7 +67,7 @@ export function PaymentVerifyingScreen({
       <div className="relative w-full max-w-md rounded-[26px] border border-slate-200/90 dark:border-outline-variant bg-white/95 dark:bg-surface-container/95 backdrop-blur-md p-6 sm:p-8 shadow-[0_28px_70px_-24px_rgba(15,23,42,0.18)] dark:shadow-[0_32px_80px_-24px_rgba(0,0,0,0.9)] space-y-6 animate-surface-enter">
         {/* Top brand mark hairline */}
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-outline truncate">
+          <span className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-outline truncate">
             {brandName}
           </span>
           <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-emerald-700 dark:text-success shrink-0">
@@ -159,7 +159,7 @@ export function PaymentVerifyingScreen({
         {/* Preserved Order Snapshot */}
         <div className="rounded-[14px] border border-slate-200 dark:border-outline-variant bg-slate-50/90 dark:bg-surface-lowest px-4 py-3 flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-500 dark:text-outline">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-outline">
               Enrolling In
             </p>
             <p className="font-display text-[13.5px] font-bold text-slate-900 dark:text-on-surface leading-snug line-clamp-2 mt-0.5">

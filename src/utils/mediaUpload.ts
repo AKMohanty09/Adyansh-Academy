@@ -2,6 +2,8 @@ import { adminApi } from '../lib/api';
 
 export type MediaUploadCategory =
   | 'course_thumbnail'
+  | 'category_icon'
+  | 'teacher_avatar'
   | 'group_photo'
   | 'group_message'
   | 'announcement'
@@ -23,6 +25,15 @@ export interface UploadedImageResult {
   mimeType: string;
   sizeBytes: number;
   deduplicated?: boolean;
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected file.'));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  });
 }
 
 function resizeFileToDataUrl(
@@ -73,21 +84,34 @@ function resizeFileToDataUrl(
 /**
  * Resizes an image file in the browser and uploads it directly into the
  * PostgreSQL `media_assets` table. Returns the lightweight `/api/media/<id>` URL.
+ * SVG files are passed through untouched only for `category_icon` so the server can sanitize them.
  */
 export async function uploadImageFileToDatabase(
   file: File,
   opts: UploadImageOptions,
 ): Promise<UploadedImageResult> {
-  if (!file.type.startsWith('image/')) {
+  const isSvg =
+    file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+
+  if (isSvg) {
+    if (opts.category !== 'category_icon') {
+      throw new Error('SVG upload is only supported for category icons.');
+    }
+    if (file.size > 512 * 1024) {
+      throw new Error('SVG icon must be 512 KB or smaller.');
+    }
+  } else if (!file.type.startsWith('image/')) {
     throw new Error('Please select a PNG, JPG, or WebP image file.');
   }
-  const outputMime = opts.outputMime ?? 'image/jpeg';
-  const dataUrl = await resizeFileToDataUrl(file, {
-    maxWidth: opts.maxWidth ?? 960,
-    maxHeight: opts.maxHeight ?? 960,
-    quality: opts.quality ?? 0.82,
-    outputMime,
-  });
+
+  const dataUrl = isSvg
+    ? await readFileAsDataUrl(file)
+    : await resizeFileToDataUrl(file, {
+        maxWidth: opts.maxWidth ?? 960,
+        maxHeight: opts.maxHeight ?? 960,
+        quality: opts.quality ?? 0.82,
+        outputMime: opts.outputMime ?? 'image/jpeg',
+      });
 
   const res = await adminApi.post<{
     ok: boolean;

@@ -118,6 +118,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
   });
   const [courses, setCourses] = useState<Course[]>([]);
   const [students, setStudents] = useState<AdminStudentRow[]>([]);
+  const [linkedGroups, setLinkedGroups] = useState<Array<{ courseId: string; groupName: string; botIsAdmin: boolean }>>([]);
 
   // Composer state
   const [title, setTitle] = useState('');
@@ -180,6 +181,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
           announcements: AdminAnnouncementRow[];
           pagination?: AnnouncementPagination;
           counts?: AnnouncementCounts;
+          linkedGroups?: Array<{ courseId: string; groupName: string; botIsAdmin: boolean }>;
         }>(`/api/admin/announcements?${params.toString()}`);
         setItems(res.announcements || []);
         if (res.pagination) {
@@ -190,6 +192,9 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
         }
         if (res.counts) {
           setCounts(res.counts);
+        }
+        if (res.linkedGroups) {
+          setLinkedGroups(res.linkedGroups);
         }
       } finally {
         setListLoading(false);
@@ -219,7 +224,16 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     [students, allEnrollments, courses],
   );
 
+  const linkedGroupByCourseId = useMemo(
+    () => new Map(linkedGroups.map((g) => [g.courseId, g])),
+    [linkedGroups],
+  );
+  const selectedLinkedGroup = courseId ? linkedGroupByCourseId.get(courseId) : undefined;
+
   const targetCount = useMemo(() => {
+    if (recipientScope === 'course_group') {
+      return selectedLinkedGroup ? 1 : 0;
+    }
     if (recipientScope === 'single_student') {
       const target = students.find((s) => s.id === studentId);
       return target && target.status === 'active' ? 1 : 0;
@@ -230,7 +244,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     if (recipientScope === 'not_enrolled_students') return audienceCounts.notEnrolledCount;
     if (recipientScope === 'enrolled_any_students') return audienceCounts.enrolledAnyCount;
     return audienceCounts.allActiveCount;
-  }, [recipientScope, studentId, courseId, students, audienceCounts]);
+  }, [recipientScope, selectedLinkedGroup, studentId, courseId, students, audienceCounts]);
 
   const previewAudienceLabel = useMemo(() => {
     const courseName = courses.find((c) => c.id === courseId)?.name;
@@ -238,9 +252,10 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
     return describeAnnouncementAudience({
       recipientScope,
       courseName,
+      groupName: selectedLinkedGroup?.groupName,
       studentName,
     });
-  }, [recipientScope, courseId, studentId, courses, students]);
+  }, [recipientScope, courseId, selectedLinkedGroup, studentId, courses, students]);
 
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -288,8 +303,12 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (recipientScope === 'course_students' && !courseId) {
+    if ((recipientScope === 'course_students' || recipientScope === 'course_group') && !courseId) {
       toast.error('Please select a course first.');
+      return;
+    }
+    if (recipientScope === 'course_group' && deliveryMode === 'now' && !selectedLinkedGroup) {
+      toast.error('This course does not have an enabled Telegram group linked yet.');
       return;
     }
     if (recipientScope === 'single_student' && !studentId) {
@@ -313,14 +332,16 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
         recipientScope,
         deliveryMode,
         scheduledFor: deliveryMode === 'schedule' ? new Date(scheduledFor).toISOString() : undefined,
-        courseId: recipientScope === 'course_students' ? courseId : undefined,
+        courseId: recipientScope === 'course_students' || recipientScope === 'course_group' ? courseId : undefined,
         studentId: recipientScope === 'single_student' ? studentId : undefined,
       });
       resetComposer();
       if (res.scheduled) {
-        toast.success(`Scheduled for ${formatDisplayDateTime(scheduledFor)} (~${res.estimatedRecipients ?? targetCount} student chat(s)).`);
+        const unit = recipientScope === 'course_group' ? 'Telegram group' : 'student chat(s)';
+        toast.success(`Scheduled for ${formatDisplayDateTime(scheduledFor)} (~${res.estimatedRecipients ?? targetCount} ${unit}).`);
       } else if (res.delivery) {
-        toast.success(`Sent via Telegram bot to ${res.delivery.sent} of ${res.delivery.attempted} student chat(s).`);
+        const unit = recipientScope === 'course_group' ? 'Telegram group' : 'student chat(s)';
+        toast.success(`Sent via Telegram bot to ${res.delivery.sent} of ${res.delivery.attempted} ${unit}.`);
         if (res.delivery.failed > 0 && res.delivery.errors.length > 0) {
           toast.error(`Delivery failed for ${res.delivery.failed}: ${res.delivery.errors.join(' · ')}`);
         }
@@ -453,7 +474,11 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
             <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-on-surface-variant tabular-nums">
               <Users className="w-3.5 h-3.5 text-[var(--brand-text)]" />
               <span>
-                {targetCount} active student {targetCount === 1 ? 'chat' : 'chats'} matched
+                {recipientScope === 'course_group'
+                  ? selectedLinkedGroup
+                    ? `Group: ${selectedLinkedGroup.groupName}`
+                    : 'No Telegram group linked'
+                  : `${targetCount} active student ${targetCount === 1 ? 'chat' : 'chats'} matched`}
               </span>
             </p>
           </div>
@@ -469,9 +494,14 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                 onChange={(val) => setRecipientScope(val as AnnouncementRecipientScope)}
                 options={[
                   {
+                    value: 'course_group',
+                    label: 'Course Telegram Group',
+                    sublabel: 'Post directly inside the course’s linked Telegram group',
+                  },
+                  {
                     value: 'course_students',
                     label: 'Enrolled in Specific Course',
-                    sublabel: 'Students holding active access to the chosen course',
+                    sublabel: 'Direct bot message to students holding active access',
                   },
                   {
                     value: 'single_student',
@@ -498,7 +528,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
               />
             </div>
 
-            {recipientScope === 'course_students' && (
+            {(recipientScope === 'course_students' || recipientScope === 'course_group') && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5">
                   Select Course
@@ -510,11 +540,19 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                   options={
                     courses.length === 0
                       ? [{ value: '', label: 'No courses available', disabled: true }]
-                      : courses.map((c) => ({
-                          value: c.id,
-                          label: c.name,
-                          sublabel: `${audienceCounts.byCourseId[c.id] || 0} active student(s)`,
-                        }))
+                      : courses.map((c) => {
+                          const grp = linkedGroupByCourseId.get(c.id);
+                          return {
+                            value: c.id,
+                            label: c.name,
+                            sublabel:
+                              recipientScope === 'course_group'
+                                ? grp
+                                  ? `Group: ${grp.groupName}`
+                                  : 'No group linked'
+                                : `${audienceCounts.byCourseId[c.id] || 0} active student(s)`,
+                          };
+                        })
                   }
                   searchable
                   searchPlaceholder="Search courses..."
@@ -551,7 +589,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
             )}
 
             {deliveryMode === 'schedule' && (
-              <div className={recipientScope === 'course_students' || recipientScope === 'single_student' ? 'sm:col-span-2' : ''}>
+              <div className={recipientScope === 'course_students' || recipientScope === 'course_group' || recipientScope === 'single_student' ? 'sm:col-span-2' : ''}>
                 <label
                   htmlFor="ann-schedule-dt"
                   className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant mb-1.5"
@@ -754,7 +792,11 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-outline-variant/70 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline">
               <span>Estimated reach</span>
               <span className="font-semibold text-slate-900 dark:text-on-surface tabular-nums">
-                {targetCount} {targetCount === 1 ? 'student' : 'students'}
+                {recipientScope === 'course_group'
+                  ? selectedLinkedGroup
+                    ? '1 Telegram group'
+                    : 'Not linked'
+                  : `${targetCount} ${targetCount === 1 ? 'student' : 'students'}`}
               </span>
             </div>
           </div>
@@ -975,12 +1017,12 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                           {isScheduled ? 'Scheduled' : isFailed ? 'Failed' : 'Delivered'}
                         </span>
                       </td>
-                      <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-on-surface-variant whitespace-nowrap">
+                      <td className="py-3.5 px-3 text-right tabular-nums font-medium text-slate-700 dark:text-on-surface-variant whitespace-nowrap">
                         {isScheduled
                           ? `~${a.attemptedCount ?? a.recipientCount}`
                           : `${a.sentCount ?? a.recipientCount}/${a.attemptedCount ?? a.recipientCount}`}
                       </td>
-                      <td className="py-3.5 px-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-outline whitespace-nowrap">
+                      <td className="py-3.5 px-3 text-[11px] tabular-nums text-slate-500 dark:text-outline whitespace-nowrap">
                         {timestamp}
                       </td>
                       <td className="py-3.5 pl-3 pr-5 whitespace-nowrap">
@@ -1176,7 +1218,7 @@ export function AnnouncementsView({ refreshSignal = 0 }: { refreshSignal?: numbe
                   {selectedRow.error}
                 </div>
               )}
-              <p className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-outline">
+              <p className="text-[11px] tabular-nums text-slate-400 dark:text-outline">
                 {selectedRow.status === 'scheduled' && selectedRow.scheduledFor
                   ? `Scheduled for: ${new Date(selectedRow.scheduledFor).toLocaleString('en-IN')}`
                   : `Sent at: ${new Date(selectedRow.sentAt || selectedRow.createdAt).toLocaleString('en-IN')}`}
@@ -1373,11 +1415,11 @@ export function QuestionAnalyticsView({ onEditSet }: { onEditSet: (setId: string
                     <p className="text-[11px] text-slate-500 mt-0.5">{q.courseName} · {q.mcqSetTitle} · v{q.version}</p>
                   </td>
                   <td className="px-3 py-3">{q.topicTag} · {q.difficulty}</td>
-                  <td className="px-3 py-3 text-right font-mono tabular-nums">{q.totalAttempts}</td>
-                  <td className={`px-3 py-3 text-right font-mono tabular-nums font-semibold ${q.needsReview ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                  <td className="px-3 py-3 text-right tabular-nums">{q.totalAttempts}</td>
+                  <td className={`px-3 py-3 text-right tabular-nums font-semibold ${q.needsReview ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
                     {q.correctPct}%
                   </td>
-                  <td className="px-3 py-3 text-right font-mono tabular-nums">{q.incorrectPct}%</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{q.incorrectPct}%</td>
                   <td className="px-4 py-3 text-right">
                     <button type="button" onClick={() => onEditSet(q.mcqSetId)} className="font-semibold text-[var(--brand-text)] hover:underline">
                       Inspect Set
@@ -1693,7 +1735,7 @@ export function SettingsView({
           <div className="p-4 rounded-[12px] bg-amber-50 dark:bg-primary/10 border border-amber-200 dark:border-primary/30 text-xs text-amber-900 dark:text-primary space-y-1">
             <p className="font-semibold">Private Preview URL Detected — Action Needed for Mini App Launch</p>
             <p>
-              <span className="font-mono">{effectiveBaseUrl}</span> requires Google Sign-In, so Telegram buttons currently reply in-chat instead of trapping students on a login screen. Once you publish the app, paste your public <span className="font-mono">https://</span> URL (e.g. <span className="font-mono">ais-pre-...</span> or your custom domain) below, save, and click <strong>Register Webhook &amp; Menu Button</strong>.
+              <span className="font-semibold">{effectiveBaseUrl}</span> requires Google Sign-In, so Telegram buttons currently reply in-chat instead of trapping students on a login screen. Once you publish the app, paste your public <span className="font-semibold">https://</span> URL (e.g. <span className="font-semibold">ais-pre-...</span> or your custom domain) below, save, and click <strong>Register Webhook &amp; Menu Button</strong>.
             </p>
           </div>
         )}
@@ -1712,7 +1754,7 @@ export function SettingsView({
           </div>
           <div>
             <p className="text-xs text-slate-500">Bot Handle</p>
-            <p className="font-mono mt-0.5">@{settings.telegramBotUsername.replace(/^@/, '')}</p>
+            <p className="font-medium mt-0.5">@{settings.telegramBotUsername.replace(/^@/, '')}</p>
           </div>
 
           <div className="md:col-span-3 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
@@ -1723,7 +1765,7 @@ export function SettingsView({
               <div key={item.key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs text-slate-500">{item.label}</p>
-                  <p className="font-mono text-xs mt-0.5 break-all">{item.value}</p>
+                  <p className="text-xs font-medium mt-0.5 break-all">{item.value}</p>
                 </div>
                 <button
                   type="button"
@@ -1750,7 +1792,7 @@ export function SettingsView({
                 value={settings.miniAppUrl}
                 onChange={(e) => setSettings({ ...settings, miniAppUrl: e.target.value })}
                 placeholder={window.location.origin}
-                className="w-full h-9 px-3 font-mono text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
           </div>
@@ -1780,8 +1822,8 @@ export function SettingsView({
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs space-y-1">
               {webhookInfo.ok ? (
                 <>
-                  <p><span className="text-slate-500">Registered URL:</span> <span className="font-mono break-all">{webhookInfo.url || '(none)'}</span></p>
-                  <p><span className="text-slate-500">Pending updates:</span> <span className="font-mono">{webhookInfo.pendingUpdateCount ?? 0}</span></p>
+                  <p><span className="text-slate-500">Registered URL:</span> <span className="font-medium break-all">{webhookInfo.url || '(none)'}</span></p>
+                  <p><span className="text-slate-500">Pending updates:</span> <span className="tabular-nums font-medium">{webhookInfo.pendingUpdateCount ?? 0}</span></p>
                   {webhookInfo.lastErrorMessage && (
                     <p className="text-red-700 dark:text-red-400">Last Telegram error: {webhookInfo.lastErrorMessage}</p>
                   )}
@@ -1805,7 +1847,7 @@ export function SettingsView({
               {copiedKey === 'curl' ? 'Copied' : 'Copy Command'}
             </button>
           </div>
-          <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap break-all">
+          <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 text-[11px] overflow-x-auto whitespace-pre-wrap break-all">
             {curlSnippet}
           </pre>
         </div>
@@ -2119,7 +2161,7 @@ export function SettingsView({
                       </button>
                     );
                   })}
-                  <label className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-mono cursor-pointer">
+                  <label className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs tabular-nums font-medium cursor-pointer">
                     <input
                       type="color"
                       aria-label="Custom brand color"
@@ -2230,7 +2272,7 @@ export function SettingsView({
               />
             </div>
           </div>
-          <p className="text-[11px] font-mono text-slate-500">
+          <p className="text-[11px] font-medium text-slate-500">
             Business Type: Individual
           </p>
         </div>
@@ -2270,14 +2312,14 @@ export function SettingsView({
                     taxRatePercent: Math.min(50, Math.max(0, Number(e.target.value) || 0)),
                   })
                 }
-                className="w-full h-9 px-3 font-mono text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                className="w-full h-9 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
               />
               <p className="text-[11px] text-slate-500 mt-1">Applied automatically on discounted course subtotal during checkout. Leave 0 if tax is not charged.</p>
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1.5 flex flex-col justify-center">
               <div className="flex flex-wrap items-center gap-2">
                 <span>Webhook endpoint:</span>
-                <span className="font-mono text-slate-900 dark:text-slate-200 break-all">
+                <span className="font-medium text-slate-900 dark:text-slate-200 break-all">
                   {effectiveBaseUrl}/api/payments/razorpay/webhook
                 </span>
                 <button
@@ -2314,7 +2356,7 @@ export function SettingsView({
               className="w-full p-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
             <p className="text-[11px] text-slate-500">
-              Sent automatically to enrolled students&apos; Telegram bot chats when publishing a chapter MCQ set. Placeholders: <code className="font-mono">{'{studentName}'}</code>, <code className="font-mono">{'{courseName}'}</code>, <code className="font-mono">{'{chapterName}'}</code>, <code className="font-mono">{'{setTitle}'}</code>, <code className="font-mono">{'{questionCount}'}</code>, <code className="font-mono">{'{durationMinutes}'}</code>, <code className="font-mono">{'{marksPerCorrect}'}</code>, <code className="font-mono">{'{negativeMarking}'}</code>.
+              Sent automatically to enrolled students&apos; Telegram bot chats when publishing a chapter MCQ set. Placeholders: <code>{'{studentName}'}</code>, <code>{'{courseName}'}</code>, <code>{'{chapterName}'}</code>, <code>{'{setTitle}'}</code>, <code>{'{questionCount}'}</code>, <code>{'{durationMinutes}'}</code>, <code>{'{marksPerCorrect}'}</code>, <code>{'{negativeMarking}'}</code>.
             </p>
           </div>
         </div>

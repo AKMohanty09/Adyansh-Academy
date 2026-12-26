@@ -49,6 +49,7 @@ import { normalizeTelegramSupportUrl, startGroupMessageScheduler } from './serve
 import { startAnnouncementScheduler } from './server/announcementScheduler.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
+import { createTeacherAuthRouter, createTeacherRouter } from './server/routes/teacher.ts';
 import {
   RAZORPAY_ORDER_ID_RE,
   RAZORPAY_PAYMENT_ID_RE,
@@ -83,6 +84,7 @@ async function bootstrap() {
 
   const clients = new Set<WebSocket>();
   const aliveMap = new WeakMap<WebSocket, boolean>();
+
   wss.on('connection', (ws) => {
     clients.add(ws);
     aliveMap.set(ws, true);
@@ -172,6 +174,7 @@ async function bootstrap() {
   });
   app.use('/api/auth/admin/login', authRateLimit);
   app.use('/api/auth/admin/setup', authRateLimit);
+  app.use('/api/auth/teacher/login', authRateLimit);
   app.use('/api/student/checkout', paymentRateLimit);
 
   // ---- Admin Authentication (First-run claim + env override + HttpOnly cookie session) ----
@@ -918,7 +921,11 @@ async function bootstrap() {
     next();
   };
 
-  // Mount modular routers
+  // Mount modular routers (teacher auth & teacher dashboard with larger JSON body cap for study PDFs/images)
+  app.use('/api/auth/teacher', createTeacherAuthRouter());
+  app.use('/api/teacher/materials', express.json({ limit: '12mb' }));
+  app.use('/api/teacher/announcements', express.json({ limit: '6mb' }));
+  app.use('/api/teacher', createTeacherRouter(broadcast));
   app.use('/api/admin', autoBroadcastMiddleware('admin'), createAdminRouter(broadcast));
   app.use('/api/student', autoBroadcastMiddleware('student'), createStudentRouter(broadcast));
 

@@ -48,7 +48,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 An unexpected error interrupted this screen. Reloading the page usually fixes it immediately.
               </p>
               {this.state.errorRef && (
-                <p className="text-[11px] font-mono text-slate-400 pt-1">
+                <p className="text-[11.5px] font-medium text-slate-400 pt-1 tabular-nums">
                   Reference: {this.state.errorRef}
                 </p>
               )}

@@ -1,5 +1,7 @@
 export type RealtimeChannel =
   | 'dashboard'
+  | 'categories'
+  | 'teachers'
   | 'students'
   | 'courses'
   | 'exams'
@@ -13,6 +15,8 @@ export type RealtimeChannelSignals = Record<RealtimeChannel, number>;
 
 export const ALL_REALTIME_CHANNELS: RealtimeChannel[] = [
   'dashboard',
+  'categories',
+  'teachers',
   'students',
   'courses',
   'exams',
@@ -26,6 +30,8 @@ export const ALL_REALTIME_CHANNELS: RealtimeChannel[] = [
 export function createInitialRealtimeSignals(): RealtimeChannelSignals {
   return {
     dashboard: 0,
+    categories: 0,
+    teachers: 0,
     students: 0,
     courses: 0,
     exams: 0,
@@ -66,6 +72,12 @@ export function mapRealtimeEventToChannels(event: string): RealtimeChannel[] {
       return ['dashboard', 'notifications', 'students'];
     case 'settings:updated':
       return ['settings', 'dashboard', 'payments', 'courses', 'exams'];
+    case 'category:updated':
+      return ['categories', 'courses', 'dashboard'];
+    case 'teacher:updated':
+      return ['teachers', 'courses', 'dashboard'];
+    case 'live_quiz:lock_updated':
+      return ['exams', 'dashboard'];
     case 'realtime:reconnected':
     case 'sync:all':
       return [...ALL_REALTIME_CHANNELS];

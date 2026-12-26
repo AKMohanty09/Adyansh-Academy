@@ -134,7 +134,7 @@ export function AdminAuthGate({
             <span className="font-display text-base sm:text-lg font-bold tracking-tight truncate">
               {brand.platformName}
             </span>
-            <span className="hidden sm:inline font-mono text-[11px] uppercase tracking-[0.12em] text-slate-400 dark:text-outline shrink-0">
+            <span className="hidden sm:inline text-[11px] font-medium uppercase tracking-[0.08em] text-slate-400 dark:text-outline shrink-0">
               / Console
             </span>
           </div>
@@ -200,7 +200,7 @@ export function AdminAuthGate({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#FFC880]">
+                  <p className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-[#FFC880]">
                     Control Center
                   </p>
                   <p className="font-display text-lg font-bold text-white truncate">
@@ -246,7 +246,7 @@ export function AdminAuthGate({
           <div className="order-1 lg:order-2 lg:col-span-7 p-6 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
             <div className="space-y-6">
               <div className="space-y-2">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-text)]">
+                <p className="font-display text-[11.5px] font-bold uppercase tracking-[0.08em] text-[var(--brand-text)]">
                   {setupRequired ? 'Initial Workspace Setup' : 'Administrator Portal'}
                 </p>
                 <h2 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-on-surface">
@@ -399,14 +399,17 @@ export function AdminAuthGate({
               </form>
             </div>
 
-            <div className="pt-5 border-t border-slate-200/80 dark:border-outline-variant flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline">
+            <div className="pt-5 border-t border-slate-200/80 dark:border-outline-variant flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline">
               <span className="inline-flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                 <span>Restricted to authorized academy administrators</span>
               </span>
-              <span className="font-mono text-[11px] uppercase tracking-wider shrink-0">
-                v2.0
-              </span>
+              <a
+                href="/teacher/login"
+                className="font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
+              >
+                Teacher Portal Sign In →
+              </a>
             </div>
           </div>
         </div>
