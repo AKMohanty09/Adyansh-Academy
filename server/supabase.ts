@@ -846,11 +846,9 @@ export async function loadDatabaseFromSupabase(
         validityDays: Number(c.validity_days),
         startDate: courseStartDates[c.id] || undefined,
         endDate:
-          typeof c.end_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c.end_date.trim())
-            ? c.end_date.trim().slice(0, 10)
-            : typeof meta.endDate === 'string' && meta.endDate.trim()
-              ? meta.endDate.trim().slice(0, 10)
-              : undefined,
+          typeof meta.endDate === 'string' && meta.endDate.trim()
+            ? meta.endDate.trim()
+            : undefined,
         status: c.status,
         sortOrder: Number(c.sort_order || 0),
         courseIsFor: typeof c.course_is_for === 'string' && c.course_is_for.trim() ? c.course_is_for.trim().toUpperCase() : undefined,
@@ -858,17 +856,11 @@ export async function loadDatabaseFromSupabase(
         categoryId: c.category_id || undefined,
         subcategoryId: c.subcategory_id || undefined,
         assignedTeacherId: c.assigned_teacher_id || undefined,
-        teacherIds: (() => {
-          const fromCol = Array.isArray(c.teacher_ids)
-            ? c.teacher_ids.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
-            : [];
-          if (fromCol.length > 0) return Array.from(new Set(fromCol));
-          const fromMeta = Array.isArray(meta.teacherIds)
-            ? meta.teacherIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
-            : [];
-          if (fromMeta.length > 0) return Array.from(new Set(fromMeta));
-          return c.assigned_teacher_id ? [c.assigned_teacher_id] : undefined;
-        })(),
+        teacherIds: Array.isArray(meta.teacherIds)
+          ? meta.teacherIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+          : c.assigned_teacher_id
+            ? [c.assigned_teacher_id]
+            : undefined,
         createdAt: c.created_at,
         updatedAt: c.updated_at,
       };
@@ -1350,49 +1342,30 @@ class SupabaseSyncer {
       last_active_at: s.lastActiveAt,
     }));
 
-    const courses = db.courses.map((c) => {
-      const normalizedTeacherIds = Array.from(
-        new Set(
-          (Array.isArray(c.teacherIds) && c.teacherIds.length > 0
-            ? c.teacherIds
-            : c.assignedTeacherId
-              ? [c.assignedTeacherId]
-              : []
-          )
-            .map((id) => String(id || '').trim())
-            .filter((id) => isUuid(id)),
-        ),
-      );
-      const rawEndDate = typeof c.endDate === 'string' ? c.endDate.trim() : '';
-      const normalizedEndDate = /^\d{4}-\d{2}-\d{2}/.test(rawEndDate) ? rawEndDate.slice(0, 10) : null;
-      return {
-        id: c.id,
-        name: c.name,
-        description: c.description,
-        thumbnail_url: c.thumbnailUrl || '',
-        is_free: c.isFree,
-        price_inr: c.priceInr,
-        original_price_inr:
-          typeof c.originalPriceInr === 'number' && Number.isFinite(c.originalPriceInr) && c.originalPriceInr > 0
-            ? c.originalPriceInr
-            : null,
-        offer_banner_heading: c.offerBannerHeading || null,
-        offer_banner_subheading: c.offerBannerSubheading || null,
-        validity_days: c.validityDays,
-        end_date: normalizedEndDate,
-        status: c.status,
-        sort_order: c.sortOrder,
-        course_is_for: c.courseIsFor ? c.courseIsFor.trim().toUpperCase() : '',
-        faqs: Array.isArray(c.faqs) ? c.faqs : [],
-        category_id: isUuid(c.categoryId) ? c.categoryId : null,
-        subcategory_id: isUuid(c.subcategoryId) ? c.subcategoryId : null,
-        assigned_teacher_id:
-          normalizedTeacherIds[0] || (isUuid(c.assignedTeacherId) ? c.assignedTeacherId : null),
-        teacher_ids: normalizedTeacherIds,
-        created_at: c.createdAt,
-        updated_at: c.updatedAt,
-      };
-    });
+    const courses = db.courses.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      thumbnail_url: c.thumbnailUrl || '',
+      is_free: c.isFree,
+      price_inr: c.priceInr,
+      original_price_inr:
+        typeof c.originalPriceInr === 'number' && Number.isFinite(c.originalPriceInr) && c.originalPriceInr > 0
+          ? c.originalPriceInr
+          : null,
+      offer_banner_heading: c.offerBannerHeading || null,
+      offer_banner_subheading: c.offerBannerSubheading || null,
+      validity_days: c.validityDays,
+      status: c.status,
+      sort_order: c.sortOrder,
+      course_is_for: c.courseIsFor ? c.courseIsFor.trim().toUpperCase() : '',
+      faqs: Array.isArray(c.faqs) ? c.faqs : [],
+      category_id: isUuid(c.categoryId) ? c.categoryId : null,
+      subcategory_id: isUuid(c.subcategoryId) ? c.subcategoryId : null,
+      assigned_teacher_id: isUuid(c.assignedTeacherId) ? c.assignedTeacherId : null,
+      created_at: c.createdAt,
+      updated_at: c.updatedAt,
+    }));
 
     const course_enrollments = db.enrollments.map((e) => ({
       id: e.id,

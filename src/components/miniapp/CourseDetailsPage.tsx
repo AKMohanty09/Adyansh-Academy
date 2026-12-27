@@ -128,9 +128,6 @@ export function CourseDetailsPage({
   const endDateLabel = formatCourseEndDateLabel(course.endDate);
   const validityLabel = formatValidityLabel(course.validityDays, 'short');
   const categoryOrSubLabel = course.subcategoryName || course.categoryName || '';
-  const hasOfferBanner = Boolean(
-    course.offerBannerHeading?.trim() || course.offerBannerSubheading?.trim(),
-  );
 
   const jumpToTeachers = () => {
     setActiveTab('teachers');
@@ -211,22 +208,6 @@ export function CourseDetailsPage({
 
       {/* Main content container (no nested box-in-box styling) */}
       <div className="max-w-3xl mx-auto px-4">
-        {/* Optional Offer Strip */}
-        {hasOfferBanner && (
-          <div className="mt-3 rounded-[10px] bg-[#FFF1E6] dark:bg-[#FCEADB] px-3 py-2 flex items-center gap-2 min-w-0">
-            {course.offerBannerHeading?.trim() && (
-              <span className="shrink-0 px-2 py-0.5 rounded-[5px] bg-[#EA5E13] text-white text-[11px] font-bold leading-tight whitespace-nowrap">
-                {course.offerBannerHeading.trim()}
-              </span>
-            )}
-            {course.offerBannerSubheading?.trim() && (
-              <span className="text-[12.5px] font-semibold text-[#231912] leading-snug">
-                {course.offerBannerSubheading.trim()}
-              </span>
-            )}
-          </div>
-        )}
-
         {/* 2. Centered Validity Badge & Course Name */}
         <div className="mt-4 text-center space-y-2">
           <span className="inline-flex items-center px-3 py-0.5 rounded-[6px] border border-slate-300/80 dark:border-outline-variant bg-slate-100 dark:bg-surface-high text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-700 dark:text-on-surface-variant tabular-nums">
@@ -341,20 +322,23 @@ export function CourseDetailsPage({
           ref={tabsRef}
           role="tablist"
           aria-label="Course details sections"
-          className="mt-5 border-b border-slate-200 dark:border-outline-variant/60 flex items-center gap-6 scroll-mt-16"
+          className="mt-5 relative w-full border-b border-slate-200 dark:border-outline-variant/60 flex items-center gap-8 scroll-mt-16"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'overview'}
             onClick={() => setActiveTab('overview')}
-            className={`pb-2.5 text-[14.5px] font-bold border-b-[2.5px] -mb-[1px] transition-colors cursor-pointer ${
+            className={`pb-3 text-[15px] font-bold transition-all cursor-pointer relative ${
               activeTab === 'overview'
-                ? 'border-[var(--brand-primary)] text-slate-900 dark:text-on-surface'
-                : 'border-transparent text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
+                ? 'text-slate-900 dark:text-on-surface'
+                : 'text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
             }`}
           >
             Overview
+            {activeTab === 'overview' && (
+              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--brand-primary)] rounded-full transition-all duration-300 animate-surface-enter" />
+            )}
           </button>
 
           <button
@@ -362,17 +346,15 @@ export function CourseDetailsPage({
             role="tab"
             aria-selected={activeTab === 'teachers'}
             onClick={() => setActiveTab('teachers')}
-            className={`pb-2.5 text-[14.5px] font-bold border-b-[2.5px] -mb-[1px] transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+            className={`pb-3 text-[15px] font-bold transition-all cursor-pointer relative inline-flex items-center gap-1.5 ${
               activeTab === 'teachers'
-                ? 'border-[var(--brand-primary)] text-slate-900 dark:text-on-surface'
-                : 'border-transparent text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
+                ? 'text-slate-900 dark:text-on-surface'
+                : 'text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
             }`}
           >
             <span>Teachers</span>
-            {teachers.length > 0 && (
-              <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-outline">
-                ({teachers.length})
-              </span>
+            {activeTab === 'teachers' && (
+              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--brand-primary)] rounded-full transition-all duration-300 animate-surface-enter" />
             )}
           </button>
         </div>
@@ -464,12 +446,13 @@ export function CourseDetailsPage({
                     {/* Left portrait with remembered background color + bottom experience overlay */}
                     <div
                       style={{
+                        backgroundColor: colors.bgLight,
                         ['--tint-light' as string]: colors.bgLight,
                         ['--tint-dark' as string]: colors.bgDark,
                         ['--tint-border-light' as string]: colors.borderLight,
                         ['--tint-border-dark' as string]: colors.borderDark,
                       }}
-                      className="theme-tint-surface relative w-[112px] sm:w-[132px] min-h-[132px] sm:min-h-[144px] shrink-0 overflow-hidden border-r flex items-center justify-center"
+                      className="theme-tint-surface relative w-[112px] sm:w-[132px] min-h-[132px] sm:min-h-[144px] shrink-0 overflow-hidden border-r flex items-center justify-center dark:bg-[var(--tint-dark)]"
                     >
                       {tch.avatarUrl ? (
                         <img
@@ -552,12 +535,13 @@ export function CourseDetailsPage({
               {/* Top portrait showcase with teacher's remembered background color */}
               <div
                 style={{
+                  backgroundColor: colors.bgLight,
                   ['--tint-light' as string]: colors.bgLight,
                   ['--tint-dark' as string]: colors.bgDark,
                   ['--tint-border-light' as string]: colors.borderLight,
                   ['--tint-border-dark' as string]: colors.borderDark,
                 }}
-                className="theme-tint-surface w-full h-[260px] sm:h-[300px] border-b flex items-end justify-center overflow-hidden shrink-0"
+                className="theme-tint-surface w-full h-[260px] sm:h-[300px] border-b flex items-end justify-center overflow-hidden shrink-0 dark:bg-[var(--tint-dark)]"
               >
                 {selectedTeacher.avatarUrl ? (
                   <img
