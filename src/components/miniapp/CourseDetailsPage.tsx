@@ -58,13 +58,10 @@ export function CourseDetailsPage({
 }: CourseDetailsPageProps) {
   const [activeTab, setActiveTab] = useState<'overview' | 'teachers'>('overview');
   const [selectedTeacher, setSelectedTeacher] = useState<CourseTeacherPublic | null>(null);
-  const [headerSolid, setHeaderSolid] = useState(false);
   const [autoScrollPaused, setAutoScrollPaused] = useState(false);
 
-  const bannerRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const scrollIndexRef = useRef(0);
 
   const teachers = Array.isArray(course.teachers) ? course.teachers : [];
   const shouldAutoScrollTeachers = teachers.length > VISIBLE_TEACHER_COUNT;
@@ -73,43 +70,25 @@ export function CourseDetailsPage({
   useEffect(() => {
     setActiveTab('overview');
     setSelectedTeacher(null);
-    scrollIndexRef.current = 0;
     if (stripRef.current) stripRef.current.scrollLeft = 0;
   }, [course.id]);
 
-  // Scroll-reactive header transition (floating pills over banner -> solid bar with title)
-  useEffect(() => {
-    const updateHeader = () => {
-      const bannerHeight = bannerRef.current?.offsetHeight ?? 200;
-      const threshold = Math.max(88, bannerHeight - 60);
-      setHeaderSolid(window.scrollY >= threshold);
-    };
-    updateHeader();
-    window.addEventListener('scroll', updateHeader, { passive: true });
-    window.addEventListener('resize', updateHeader, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', updateHeader);
-      window.removeEventListener('resize', updateHeader);
-    };
-  }, [course.id]);
-
-  // Auto-scroll teachers strip 1-by-1 when more than 3 teachers exist
+  // One-way infinite smooth auto-scroll for teachers mini strip (> 3 teachers)
   useEffect(() => {
     if (!shouldAutoScrollTeachers || autoScrollPaused) return;
     if (typeof window === 'undefined') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
-    const maxIndex = teachers.length - VISIBLE_TEACHER_COUNT;
     const timer = window.setInterval(() => {
       const el = stripRef.current;
       if (!el) return;
-      const next = scrollIndexRef.current >= maxIndex ? 0 : scrollIndexRef.current + 1;
-      scrollIndexRef.current = next;
-      el.scrollTo({
-        left: next * MINI_AVATAR_STEP_PX,
-        behavior: 'smooth',
-      });
-    }, 2200);
+      const maxScrollLeft = el.scrollWidth - el.clientWidth;
+      if (el.scrollLeft >= maxScrollLeft - 4) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
+      } else {
+        el.scrollBy({ left: MINI_AVATAR_STEP_PX, behavior: 'smooth' });
+      }
+    }, 2400);
 
     return () => window.clearInterval(timer);
   }, [shouldAutoScrollTeachers, autoScrollPaused, teachers.length]);
@@ -128,6 +107,9 @@ export function CourseDetailsPage({
   const endDateLabel = formatCourseEndDateLabel(course.endDate);
   const validityLabel = formatValidityLabel(course.validityDays, 'short');
   const categoryOrSubLabel = course.subcategoryName || course.categoryName || '';
+  const hasOfferBanner = Boolean(
+    course.offerBannerHeading?.trim() || course.offerBannerSubheading?.trim(),
+  );
 
   const jumpToTeachers = () => {
     setActiveTab('teachers');
@@ -137,61 +119,38 @@ export function CourseDetailsPage({
   };
 
   return (
-    <div className="w-full pb-8 animate-surface-enter">
-      {/* Scroll-reactive Header (before: floating circular icons over banner; after: solid theme bar with title) */}
-      <header
-        className={`fixed top-0 inset-x-0 z-30 transition-all duration-200 ${
-          headerSolid
-            ? 'bg-white/95 dark:bg-surface-lowest/95 border-b border-slate-200 dark:border-outline-variant backdrop-blur-md shadow-xs'
-            : 'bg-transparent border-b border-transparent pointer-events-none'
-        }`}
-      >
-        <div className="max-w-3xl mx-auto h-14 px-3.5 sm:px-4 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Go back"
-                className={`pointer-events-auto w-9 h-9 rounded-full inline-flex items-center justify-center shrink-0 transition-all duration-200 cursor-pointer ${
-                  headerSolid
-                    ? 'bg-transparent text-slate-900 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high'
-                    : 'bg-black/70 text-white backdrop-blur-sm hover:bg-black/85'
-                }`}
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-            )}
-
-            <span
-              className={`font-display text-[15px] sm:text-[16px] font-bold tracking-[-0.01em] text-slate-900 dark:text-on-surface truncate transition-opacity duration-200 ${
-                headerSolid ? 'opacity-100' : 'opacity-0 select-none'
-              }`}
+    <div className="w-full pb-32 animate-surface-enter">
+      {/* Stable, fixed header matching screenshot 33__1__2cefccc7.jpg */}
+      <header className="sticky top-0 z-30 h-16 px-3.5 sm:px-6 bg-white/95 dark:bg-surface-lowest/95 border-b border-slate-200 dark:border-outline-variant backdrop-blur-md flex items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Go back"
+              className="w-10 h-10 rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer text-slate-800 dark:text-on-surface"
             >
-              {course.name}
-            </span>
-          </div>
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={onShare}
-            aria-label="Share course"
-            className={`pointer-events-auto w-9 h-9 rounded-full inline-flex items-center justify-center shrink-0 transition-all duration-200 cursor-pointer ${
-              headerSolid
-                ? 'bg-transparent text-slate-900 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high'
-                : 'bg-black/70 text-white backdrop-blur-sm hover:bg-black/85'
-            }`}
-          >
-            <Share className="w-[18px] h-[18px]" />
-          </button>
+          <span className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] text-slate-900 dark:text-on-surface truncate">
+            {course.name}
+          </span>
         </div>
+
+        <button
+          type="button"
+          onClick={onShare}
+          aria-label="Share course"
+          className="w-10 h-10 rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer text-slate-800 dark:text-on-surface"
+        >
+          <Share className="w-[18px] h-[18px]" />
+        </button>
       </header>
 
-      {/* 1. Full-width Course Thumbnail touching top edge */}
-      <div
-        ref={bannerRef}
-        className="w-full max-w-3xl mx-auto aspect-[16/9] bg-slate-200 dark:bg-surface-lowest overflow-hidden"
-      >
+      {/* 1. Full-width 1080x540 Course Thumbnail (Aspect 2/1) */}
+      <div className="w-full max-w-3xl mx-auto aspect-[2/1] bg-slate-200 dark:bg-surface-lowest overflow-hidden shadow-xs">
         {course.thumbnailUrl ? (
           <img
             src={course.thumbnailUrl}
@@ -206,8 +165,24 @@ export function CourseDetailsPage({
         )}
       </div>
 
-      {/* Main content container (no nested box-in-box styling) */}
+      {/* Main content container */}
       <div className="max-w-3xl mx-auto px-4">
+        {/* Optional Offer Strip */}
+        {hasOfferBanner && (
+          <div className="mt-3 rounded-[10px] bg-[#FFF1E6] dark:bg-[#FCEADB] px-3 py-2 flex items-center gap-2 min-w-0">
+            {course.offerBannerHeading?.trim() && (
+              <span className="shrink-0 px-2 py-0.5 rounded-[5px] bg-[#EA5E13] text-white text-[11px] font-bold leading-tight whitespace-nowrap">
+                {course.offerBannerHeading.trim()}
+              </span>
+            )}
+            {course.offerBannerSubheading?.trim() && (
+              <span className="text-[12.5px] font-semibold text-[#231912] leading-snug">
+                {course.offerBannerSubheading.trim()}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* 2. Centered Validity Badge & Course Name */}
         <div className="mt-4 text-center space-y-2">
           <span className="inline-flex items-center px-3 py-0.5 rounded-[6px] border border-slate-300/80 dark:border-outline-variant bg-slate-100 dark:bg-surface-high text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-700 dark:text-on-surface-variant tabular-nums">
@@ -220,7 +195,7 @@ export function CourseDetailsPage({
 
         {/* 3. Theme-Matched Flat Course Summary Card */}
         <section className="mt-4 p-4 sm:p-5 rounded-[18px] bg-white dark:bg-surface-container border border-slate-200 dark:border-outline-variant/60 space-y-3">
-          {/* Teachers mini strip: smaller 36x36 portraits, strictly 3 in frame, auto-scrolls 1-by-1 if > 3 */}
+          {/* Teachers mini strip: smaller 36x36 portraits, strictly 3 in frame, smooth one-way left auto-scroll */}
           {teachers.length > 0 && (
             <div className="flex items-center gap-2.5 pb-1">
               <div
@@ -322,23 +297,20 @@ export function CourseDetailsPage({
           ref={tabsRef}
           role="tablist"
           aria-label="Course details sections"
-          className="mt-5 relative w-full border-b border-slate-200 dark:border-outline-variant/60 flex items-center gap-8 scroll-mt-16"
+          className="mt-5 border-b border-slate-200 dark:border-outline-variant/60 flex items-center gap-6 scroll-mt-20"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'overview'}
             onClick={() => setActiveTab('overview')}
-            className={`pb-3 text-[15px] font-bold transition-all cursor-pointer relative ${
+            className={`pb-2.5 text-[14.5px] font-bold border-b-[2.5px] -mb-[1px] transition-colors cursor-pointer ${
               activeTab === 'overview'
-                ? 'text-slate-900 dark:text-on-surface'
-                : 'text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
+                ? 'border-[var(--brand-primary)] text-slate-900 dark:text-on-surface'
+                : 'border-transparent text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
             }`}
           >
             Overview
-            {activeTab === 'overview' && (
-              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--brand-primary)] rounded-full transition-all duration-300 animate-surface-enter" />
-            )}
           </button>
 
           <button
@@ -346,24 +318,26 @@ export function CourseDetailsPage({
             role="tab"
             aria-selected={activeTab === 'teachers'}
             onClick={() => setActiveTab('teachers')}
-            className={`pb-3 text-[15px] font-bold transition-all cursor-pointer relative inline-flex items-center gap-1.5 ${
+            className={`pb-2.5 text-[14.5px] font-bold border-b-[2.5px] -mb-[1px] transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
               activeTab === 'teachers'
-                ? 'text-slate-900 dark:text-on-surface'
-                : 'text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
+                ? 'border-[var(--brand-primary)] text-slate-900 dark:text-on-surface'
+                : 'border-transparent text-slate-500 dark:text-outline hover:text-slate-800 dark:hover:text-on-surface-variant'
             }`}
           >
             <span>Teachers</span>
-            {activeTab === 'teachers' && (
-              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--brand-primary)] rounded-full transition-all duration-300 animate-surface-enter" />
+            {teachers.length > 0 && (
+              <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-outline">
+                ({teachers.length})
+              </span>
             )}
           </button>
         </div>
 
-        {/* 5. Tab Panels — directly on page background (no container inside container) */}
+        {/* 5. Tab Panels */}
         <div className="mt-5">
           {activeTab === 'overview' ? (
             <div className="space-y-7">
-              {/* Description (replaces "Select a Plan", rendered directly with NO card wrapper) */}
+              {/* Description */}
               <section className="space-y-3">
                 <h2 className="font-display text-[19px] font-bold tracking-[-0.015em] text-slate-900 dark:text-on-surface">
                   Description
@@ -377,7 +351,7 @@ export function CourseDetailsPage({
                 </p>
               </section>
 
-              {/* Frequently Asked Questions — standalone separated accordion cards (matches g_8b017969.jpg) */}
+              {/* Frequently Asked Questions */}
               {Array.isArray(course.faqs) && course.faqs.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="font-display text-[19px] font-bold tracking-[-0.015em] text-slate-900 dark:text-on-surface">
@@ -441,19 +415,16 @@ export function CourseDetailsPage({
                     key={tch.id}
                     type="button"
                     onClick={() => setSelectedTeacher(tch)}
-                    className="w-full rounded-[16px] border border-slate-200 dark:border-outline-variant/60 bg-white dark:bg-surface-container hover:border-[var(--brand-primary)]/70 overflow-hidden flex items-stretch text-left transition-all active:scale-[0.99] cursor-pointer"
+                    style={{
+                      ['--tint-light' as string]: colors.bgLight,
+                      ['--tint-dark' as string]: colors.bgDark,
+                      ['--tint-border-light' as string]: colors.borderLight,
+                      ['--tint-border-dark' as string]: colors.borderDark,
+                    }}
+                    className="theme-tint-surface w-full rounded-[16px] border border-slate-200 dark:border-outline-variant/60 hover:border-[var(--brand-primary)]/70 overflow-hidden flex items-stretch text-left transition-all active:scale-[0.99] cursor-pointer shadow-xs"
                   >
-                    {/* Left portrait with remembered background color + bottom experience overlay */}
-                    <div
-                      style={{
-                        backgroundColor: colors.bgLight,
-                        ['--tint-light' as string]: colors.bgLight,
-                        ['--tint-dark' as string]: colors.bgDark,
-                        ['--tint-border-light' as string]: colors.borderLight,
-                        ['--tint-border-dark' as string]: colors.borderDark,
-                      }}
-                      className="theme-tint-surface relative w-[112px] sm:w-[132px] min-h-[132px] sm:min-h-[144px] shrink-0 overflow-hidden border-r flex items-center justify-center dark:bg-[var(--tint-dark)]"
-                    >
+                    {/* Left portrait with admin-selected teacher background color + bottom experience overlay */}
+                    <div className="relative w-[112px] sm:w-[132px] min-h-[132px] sm:min-h-[144px] shrink-0 overflow-hidden border-r border-inherit flex items-center justify-center">
                       {tch.avatarUrl ? (
                         <img
                           src={tch.avatarUrl}
@@ -476,7 +447,7 @@ export function CourseDetailsPage({
                     </div>
 
                     {/* Right side: Name + Description */}
-                    <div className="flex-1 min-w-0 p-3.5 sm:p-4 flex flex-col justify-center gap-1.5">
+                    <div className="flex-1 min-w-0 p-3.5 sm:p-4 flex flex-col justify-center gap-1.5 bg-white/60 dark:bg-surface-container/60 backdrop-blur-xs">
                       <h3 className="font-display text-[15px] sm:text-[16px] font-bold text-slate-900 dark:text-on-surface leading-snug">
                         {tch.fullName}
                       </h3>
@@ -501,7 +472,7 @@ export function CourseDetailsPage({
         </div>
       </div>
 
-      {/* 6. Teacher Detail Bottom-Sheet Overlay (matches reference screenshot 00_77d72d6a.jpg) */}
+      {/* 6. Teacher Profile Overlay (Bottom sheet overlapping bottom bar layer cleanly) */}
       {selectedTeacher && (() => {
         const colors = resolveTeacherColors(selectedTeacher);
         return (
@@ -510,7 +481,7 @@ export function CourseDetailsPage({
             aria-modal="true"
             aria-label={`About ${selectedTeacher.fullName}`}
             onClick={() => setSelectedTeacher(null)}
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex flex-col justify-end items-center"
+            className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-[2px] flex flex-col justify-end items-center"
           >
             {/* Floating centered X close button OUTSIDE the sheet */}
             <div className="mb-3 flex items-center justify-center shrink-0">
@@ -532,16 +503,15 @@ export function CourseDetailsPage({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-lg max-h-[82vh] rounded-t-[24px] bg-white dark:bg-surface-container border-t border-x border-slate-200 dark:border-outline-variant shadow-2xl overflow-hidden flex flex-col animate-surface-enter"
             >
-              {/* Top portrait showcase with teacher's remembered background color */}
+              {/* Top portrait showcase with teacher's remembered background color across the entire top banner width */}
               <div
                 style={{
-                  backgroundColor: colors.bgLight,
                   ['--tint-light' as string]: colors.bgLight,
                   ['--tint-dark' as string]: colors.bgDark,
                   ['--tint-border-light' as string]: colors.borderLight,
                   ['--tint-border-dark' as string]: colors.borderDark,
                 }}
-                className="theme-tint-surface w-full h-[260px] sm:h-[300px] border-b flex items-end justify-center overflow-hidden shrink-0 dark:bg-[var(--tint-dark)]"
+                className="theme-tint-surface w-full h-[260px] sm:h-[300px] border-b border-inherit flex items-end justify-center overflow-hidden shrink-0"
               >
                 {selectedTeacher.avatarUrl ? (
                   <img
@@ -559,7 +529,7 @@ export function CourseDetailsPage({
               </div>
 
               {/* Details section */}
-              <div className="p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-4">
+              <div className="p-5 sm:p-6 pb-[max(2rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-4">
                 <h2 className="font-display text-xl font-extrabold text-center text-slate-900 dark:text-on-surface tracking-[-0.015em]">
                   {selectedTeacher.fullName}
                 </h2>

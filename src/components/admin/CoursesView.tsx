@@ -426,8 +426,8 @@ export function CoursesView({
     try {
       const uploaded = await uploadImageFileToDatabase(file, {
         category: 'course_thumbnail',
-        maxWidth: 960,
-        maxHeight: 720,
+        maxWidth: 1080,
+        maxHeight: 540,
         quality: 0.82,
       });
       setCourseForm((f) => ({ ...f, thumbnailUrl: uploaded.url }));

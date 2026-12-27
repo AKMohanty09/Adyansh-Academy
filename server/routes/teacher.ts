@@ -46,10 +46,16 @@ import type {
 } from '../../src/shared/types.ts';
 
 function getAssignedCourseIds(teacherId: string): Set<string> {
+  const tId = String(teacherId || '').trim();
+  if (!tId) return new Set();
   return new Set(
     store
       .read()
-      .courses.filter((c) => c.assignedTeacherId === teacherId && c.status !== 'archived')
+      .courses.filter(
+        (c) =>
+          c.status !== 'archived' &&
+          (c.assignedTeacherId === tId || (Array.isArray(c.teacherIds) && c.teacherIds.includes(tId))),
+      )
       .map((c) => c.id),
   );
 }
