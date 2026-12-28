@@ -750,7 +750,7 @@ export interface StudyMaterial {
   title: string;
   description?: string;
   materialType: 'pdf' | 'note' | 'link' | 'image';
-  sourceType?: 'upload' | 'aws_s3' | 'external_link';
+  sourceType?: 'upload' | 'google_drive' | 'aws_s3' | 'external_link';
   s3Key?: string;
   attachmentId?: string; // Private attachment UUID in private_attachments
   externalUrl?: string;
@@ -924,6 +924,7 @@ export type RecordedVideoProvider =
   | 'youtube'
   | 'vimeo'
   | 'bunny'
+  | 'google_drive'
   | 'aws_ivs'
   | 'aws_s3'
   | 'direct_hls'

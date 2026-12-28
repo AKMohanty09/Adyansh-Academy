@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { verifyToken } from './security.ts';
-import { extractAdminTokenFromRequest, verifyCookieMutationOrigin } from './authCookies.ts';
+import { isHttpsRequest, verifyCookieMutationOrigin } from './authCookies.ts';
 import { store } from './store.ts';
 import { resolveTeacherColors } from '../src/utils/teacherColors.ts';
 import type { TeacherAccount, TeacherPublicInfo } from '../src/shared/types.ts';
@@ -44,20 +44,20 @@ export function extractTeacherTokenFromRequest(req: Request): {
   return { token: undefined, viaCookie: false };
 }
 
-function isSecureCookie(req: Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase();
-  return proto === 'https' || process.env.NODE_ENV === 'production';
-}
-
 export function setTeacherSessionCookie(req: Request, res: Response, token: string, maxAgeMinutes = 480): void {
   const parts = [
     `${TEACHER_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
     `Max-Age=${Math.max(60, Math.round(maxAgeMinutes * 60))}`,
   ];
-  if (isSecureCookie(req)) parts.push('Secure');
+  if (isHttpsRequest(req)) {
+    parts.push('SameSite=None');
+    parts.push('Secure');
+    parts.push('Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
@@ -66,10 +66,16 @@ export function clearTeacherSessionCookie(req: Request, res: Response): void {
     `${TEACHER_SESSION_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
     'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
   ];
-  if (isSecureCookie(req)) parts.push('Secure');
+  if (isHttpsRequest(req)) {
+    parts.push('SameSite=None');
+    parts.push('Secure');
+    parts.push('Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 

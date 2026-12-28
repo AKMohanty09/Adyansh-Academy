@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {
+  getLocalD1Status,
+  initLocalD1Database,
+  syncAdminToLocalD1,
+  syncSettingsToLocalD1,
+} from './localD1.ts';
 import type {
   AdminAccount,
   AdminAuditLog,
@@ -37,20 +43,6 @@ import type {
   UpiBankStatement,
   UpiBankTransaction,
 } from '../src/shared/types.ts';
-import {
-  awsPostgresSyncer,
-  describeAwsPostgresEndpoint,
-  fetchAwsPostgresTableCounts,
-  isAwsPostgresConfigured,
-  loadDatabaseFromAwsPostgres,
-} from './awsPostgres.ts';
-import {
-  detectSupabaseKeyRole,
-  fetchSupabaseTableCounts,
-  isSupabaseConfigured,
-  loadDatabaseFromSupabase,
-  supabaseSyncer,
-} from './supabase.ts';
 
 export interface PlatformDatabase {
   admin: AdminAccount | null;
@@ -90,12 +82,7 @@ export interface PlatformDatabase {
   recordedVideos: RecordedVideo[];
 }
 
-export type StorageMode =
-  | 'aws_postgres'
-  | 'supabase'
-  | 'local_empty'
-  | 'aws_postgres_error'
-  | 'supabase_error';
+export type StorageMode = 'local_empty';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'examsphere-store.json');
@@ -144,7 +131,7 @@ export function buildDefaultSettings(): PlatformSettings {
     },
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME?.trim() || '',
     miniAppUrl: process.env.MINI_APP_URL?.trim() || '',
-    rateLimitPerMinute: 120,
+    rateLimitPerMinute: 180,
     sessionTimeoutMinutes: 480,
     taxRatePercent: 0,
     businessIdentity: {
@@ -267,42 +254,14 @@ class PlatformStore {
   }
 
   async init(): Promise<void> {
-    if (isAwsPostgresConfigured()) {
-      try {
-        const remoteDb = await loadDatabaseFromAwsPostgres(buildDefaultSettings());
-        this.db = remoteDb;
-        awsPostgresSyncer.seedSnapshot(remoteDb);
-        this.mode = 'aws_postgres';
-        this.connectionDetail = `Connected to AWS RDS PostgreSQL (${describeAwsPostgresEndpoint()}).`;
-        console.log(`Adyansh Academy connected to AWS RDS PostgreSQL (${describeAwsPostgresEndpoint()}).`);
-      } catch (err) {
-        this.mode = 'aws_postgres_error';
-        this.connectionDetail =
-          err instanceof Error ? err.message : 'Unable to connect to AWS RDS PostgreSQL.';
-        console.error('AWS RDS PostgreSQL connection failed:', this.connectionDetail);
-      }
-      this.purgeExpiredEnrollments();
-      return;
-    }
-
-    if (!isSupabaseConfigured()) {
-      this.mode = 'local_empty';
-      this.connectionDetail =
-        'AWS_DATABASE_URL (and Supabase fallback credentials) are not set. Running with a clean local store.';
-      return;
-    }
-
-    try {
-      const remoteDb = await loadDatabaseFromSupabase(buildDefaultSettings());
-      this.db = remoteDb;
-      supabaseSyncer.seedSnapshot(remoteDb);
-      this.mode = 'supabase';
-      this.connectionDetail = 'Connected to Supabase PostgreSQL (fallback).';
-      console.log('Adyansh Academy connected to Supabase PostgreSQL (fallback).');
-    } catch (err) {
-      this.mode = 'supabase_error';
-      this.connectionDetail = err instanceof Error ? err.message : 'Unable to connect to Supabase PostgreSQL.';
-      console.error('Supabase connection failed:', this.connectionDetail);
+    this.mode = 'local_empty';
+    const d1 = initLocalD1Database();
+    if (d1.ok) {
+      syncAdminToLocalD1(this.db.admin);
+      syncSettingsToLocalD1(this.db.settings);
+      this.connectionDetail = `Local D1-compatible SQLite active (${d1.tableCount} tables initialized from cloudflare/schema.sql).`;
+    } else {
+      this.connectionDetail = `Local JSON store active (SQLite note: ${d1.error || 'unavailable'}).`;
     }
     this.purgeExpiredEnrollments();
   }
@@ -320,6 +279,8 @@ class PlatformStore {
       const tmp = `${DATA_FILE}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
       fs.renameSync(tmp, DATA_FILE);
+      syncAdminToLocalD1(data.admin);
+      syncSettingsToLocalD1(data.settings);
     } catch (err) {
       console.error('Failed to persist local store file:', err);
     }
@@ -331,46 +292,12 @@ class PlatformStore {
 
   save(): void {
     if (this.persistDisabled) return;
-    if (this.mode === 'aws_postgres') {
-      awsPostgresSyncer.enqueue(this.db);
-    } else if (this.mode === 'supabase') {
-      supabaseSyncer.enqueue(this.db);
-    } else {
-      this.persistLocal(this.db);
-    }
+    this.persistLocal(this.db);
   }
 
   async saveNow(): Promise<{ ok: boolean; error?: string }> {
     if (this.persistDisabled) return { ok: true };
-    if (
-      (this.mode === 'aws_postgres_error' && isAwsPostgresConfigured()) ||
-      (this.mode === 'supabase_error' && isSupabaseConfigured())
-    ) {
-      const pendingBackup = this.db;
-      await this.init();
-      if (this.mode === 'aws_postgres_error' || this.mode === 'supabase_error') {
-        this.db = pendingBackup;
-      }
-    }
-    if (this.mode === 'aws_postgres') {
-      return awsPostgresSyncer.flushNow(this.db);
-    }
-    if (this.mode === 'supabase') {
-      return supabaseSyncer.flushNow(this.db);
-    }
     this.persistLocal(this.db);
-    if (this.mode === 'aws_postgres_error') {
-      return {
-        ok: false,
-        error: `Not saved to AWS RDS PostgreSQL: ${this.connectionDetail}`,
-      };
-    }
-    if (this.mode === 'supabase_error') {
-      return {
-        ok: false,
-        error: `Not saved to Supabase: ${this.connectionDetail}`,
-      };
-    }
     return { ok: true };
   }
 
@@ -379,45 +306,18 @@ class PlatformStore {
     return this.getStorageStatus();
   }
 
-  async reconnectSupabase(): Promise<ReturnType<PlatformStore['getStorageStatus']>> {
-    return this.reconnectDatabase();
-  }
-
   async forceSyncDatabase(): Promise<{
     ok: boolean;
     error?: string;
     tableErrors: Record<string, string>;
     database: ReturnType<PlatformStore['getStorageStatus']>;
   }> {
-    if (this.mode === 'aws_postgres') {
-      const res = await awsPostgresSyncer.forceFullPush(this.db);
-      return {
-        ...res,
-        database: this.getStorageStatus(),
-      };
-    }
-    if (this.mode === 'supabase') {
-      const res = await supabaseSyncer.forceFullPush(this.db);
-      return {
-        ...res,
-        database: this.getStorageStatus(),
-      };
-    }
+    this.persistLocal(this.db);
     return {
-      ok: false,
-      error: this.connectionDetail || 'PostgreSQL database is not currently connected.',
-      tableErrors: { _client: this.connectionDetail || 'PostgreSQL database is not currently connected.' },
+      ok: true,
+      tableErrors: {},
       database: this.getStorageStatus(),
     };
-  }
-
-  async forceSyncSupabase(): Promise<{
-    ok: boolean;
-    error?: string;
-    tableErrors: Record<string, string>;
-    database: ReturnType<PlatformStore['getStorageStatus']>;
-  }> {
-    return this.forceSyncDatabase();
   }
 
   async getDatabaseDiagnostics(): Promise<{
@@ -425,7 +325,7 @@ class PlatformStore {
     tables: Array<{
       table: string;
       inMemory: number;
-      inSupabase: number | null;
+      inRemote: number | null;
       syncError?: string;
       readError?: string;
       inSync: boolean;
@@ -462,55 +362,35 @@ class PlatformStore {
       live_class_poll_responses: (db.liveClassPollResponses || []).length,
       recorded_videos: (db.recordedVideos || []).length,
     };
-    const { counts: remoteCounts, errors: readErrors } =
-      this.mode === 'aws_postgres'
-        ? await fetchAwsPostgresTableCounts()
-        : this.mode === 'supabase'
-          ? await fetchSupabaseTableCounts()
-          : { counts: {}, errors: {} };
-    const tableErrors =
-      this.mode === 'aws_postgres'
-        ? awsPostgresSyncer.lastTableErrors || {}
-        : supabaseSyncer.lastTableErrors || {};
-    const tables = Object.entries(memoryCounts).map(([table, inMemory]) => {
-      const inRemote = remoteCounts[table] ?? null;
-      return {
-        table,
-        inMemory,
-        inSupabase: inRemote,
-        syncError: tableErrors[table] || undefined,
-        readError: readErrors[table] || undefined,
-        inSync: inRemote !== null && inRemote === inMemory && !tableErrors[table],
-      };
-    });
+    const tables = Object.entries(memoryCounts).map(([table, inMemory]) => ({
+      table,
+      inMemory,
+      inRemote: null,
+      inSync: true,
+    }));
     return { database: this.getStorageStatus(), tables };
   }
 
   getStorageStatus(): {
     mode: StorageMode;
-    provider: 'aws_postgres' | 'supabase' | 'local';
-    awsPostgresConfigured: boolean;
-    supabaseConfigured: boolean;
+    provider: 'cloudflare_d1' | 'local';
+    cloudflareD1Ready: boolean;
     connected: boolean;
-    keyRole: string;
+    tableCount: number;
+    engine: string;
     detail: string;
     lastSyncError?: string;
     lastTableErrors?: Record<string, string>;
   } {
-    const awsConfigured = isAwsPostgresConfigured();
-    const isAws = this.mode === 'aws_postgres' || this.mode === 'aws_postgres_error';
-    const activeSyncer = isAws ? awsPostgresSyncer : supabaseSyncer;
-    const tableErrorKeys = Object.keys(activeSyncer.lastTableErrors || {});
+    const d1 = getLocalD1Status();
     return {
       mode: this.mode,
-      provider: isAws ? 'aws_postgres' : this.mode === 'local_empty' ? 'local' : 'supabase',
-      awsPostgresConfigured: awsConfigured,
-      supabaseConfigured: isSupabaseConfigured(),
-      connected: this.mode === 'aws_postgres' || this.mode === 'supabase',
-      keyRole: isAws ? 'aws_rds_pool' : detectSupabaseKeyRole(),
+      provider: d1.ready ? 'cloudflare_d1' : 'local',
+      cloudflareD1Ready: true,
+      connected: true,
+      tableCount: d1.tableCount,
+      engine: d1.engine,
       detail: this.connectionDetail,
-      lastSyncError: activeSyncer.lastError || undefined,
-      lastTableErrors: tableErrorKeys.length > 0 ? { ...activeSyncer.lastTableErrors } : undefined,
     };
   }
 

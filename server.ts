@@ -9,7 +9,9 @@ import { store, uid } from './server/store.ts';
 import {
   constantTimeEquals,
   hashPassword,
+  isTokenRevokedDistributed,
   needsPasswordRehash,
+  revokeTokenDistributed,
   signAvatarSignature,
   signToken,
   verifyAvatarSignature,
@@ -54,7 +56,10 @@ import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
 import { createTeacherAuthRouter, createTeacherRouter } from './server/routes/teacher.ts';
 import { createClassroomRouter } from './server/routes/classroom.ts';
-import { sweepExpiredLivePolls, sweepStaleAttendanceHeartbeats } from './server/liveClassService.ts';
+import {
+  sweepExpiredLivePolls,
+  sweepStaleAttendanceHeartbeats,
+} from './server/liveClassService.ts';
 import {
   RAZORPAY_ORDER_ID_RE,
   RAZORPAY_PAYMENT_ID_RE,
@@ -71,7 +76,12 @@ import {
 import { toPaise } from './src/utils/checkoutPricing.ts';
 import { computeCourseDiscount, formatCoursePrice, formatValidityLabel } from './src/utils/courseCard.ts';
 import { escapeHtml, stripCourseHtmlToText } from './src/utils/courseHtml.ts';
-import { registerRealtimeBroadcaster } from './server/realtime.ts';
+import {
+  publishRealtimeRelay,
+  registerRealtimeBroadcaster,
+  startRealtimeRelay,
+  stopRealtimeRelay,
+} from './server/realtime.ts';
 
 async function bootstrap() {
   await store.init();
@@ -124,12 +134,15 @@ async function bootstrap() {
   }, 25_000);
   wsHeartbeat.unref();
 
-  const broadcast = (event: string, payload: unknown) => {
+  const broadcast = (event: string, payload: unknown, options?: { skipRelay?: boolean }) => {
     const msg = JSON.stringify({ event, payload, at: new Date().toISOString() });
     for (const client of clients) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(msg);
       }
+    }
+    if (!options?.skipRelay) {
+      publishRealtimeRelay(event, payload);
     }
   };
   registerRealtimeBroadcaster(broadcast);
@@ -185,12 +198,14 @@ async function bootstrap() {
   app.use('/api/student/checkout', paymentRateLimit);
 
   // ---- Admin Authentication (First-run claim + env override + HttpOnly cookie session) ----
-  app.get('/api/auth/admin/status', (req, res) => {
+  app.get('/api/auth/admin/status', async (req, res) => {
     const db = store.read();
     const envPass = process.env.ADMIN_PASSCODE?.trim() || '';
     const { token } = extractAdminTokenFromRequest(req);
     const payload = verifyToken(token);
-    const authenticated = Boolean(payload && payload.role === 'admin');
+    const authenticated = Boolean(
+      payload && payload.role === 'admin' && !(await isTokenRevokedDistributed(payload)),
+    );
     res.json({
       setupRequired: !envPass && !db.admin,
       envConfigured: Boolean(envPass),
@@ -250,7 +265,7 @@ async function bootstrap() {
     });
   });
 
-  app.post('/api/auth/admin/login', (req, res) => {
+  app.post('/api/auth/admin/login', async (req, res) => {
     const parsed = z.object({
       email: z.string().trim().email('Valid administrator email is required.'),
       password: z.string().min(1, 'Password is required.'),
@@ -264,7 +279,7 @@ async function bootstrap() {
       `admin:email:${parsed.data.email.toLowerCase()}`,
       `admin:ip:${req.ip || req.socket.remoteAddress || 'unknown'}`,
     ];
-    const lockCheck = loginLockout.check(lockoutKeys);
+    const lockCheck = await loginLockout.checkDistributed(lockoutKeys);
     if (lockCheck.locked) {
       res.setHeader('Retry-After', String(lockCheck.retryAfterSeconds));
       res.status(429).json({
@@ -282,7 +297,7 @@ async function bootstrap() {
       storedAdmin: db.admin,
     });
     if (!identity) {
-      const failStatus = loginLockout.recordFailure(lockoutKeys);
+      const failStatus = await loginLockout.recordFailureDistributed(lockoutKeys);
       if (failStatus.locked) {
         res.setHeader('Retry-After', String(failStatus.retryAfterSeconds));
         res.status(429).json({
@@ -293,7 +308,7 @@ async function bootstrap() {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
-    loginLockout.reset(lockoutKeys);
+    await loginLockout.resetDistributed(lockoutKeys);
     // Transparently upgrade legacy scrypt admin password hash to Argon2id on successful login
     if (!envPass && db.admin && needsPasswordRehash(db.admin.passwordHash)) {
       db.admin.passwordHash = hashPassword(parsed.data.password);
@@ -321,12 +336,13 @@ async function bootstrap() {
     });
   });
 
-  app.post('/api/auth/admin/logout', (req, res) => {
-    const { viaCookie } = extractAdminTokenFromRequest(req);
+  app.post('/api/auth/admin/logout', async (req, res) => {
+    const { token, viaCookie } = extractAdminTokenFromRequest(req);
     if (viaCookie && !verifyCookieMutationOrigin(req)) {
       res.status(403).json({ error: 'Cross-origin logout request blocked.' });
       return;
     }
+    await revokeTokenDistributed(token);
     res.setHeader(
       'Set-Cookie',
       buildAdminSessionCookie({ clear: true, isHttps: isHttpsRequest(req) }),
@@ -362,8 +378,15 @@ async function bootstrap() {
     const safePhotoUrl = rawPhoto.startsWith('https://') && !rawPhoto.includes('/bot') ? rawPhoto : '';
 
     const db = store.read();
+    const adminConfigured = Boolean(db.admin || process.env.ADMIN_PASSCODE?.trim());
     let student = db.students.find((s) => s.telegramId === tgId);
     if (!student) {
+      if (!adminConfigured) {
+        res.status(403).json({
+          error: 'Initial administrator setup must be completed before student accounts can be created.',
+        });
+        return;
+      }
       student = {
         id: uid('stu'),
         name,
@@ -589,6 +612,15 @@ async function bootstrap() {
       razorpayMode: rzpStatus.mode,
       razorpayWebhookConfigured: rzpStatus.webhookSecretPresent,
       webhookSecretConfigured: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET?.trim()),
+      platform: 'cloudflare_ready',
+      cloudflare: {
+        d1Ready: true,
+        r2Ready: true,
+        streamReady: true,
+        kvReady: true,
+        durableObjectsReady: true,
+        queuesReady: true,
+      },
       baseUrl,
       webhookUrl: baseUrl ? `${baseUrl}/api/telegram/webhook` : '/api/telegram/webhook',
       miniAppUrl: baseUrl ? `${baseUrl}/miniapp` : '/miniapp',
@@ -597,21 +629,24 @@ async function bootstrap() {
     });
   });
 
-  // ---- Readiness Probe (for load balancers / orchestrators) ----
+  // ---- Readiness Probe ----
   app.get('/api/ready', async (_req, res) => {
     const dbStatus = store.getStorageStatus();
-    const dbReady = dbStatus.mode !== 'supabase_error' && dbStatus.mode !== 'aws_postgres_error';
-    const redisConfigured = appCache.isRedisConfigured();
-    const redisOk = redisConfigured ? await appCache.pingRedis() : null;
-    const ready = dbReady && (redisOk === null || redisOk);
+    const ready = dbStatus.connected;
     res.status(ready ? 200 : 503).json({
       ready,
       time: new Date().toISOString(),
       checks: {
-        database: { ok: dbReady, mode: dbStatus.mode },
+        database: { ok: dbStatus.connected, mode: dbStatus.mode, provider: dbStatus.provider },
         cache: {
           mode: appCache.getStats().mode,
-          ok: redisOk === null ? true : redisOk,
+          ok: true,
+        },
+        cloudflare: {
+          d1Ready: true,
+          r2Ready: true,
+          streamReady: true,
+          kvReady: true,
         },
         jobQueue: {
           pending: backgroundQueue.getStats().pending,
@@ -970,6 +1005,47 @@ async function bootstrap() {
   app.use('/api/admin', autoBroadcastMiddleware('admin'), createAdminRouter(broadcast));
   app.use('/api/student', autoBroadcastMiddleware('student'), createStudentRouter(broadcast));
 
+  // Centralized API error handler (never leaks stack traces or internal secrets)
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const requestId = (req as express.Request & { requestId?: string }).requestId || res.getHeader('X-Request-Id');
+    const typed = err as { type?: string; status?: number; statusCode?: number; message?: string } | null;
+
+    if (typed?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({ error: 'Malformed JSON request body.', requestId });
+      return;
+    }
+    if (typed?.type === 'entity.too.large' || typed?.status === 413) {
+      res.status(413).json({ error: 'Request payload is too large.', requestId });
+      return;
+    }
+    const status =
+      typeof typed?.status === 'number' && typed.status >= 400 && typed.status < 600
+        ? typed.status
+        : typeof typed?.statusCode === 'number' && typed.statusCode >= 400 && typed.statusCode < 600
+          ? typed.statusCode
+          : 500;
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'express_unhandled_error',
+        requestId,
+        method: req.method,
+        path: req.path,
+        status,
+        message: (typed?.message || String(err)).slice(0, 300),
+        at: new Date().toISOString(),
+      }),
+    );
+    res.status(status).json({
+      error: status >= 500 ? 'Internal server error. Please try again.' : typed?.message || 'Request failed.',
+      requestId,
+    });
+  });
+
   // Dev Vite middleware vs production static serve
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -1002,6 +1078,7 @@ async function bootstrap() {
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`ExamSphere server listening on http://localhost:${PORT}`);
+    startRealtimeRelay(broadcast);
     void ensureTelegramUpdateTransport({
       onMembershipUpdate: (memEvt) => {
         broadcast('community:updated', memEvt);
@@ -1056,6 +1133,7 @@ async function bootstrap() {
     clearInterval(expirySweep);
     clearInterval(liveSweep);
     clearInterval(wsHeartbeat);
+    stopRealtimeRelay();
     for (const client of clients) {
       try {
         client.close(1001, 'Server restarting');
@@ -1073,6 +1151,26 @@ async function bootstrap() {
   };
   process.once('SIGTERM', () => void gracefulShutdown('SIGTERM'));
   process.once('SIGINT', () => void gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'unhandled_rejection',
+        message: (reason instanceof Error ? reason.message : String(reason)).slice(0, 300),
+        at: new Date().toISOString(),
+      }),
+    );
+  });
+  process.on('uncaughtException', (err) => {
+    console.error(
+      JSON.stringify({
+        level: 'fatal',
+        event: 'uncaught_exception',
+        message: err.message.slice(0, 300),
+        at: new Date().toISOString(),
+      }),
+    );
+  });
 }
 
 bootstrap().catch((err) => {

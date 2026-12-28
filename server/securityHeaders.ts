@@ -23,12 +23,13 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   if (process.env.NODE_ENV === 'production' && !req.path.startsWith('/api/')) {
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://telegram.org",
+      "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://challenges.cloudflare.com https://telegram.org",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
-      "connect-src 'self' wss: https://api.razorpay.com https://lumberjack.razorpay.com https://*.supabase.co https://telegram.org",
-      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
+      "media-src 'self' blob: data: https://*.cloudflarestream.com https://*.videodelivery.net",
+      "connect-src 'self' wss: https://api.razorpay.com https://lumberjack.razorpay.com https://*.cloudflarestream.com https://*.videodelivery.net https://challenges.cloudflare.com https://telegram.org",
+      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://challenges.cloudflare.com https://*.cloudflarestream.com https://iframe.videodelivery.net https://www.youtube-nocookie.com https://player.vimeo.com https://drive.google.com",
       "object-src 'none'",
       "base-uri 'self'",
     ].join('; ');

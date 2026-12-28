@@ -176,7 +176,7 @@ export function inferActionLabel(method: string, url: string): { label: string; 
     return { label: 'Syncing Telegram', detail: 'Connecting with Telegram Bot API...' };
   }
   if (path.includes('/database')) {
-    return { label: 'Connecting database', detail: 'Refreshing Supabase connection...' };
+    return { label: 'Connecting database', detail: 'Refreshing Cloudflare D1 / storage connection...' };
   }
 
   if (m === 'DELETE') return { label: 'Deleting item', detail: 'Please wait a moment...' };

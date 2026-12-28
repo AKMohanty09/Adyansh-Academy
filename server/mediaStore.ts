@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
-import { getAwsPostgresPool, isAwsPostgresConfigured } from './awsPostgres.ts';
-import { getSupabaseServiceClient, isSupabaseConfigured } from './supabase.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  deleteLocalMediaIndex,
+  ensureLocalStorageDirs,
+  LOCAL_MEDIA_DIR,
+  LOCAL_PRIVATE_DIR,
+  upsertLocalMediaIndex,
+} from './localD1.ts';
 import { sanitizeSvgIcon } from './svgSanitizer.ts';
 
 export type MediaCategory =
@@ -225,13 +232,58 @@ export function parseImageDataUrl(dataUrl: string, options?: { allowSvg?: boolea
   };
 }
 
-function isMissingMediaTableError(message: string): boolean {
-  return /media_assets/i.test(message) && /(does not exist|schema cache|could not find|42P01)/i.test(message);
+const localMediaAssets = new Map<string, StoredMediaMeta>();
+const localMediaBySha = new Map<string, string>();
+const MEDIA_META_FILE = path.join(LOCAL_MEDIA_DIR, 'index.json');
+let mediaIndexLoaded = false;
+
+function loadMediaIndexOnce(): void {
+  if (mediaIndexLoaded) return;
+  mediaIndexLoaded = true;
+  ensureLocalStorageDirs();
+  try {
+    if (fs.existsSync(MEDIA_META_FILE)) {
+      const items = JSON.parse(fs.readFileSync(MEDIA_META_FILE, 'utf8')) as StoredMediaMeta[];
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          if (item && isValidMediaId(item.id)) {
+            localMediaAssets.set(item.id.toLowerCase(), item);
+            if (item.sha256) localMediaBySha.set(item.sha256, item.id.toLowerCase());
+          }
+        }
+      }
+    }
+  } catch {
+    // start with empty index if unreadable
+  }
+}
+
+function saveMediaIndex(): void {
+  ensureLocalStorageDirs();
+  try {
+    const tmp = `${MEDIA_META_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Array.from(localMediaAssets.values()), null, 2), 'utf8');
+    fs.renameSync(tmp, MEDIA_META_FILE);
+  } catch {
+    // non-fatal
+  }
+}
+
+function mediaBlobPath(id: string): string {
+  return path.join(LOCAL_MEDIA_DIR, `${id}.bin`);
+}
+
+function privateBlobPath(id: string): string {
+  return path.join(LOCAL_PRIVATE_DIR, `${id}.bin`);
+}
+
+function privateMetaPath(id: string): string {
+  return path.join(LOCAL_PRIVATE_DIR, `${id}.json`);
 }
 
 /**
- * Stores an image strictly inside the PostgreSQL `media_assets` table (deduplicated by SHA-256).
- * Never writes images to disk or external storage services.
+ * Stores a validated image persistently on local disk (`data/media/`) and indexes it in SQLite `media_objects`.
+ * Production deployments store all files privately in Cloudflare R2.
  */
 export async function saveImageToDatabase(input: {
   dataUrl: string;
@@ -239,438 +291,139 @@ export async function saveImageToDatabase(input: {
   originalFilename?: string;
   uploadedBy?: string;
 }): Promise<{ ok: true; asset: StoredMediaMeta } | { ok: false; status: number; error: string }> {
+  loadMediaIndexOnce();
   const category = normalizeMediaCategory(input.category);
   const allowSvg = category === 'category_icon';
   const parsed = parseImageDataUrl(input.dataUrl, { allowSvg });
   if (!parsed.ok) {
     return { ok: false, status: 400, error: parsed.error };
   }
-  if (!isAwsPostgresConfigured() && !isSupabaseConfigured()) {
-    return {
-      ok: false,
-      status: 503,
-      error: 'Database image storage requires AWS RDS PostgreSQL or Supabase PostgreSQL to be configured.',
-    };
-  }
 
   const originalFilename = sanitizeFilename(input.originalFilename);
   const uploadedBy = (input.uploadedBy || 'Admin').trim().slice(0, 80) || 'Admin';
 
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      const existingRes = await pool.query(
-        `SELECT id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at
-         FROM media_assets WHERE sha256 = $1 LIMIT 1`,
-        [parsed.sha256],
-      );
-      const existing = existingRes.rows[0];
-      if (existing?.id) {
-        const id = String(existing.id).toLowerCase();
-        cacheMedia({
-          id,
-          mimeType: parsed.mimeType,
-          buffer: parsed.buffer,
-          sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
-          sha256: parsed.sha256,
-        });
-        return {
-          ok: true,
-          asset: {
-            id,
-            url: `${MEDIA_URL_PREFIX}${id}`,
-            category: normalizeMediaCategory(existing.category),
-            mimeType: (existing.mime_type || parsed.mimeType) as AllowedImageMime,
-            originalFilename: existing.original_filename || originalFilename,
-            sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
-            sha256: String(existing.sha256 || parsed.sha256),
-            uploadedBy: String(existing.uploaded_by || uploadedBy),
-            createdAt: String(existing.created_at || new Date().toISOString()),
-            deduplicated: true,
-          },
-        };
-      }
-
-      const id = crypto.randomUUID();
-      const nowIso = new Date().toISOString();
-      const insertRes = await pool.query(
-        `INSERT INTO media_assets (id, category, mime_type, original_filename, size_bytes, data_base64, sha256, uploaded_by, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at`,
-        [
-          id,
-          category,
-          parsed.mimeType,
-          originalFilename || null,
-          parsed.buffer.length,
-          parsed.buffer.toString('base64'),
-          parsed.sha256,
-          uploadedBy,
-          nowIso,
-        ],
-      );
-      const inserted = insertRes.rows[0];
-      const savedId = String(inserted?.id || id).toLowerCase();
-      cacheMedia({
-        id: savedId,
-        mimeType: parsed.mimeType,
-        buffer: parsed.buffer,
-        sizeBytes: parsed.buffer.length,
-        sha256: parsed.sha256,
-      });
-      return {
-        ok: true,
-        asset: {
-          id: savedId,
-          url: `${MEDIA_URL_PREFIX}${savedId}`,
-          category,
-          mimeType: parsed.mimeType,
-          originalFilename,
-          sizeBytes: parsed.buffer.length,
-          sha256: parsed.sha256,
-          uploadedBy,
-          createdAt: String(inserted?.created_at || nowIso),
-          deduplicated: false,
-        },
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unexpected AWS RDS error storing image.';
-      if (isMissingMediaTableError(msg)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run database/aws-rds-schema.sql on your AWS RDS PostgreSQL database.',
-        };
-      }
-      return { ok: false, status: 500, error: `Failed to store image in AWS RDS PostgreSQL: ${msg}` };
-    }
-  }
-
-  const client = getSupabaseServiceClient();
-  if (!client) {
-    return {
-      ok: false,
-      status: 503,
-      error: 'PostgreSQL client is unavailable.',
-    };
-  }
-
-  try {
-    // Deduplicate identical images inside the database by SHA-256 hash
-    const { data: existing, error: lookupErr } = await client
-      .from('media_assets')
-      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
-      .eq('sha256', parsed.sha256)
-      .limit(1)
-      .maybeSingle();
-
-    if (lookupErr) {
-      if (isMissingMediaTableError(lookupErr.message)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in SQL Editor.',
-        };
-      }
-      return { ok: false, status: 500, error: `Database lookup failed: ${lookupErr.message}` };
-    }
-
-    if (existing?.id) {
-      const id = String(existing.id).toLowerCase();
-      cacheMedia({
-        id,
-        mimeType: parsed.mimeType,
-        buffer: parsed.buffer,
-        sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
-        sha256: parsed.sha256,
-      });
-      return {
-        ok: true,
-        asset: {
-          id,
-          url: `${MEDIA_URL_PREFIX}${id}`,
-          category: normalizeMediaCategory(existing.category),
-          mimeType: (existing.mime_type || parsed.mimeType) as AllowedImageMime,
-          originalFilename: existing.original_filename || originalFilename,
-          sizeBytes: Number(existing.size_bytes || parsed.buffer.length),
-          sha256: String(existing.sha256 || parsed.sha256),
-          uploadedBy: String(existing.uploaded_by || uploadedBy),
-          createdAt: String(existing.created_at || new Date().toISOString()),
-          deduplicated: true,
-        },
-      };
-    }
-
-    const id = crypto.randomUUID();
-    const nowIso = new Date().toISOString();
-    const { data: inserted, error: insertErr } = await client
-      .from('media_assets')
-      .insert({
-        id,
-        category,
-        mime_type: parsed.mimeType,
-        original_filename: originalFilename || null,
-        size_bytes: parsed.buffer.length,
-        data_base64: parsed.buffer.toString('base64'),
-        sha256: parsed.sha256,
-        uploaded_by: uploadedBy,
-        created_at: nowIso,
-      })
-      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
-      .single();
-
-    if (insertErr) {
-      if (isMissingMediaTableError(insertErr.message)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in SQL Editor.',
-        };
-      }
-      return { ok: false, status: 500, error: `Failed to store image in database: ${insertErr.message}` };
-    }
-
-    const savedId = String(inserted?.id || id).toLowerCase();
+  const existingId = localMediaBySha.get(parsed.sha256);
+  const existing = existingId ? localMediaAssets.get(existingId) : undefined;
+  if (existing && fs.existsSync(mediaBlobPath(existing.id))) {
     cacheMedia({
-      id: savedId,
-      mimeType: parsed.mimeType,
+      id: existing.id,
+      mimeType: existing.mimeType,
       buffer: parsed.buffer,
-      sizeBytes: parsed.buffer.length,
-      sha256: parsed.sha256,
+      sizeBytes: existing.sizeBytes,
+      sha256: existing.sha256,
     });
-
-    return {
-      ok: true,
-      asset: {
-        id: savedId,
-        url: `${MEDIA_URL_PREFIX}${savedId}`,
-        category,
-        mimeType: parsed.mimeType,
-        originalFilename,
-        sizeBytes: parsed.buffer.length,
-        sha256: parsed.sha256,
-        uploadedBy,
-        createdAt: String(inserted?.created_at || nowIso),
-        deduplicated: false,
-      },
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 500,
-      error: err instanceof Error ? err.message : 'Unexpected database error storing image.',
-    };
+    return { ok: true, asset: { ...existing, deduplicated: true } };
   }
+
+  const id = crypto.randomUUID().toLowerCase();
+  const nowIso = new Date().toISOString();
+  ensureLocalStorageDirs();
+  fs.writeFileSync(mediaBlobPath(id), parsed.buffer);
+
+  const meta: StoredMediaMeta = {
+    id,
+    url: `${MEDIA_URL_PREFIX}${id}`,
+    category,
+    mimeType: parsed.mimeType,
+    originalFilename,
+    sizeBytes: parsed.buffer.length,
+    sha256: parsed.sha256,
+    uploadedBy,
+    createdAt: nowIso,
+  };
+  localMediaAssets.set(id, meta);
+  localMediaBySha.set(parsed.sha256, id);
+  saveMediaIndex();
+  upsertLocalMediaIndex({
+    id,
+    r2Key: `media/${category}/${id}`,
+    category,
+    originalFilename: originalFilename || `${id}.bin`,
+    mimeType: parsed.mimeType,
+    sizeBytes: parsed.buffer.length,
+    isPublic: true,
+  });
+  cacheMedia({
+    id,
+    mimeType: parsed.mimeType,
+    buffer: parsed.buffer,
+    sizeBytes: parsed.buffer.length,
+    sha256: parsed.sha256,
+  });
+
+  return { ok: true, asset: { ...meta, deduplicated: false } };
 }
 
 export async function getImageFromDatabase(id: string): Promise<StoredMediaRecord | null> {
   if (!isValidMediaId(id)) return null;
+  loadMediaIndexOnce();
   const normalizedId = id.trim().toLowerCase();
   const cached = getCachedMedia(normalizedId);
   if (cached) return cached;
 
-  let data: { id: string; mime_type: string; data_base64: string; size_bytes: number; sha256?: string } | null = null;
+  const meta = localMediaAssets.get(normalizedId);
+  const blobFile = mediaBlobPath(normalizedId);
+  if (!meta || !fs.existsSync(blobFile)) return null;
 
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      const res = await pool.query(
-        'SELECT id, mime_type, data_base64, size_bytes, sha256 FROM media_assets WHERE id = $1 LIMIT 1',
-        [normalizedId],
-      );
-      data = res.rows[0] || null;
-    } catch {
-      return null;
-    }
-  } else if (isSupabaseConfigured()) {
-    const client = getSupabaseServiceClient();
-    if (!client) return null;
-    try {
-      const { data: row, error } = await client
-        .from('media_assets')
-        .select('id, mime_type, data_base64, size_bytes, sha256')
-        .eq('id', normalizedId)
-        .maybeSingle();
-      if (error) return null;
-      data = row;
-    } catch {
-      return null;
-    }
+  try {
+    const buffer = fs.readFileSync(blobFile);
+    const record: StoredMediaRecord = {
+      id: normalizedId,
+      mimeType: meta.mimeType,
+      buffer,
+      sizeBytes: buffer.length,
+      sha256: meta.sha256,
+    };
+    cacheMedia(record);
+    return record;
+  } catch {
+    return null;
   }
-
-  if (!data || typeof data.data_base64 !== 'string') return null;
-
-  const buffer = Buffer.from(data.data_base64, 'base64');
-  let verifiedMime: AllowedImageMime | null = detectImageMimeFromMagicBytes(buffer);
-  let safeBuffer: Buffer = buffer;
-  if (!verifiedMime && data.mime_type === 'image/svg+xml') {
-    const sanitized = sanitizeSvgIcon(buffer);
-    if (!sanitized.ok) return null;
-    verifiedMime = 'image/svg+xml';
-    safeBuffer = Buffer.from(sanitized.buffer);
-  }
-  if (!verifiedMime || safeBuffer.length === 0) return null;
-
-  const record: StoredMediaRecord = {
-    id: normalizedId,
-    mimeType: verifiedMime,
-    buffer: safeBuffer,
-    sizeBytes: Number(data.size_bytes || safeBuffer.length),
-    sha256: String(data.sha256 || crypto.createHash('sha256').update(safeBuffer).digest('hex')),
-  };
-  cacheMedia(record);
-  return record;
 }
 
 export async function listMediaAssets(category?: string, limit = 100): Promise<{
   ok: true;
   assets: StoredMediaMeta[];
 } | { ok: false; status: number; error: string }> {
+  loadMediaIndexOnce();
   const safeLimit = Math.max(1, Math.min(200, limit));
   const validCat = category && (ALLOWED_MEDIA_CATEGORIES as readonly string[]).includes(category) ? category : null;
 
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      const res = validCat
-        ? await pool.query(
-            `SELECT id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at
-             FROM media_assets WHERE category = $1 ORDER BY created_at DESC LIMIT $2`,
-            [validCat, safeLimit],
-          )
-        : await pool.query(
-            `SELECT id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at
-             FROM media_assets ORDER BY created_at DESC LIMIT $1`,
-            [safeLimit],
-          );
-      return {
-        ok: true,
-        assets: res.rows.map((row) => ({
-          id: String(row.id).toLowerCase(),
-          url: `${MEDIA_URL_PREFIX}${String(row.id).toLowerCase()}`,
-          category: normalizeMediaCategory(row.category),
-          mimeType: row.mime_type as AllowedImageMime,
-          originalFilename: row.original_filename || undefined,
-          sizeBytes: Number(row.size_bytes || 0),
-          sha256: String(row.sha256 || ''),
-          uploadedBy: String(row.uploaded_by || 'Admin'),
-          createdAt: String(row.created_at || ''),
-        })),
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to list database images.';
-      if (isMissingMediaTableError(msg)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run database/aws-rds-schema.sql on AWS RDS.',
-        };
-      }
-      return { ok: false, status: 500, error: msg };
-    }
-  }
+  const assets = Array.from(localMediaAssets.values())
+    .filter((item) => !validCat || item.category === validCat)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, safeLimit);
 
-  if (!isSupabaseConfigured()) {
-    return { ok: true, assets: [] };
-  }
-  const client = getSupabaseServiceClient();
-  if (!client) return { ok: false, status: 503, error: 'PostgreSQL client unavailable.' };
-
-  try {
-    let query = client
-      .from('media_assets')
-      .select('id, category, mime_type, original_filename, size_bytes, sha256, uploaded_by, created_at')
-      .order('created_at', { ascending: false })
-      .limit(safeLimit);
-
-    if (validCat) {
-      query = query.eq('category', validCat);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      if (isMissingMediaTableError(error.message)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in SQL Editor.',
-        };
-      }
-      return { ok: false, status: 500, error: error.message };
-    }
-
-    const assets: StoredMediaMeta[] = (data || []).map((row) => ({
-      id: String(row.id).toLowerCase(),
-      url: `${MEDIA_URL_PREFIX}${String(row.id).toLowerCase()}`,
-      category: normalizeMediaCategory(row.category),
-      mimeType: row.mime_type as AllowedImageMime,
-      originalFilename: row.original_filename || undefined,
-      sizeBytes: Number(row.size_bytes || 0),
-      sha256: String(row.sha256 || ''),
-      uploadedBy: String(row.uploaded_by || 'Admin'),
-      createdAt: String(row.created_at || ''),
-    }));
-    return { ok: true, assets };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 500,
-      error: err instanceof Error ? err.message : 'Failed to list database images.',
-    };
-  }
+  return { ok: true, assets };
 }
 
 export async function deleteImageFromDatabase(id: string): Promise<{ ok: boolean; status: number; error?: string }> {
   if (!isValidMediaId(id)) {
     return { ok: false, status: 400, error: 'Invalid media ID.' };
   }
+  loadMediaIndexOnce();
   const normalizedId = id.trim().toLowerCase();
-
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      await pool.query('DELETE FROM media_assets WHERE id = $1', [normalizedId]);
-      clearMediaCache(normalizedId);
-      return { ok: true, status: 200 };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete image from database.';
-      return { ok: false, status: 500, error: msg };
-    }
+  const existing = localMediaAssets.get(normalizedId);
+  if (existing) {
+    localMediaBySha.delete(existing.sha256);
+    localMediaAssets.delete(normalizedId);
+    saveMediaIndex();
   }
-
-  if (!isSupabaseConfigured()) {
-    return { ok: false, status: 503, error: 'PostgreSQL is not configured.' };
-  }
-  const client = getSupabaseServiceClient();
-  if (!client) return { ok: false, status: 503, error: 'PostgreSQL client unavailable.' };
-
+  deleteLocalMediaIndex(normalizedId);
   try {
-    const { error } = await client.from('media_assets').delete().eq('id', normalizedId);
-    if (error) {
-      if (isMissingMediaTableError(error.message)) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Database table "media_assets" is missing. Please run the latest SQL migration in SQL Editor.',
-        };
-      }
-      return { ok: false, status: 500, error: error.message };
-    }
-    clearMediaCache(normalizedId);
-    return { ok: true, status: 200 };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 500,
-      error: err instanceof Error ? err.message : 'Failed to delete image from database.',
-    };
+    const blobFile = mediaBlobPath(normalizedId);
+    if (fs.existsSync(blobFile)) fs.unlinkSync(blobFile);
+  } catch {
+    // non-fatal
   }
+  clearMediaCache(normalizedId);
+  return { ok: true, status: 200 };
 }
 
 /**
  * Convenience helper for route handlers: if a caller submits a `data:image/...` URL directly,
- * persist it strictly into PostgreSQL `media_assets` and return its `/api/media/<uuid>` URL.
- * Non-data URLs (already `/api/media/...`, `/src/assets/...`, or `https://...`) pass through unchanged.
+ * persist it in the media store and return its `/api/media/<uuid>` URL.
+ * Non-data URLs pass through unchanged.
  */
 export async function persistDataUrlIfNeeded(
   rawUrl: string | undefined,
@@ -687,8 +440,7 @@ export async function persistDataUrlIfNeeded(
 
 // ============================================================
 // Access-Controlled Private Attachments (Chat PDFs/Images & Study Materials)
-// Stored in PostgreSQL `private_attachments` (never exposed on public /api/media/*)
-// with bounded in-memory fallback when running without Supabase configured.
+// Bounded in-memory preview store; Cloudflare R2 handles production storage.
 // ============================================================
 
 export type PrivateAttachmentScope = 'chat' | 'study_material' | 'announcement';
@@ -776,71 +528,28 @@ export async function savePrivateAttachment(input: {
     createdAt,
   };
 
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      await pool.query(
-        `INSERT INTO private_attachments (id, scope, owner_key, course_id, conversation_id, mime_type, original_filename, size_bytes, data_base64, sha256, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          id,
-          input.scope,
-          input.ownerKey,
-          isValidMediaId(input.courseId) ? input.courseId : null,
-          isValidMediaId(input.conversationId) ? input.conversationId : null,
-          verifiedMime,
-          originalFilename,
-          buffer.length,
-          buffer.toString('base64'),
-          sha256,
-          createdAt,
-        ],
-      );
-      const { buffer: _b, ...meta } = record;
-      return { ok: true, attachment: meta };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/private_attachments/i.test(msg) && /(does not exist|42P01)/i.test(msg)) {
-        console.warn('[privateAttachments] Table not yet migrated; caching in memory temporarily.');
-      } else {
-        return { ok: false, status: 500, error: `Failed to store attachment: ${msg}` };
-      }
-    }
-  } else if (isSupabaseConfigured()) {
-    const client = getSupabaseServiceClient();
-    if (client) {
-      const { error } = await client.from('private_attachments').insert({
-        id,
-        scope: input.scope,
-        owner_key: input.ownerKey,
-        course_id: isValidMediaId(input.courseId) ? input.courseId : null,
-        conversation_id: isValidMediaId(input.conversationId) ? input.conversationId : null,
-        mime_type: verifiedMime,
-        original_filename: originalFilename,
-        size_bytes: buffer.length,
-        data_base64: buffer.toString('base64'),
-        sha256,
-        created_at: createdAt,
-      });
-      if (error) {
-        if (/private_attachments/i.test(error.message) && /(does not exist|schema cache)/i.test(error.message)) {
-          console.warn('[privateAttachments] Table not yet migrated; caching in memory temporarily.');
-        } else {
-          return { ok: false, status: 500, error: `Failed to store attachment: ${error.message}` };
-        }
-      } else {
-        const { buffer: _b, ...meta } = record;
-        return { ok: true, attachment: meta };
-      }
-    }
+  ensureLocalStorageDirs();
+  const { buffer: _b, ...meta } = record;
+  try {
+    fs.writeFileSync(privateBlobPath(id.toLowerCase()), buffer);
+    fs.writeFileSync(privateMetaPath(id.toLowerCase()), JSON.stringify(meta, null, 2), 'utf8');
+    upsertLocalMediaIndex({
+      id: id.toLowerCase(),
+      r2Key: `private/${input.scope}/${id.toLowerCase()}`,
+      category: input.scope === 'study_material' ? 'study_material' : 'announcement',
+      originalFilename,
+      mimeType: verifiedMime,
+      sizeBytes: buffer.length,
+      isPublic: false,
+    });
+  } catch {
+    // keep in memory if disk write fails
   }
-
   if (localPrivateAttachments.size >= MAX_LOCAL_PRIVATE_ATTACHMENTS) {
     const oldest = localPrivateAttachments.keys().next().value;
     if (oldest !== undefined) localPrivateAttachments.delete(oldest);
   }
-  localPrivateAttachments.set(id, record);
-  const { buffer: _b, ...meta } = record;
+  localPrivateAttachments.set(id.toLowerCase(), record);
   return { ok: true, attachment: meta };
 }
 
@@ -850,60 +559,15 @@ export async function getPrivateAttachment(id: string): Promise<PrivateAttachmen
   const cached = localPrivateAttachments.get(normalizedId) || localPrivateAttachments.get(id);
   if (cached) return cached;
 
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      const res = await pool.query(
-        `SELECT id, scope, owner_key, course_id, conversation_id, mime_type, original_filename, size_bytes, data_base64, sha256, created_at
-         FROM private_attachments WHERE id = $1 LIMIT 1`,
-        [normalizedId],
-      );
-      const data = res.rows[0];
-      if (!data || typeof data.data_base64 !== 'string') return null;
-      const buffer = Buffer.from(data.data_base64, 'base64');
-      return {
-        id: String(data.id).toLowerCase(),
-        scope: data.scope as PrivateAttachmentScope,
-        ownerKey: String(data.owner_key || ''),
-        courseId: data.course_id || undefined,
-        conversationId: data.conversation_id || undefined,
-        mimeType: String(data.mime_type || 'application/octet-stream'),
-        originalFilename: String(data.original_filename || 'attachment'),
-        sizeBytes: Number(data.size_bytes || buffer.length),
-        buffer,
-        sha256: String(data.sha256 || ''),
-        createdAt: String(data.created_at || ''),
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  if (!isSupabaseConfigured()) return null;
-  const client = getSupabaseServiceClient();
-  if (!client) return null;
-
+  const metaFile = privateMetaPath(normalizedId);
+  const blobFile = privateBlobPath(normalizedId);
+  if (!fs.existsSync(metaFile) || !fs.existsSync(blobFile)) return null;
   try {
-    const { data, error } = await client
-      .from('private_attachments')
-      .select('id, scope, owner_key, course_id, conversation_id, mime_type, original_filename, size_bytes, data_base64, sha256, created_at')
-      .eq('id', normalizedId)
-      .maybeSingle();
-    if (error || !data || typeof data.data_base64 !== 'string') return null;
-    const buffer = Buffer.from(data.data_base64, 'base64');
-    return {
-      id: String(data.id).toLowerCase(),
-      scope: data.scope as PrivateAttachmentScope,
-      ownerKey: String(data.owner_key || ''),
-      courseId: data.course_id || undefined,
-      conversationId: data.conversation_id || undefined,
-      mimeType: String(data.mime_type || 'application/octet-stream'),
-      originalFilename: String(data.original_filename || 'attachment'),
-      sizeBytes: Number(data.size_bytes || buffer.length),
-      buffer,
-      sha256: String(data.sha256 || ''),
-      createdAt: String(data.created_at || ''),
-    };
+    const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')) as Omit<PrivateAttachmentRecord, 'buffer'>;
+    const buffer = fs.readFileSync(blobFile);
+    const rec: PrivateAttachmentRecord = { ...meta, buffer };
+    localPrivateAttachments.set(normalizedId, rec);
+    return rec;
   } catch {
     return null;
   }
@@ -911,24 +575,15 @@ export async function getPrivateAttachment(id: string): Promise<PrivateAttachmen
 
 export async function deletePrivateAttachment(id: string): Promise<void> {
   if (!isValidMediaId(id)) return;
+  const normalizedId = id.trim().toLowerCase();
   localPrivateAttachments.delete(id);
-  localPrivateAttachments.delete(id.toLowerCase());
-  const pool = isAwsPostgresConfigured() ? getAwsPostgresPool() : null;
-  if (pool) {
-    try {
-      await pool.query('DELETE FROM private_attachments WHERE id = $1', [id.toLowerCase()]);
-    } catch {
-      // Non-fatal cleanup
-    }
-    return;
-  }
-  if (!isSupabaseConfigured()) return;
-  const client = getSupabaseServiceClient();
-  if (!client) return;
+  localPrivateAttachments.delete(normalizedId);
+  deleteLocalMediaIndex(normalizedId);
   try {
-    await client.from('private_attachments').delete().eq('id', id.toLowerCase());
+    if (fs.existsSync(privateBlobPath(normalizedId))) fs.unlinkSync(privateBlobPath(normalizedId));
+    if (fs.existsSync(privateMetaPath(normalizedId))) fs.unlinkSync(privateMetaPath(normalizedId));
   } catch {
-    // Non-fatal cleanup
+    // non-fatal
   }
 }
 

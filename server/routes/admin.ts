@@ -462,7 +462,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       student.status = prev;
-      res.status(500).json({ error: saved.error || 'Failed to update student status in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update student status in storage.' });
       return;
     }
     res.json({ student });
@@ -510,7 +510,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
 
     const saved = await store.saveNow();
     if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to save enrollment to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save enrollment to storage.' });
       return;
     }
 
@@ -562,7 +562,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     store.addAudit(actor(req), 'Course Access Revoked', 'student', req.params.id, `Revoked course ${parsed.data.courseId}`);
     const saved = await store.saveNow();
     if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to revoke enrollment in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to revoke enrollment in storage.' });
       return;
     }
     res.json({ ok: true });
@@ -810,7 +810,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       if (createdCommunity) {
         db.communities = db.communities.filter((c) => c.id !== createdCommunity!.id);
       }
-      res.status(500).json({ error: saved.error || 'Failed to save course to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save course to storage.' });
       return;
     }
     broadcast('course:updated', { courseId: course.id });
@@ -931,7 +931,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(course, backup);
-      res.status(500).json({ error: saved.error || 'Failed to update course in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update course in storage.' });
       return;
     }
     broadcast('course:updated', { courseId: course.id });
@@ -962,7 +962,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.courses = db.courses.filter((c) => c.id !== copy.id);
-      res.status(500).json({ error: saved.error || 'Failed to duplicate course in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to duplicate course in storage.' });
       return;
     }
     res.status(201).json({ course: copy });
@@ -983,7 +983,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       store.addAudit(actor(req), 'Course Archived', 'course', course.id, course.name);
       const saved = await store.saveNow();
       if (!saved.ok) {
-        res.status(500).json({ error: saved.error || 'Failed to archive course in Supabase.' });
+        res.status(500).json({ error: saved.error || 'Failed to archive course in storage.' });
         return;
       }
       broadcast('course:updated', { courseId: course.id });
@@ -1005,7 +1005,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     store.addAudit(actor(req), 'Course Deleted', 'course', course.id, course.name);
     const saved = await store.saveNow();
     if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to delete course from Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to delete course from storage.' });
       return;
     }
     broadcast('course:updated', { courseId: course.id });
@@ -1038,7 +1038,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.subjects = db.subjects.filter((s) => s.id !== subject.id);
-      res.status(500).json({ error: saved.error || 'Failed to save subject to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save subject to storage.' });
       return;
     }
     res.status(201).json({ subject });
@@ -1067,7 +1067,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(subject, prev);
-      res.status(500).json({ error: saved.error || 'Failed to update subject in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update subject in storage.' });
       return;
     }
     res.json({ subject });
@@ -1124,7 +1124,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.chapters = db.chapters.filter((c) => c.id !== chapter.id);
-      res.status(500).json({ error: saved.error || 'Failed to save chapter to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save chapter to storage.' });
       return;
     }
     res.status(201).json({ chapter });
@@ -1152,7 +1152,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(chapter, prev);
-      res.status(500).json({ error: saved.error || 'Failed to update chapter in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update chapter in storage.' });
       return;
     }
     res.json({ chapter });
@@ -1321,7 +1321,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.mcqSets = db.mcqSets.filter((m) => m.id !== set.id);
-      res.status(500).json({ error: saved.error || 'Failed to save MCQ set to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save MCQ set to storage.' });
       return;
     }
     if (notificationDelivery) {
@@ -1384,7 +1384,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(set, prev);
-      res.status(500).json({ error: saved.error || 'Failed to update MCQ set in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update MCQ set in storage.' });
       return;
     }
     if (notificationDelivery) {
@@ -1515,7 +1515,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.questions = db.questions.filter((item) => item.id !== q.id);
-      res.status(500).json({ error: saved.error || 'Failed to save question to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save question to storage.' });
       return;
     }
     res.status(201).json({ question: q });
@@ -1558,7 +1558,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(q, prev);
-      res.status(500).json({ error: saved.error || 'Failed to update question in Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to update question in storage.' });
       return;
     }
     res.json({ question: q });
@@ -1621,7 +1621,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     if (!saved.ok) {
       const importedIds = new Set(imported.map((q) => q.id));
       db.questions = db.questions.filter((q) => !importedIds.has(q.id));
-      res.status(500).json({ error: saved.error || 'Failed to save imported questions to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save imported questions to storage.' });
       return;
     }
     res.json({ importedCount: imported.length, skippedCount: result.errorCount, rows: result.rows });
@@ -1838,7 +1838,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     store.addAudit(adminName, `Payment ${targetStatus}`, 'payment', payment.id, `${payment.orderCode}: ${decisionReason}`);
     const saved = await store.saveNow();
     if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to save payment decision to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save payment decision to storage.' });
       return;
     }
     broadcast('payment:updated', { paymentId: payment.id, status: payment.status });
@@ -2904,7 +2904,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       const saved = await store.saveNow();
       if (!saved.ok) {
         db.announcements = db.announcements.filter((a) => a.id !== ann.id);
-        res.status(500).json({ error: saved.error || 'Failed to schedule announcement in Supabase.' });
+        res.status(500).json({ error: saved.error || 'Failed to schedule announcement in storage.' });
         return;
       }
       broadcast('announcement:created', ann);
@@ -2927,7 +2927,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       db.announcements = db.announcements.filter((a) => a.id !== ann.id);
       const idSet = new Set(delivery.createdNotificationIds);
       db.notifications = db.notifications.filter((n) => !idSet.has(n.id));
-      res.status(500).json({ error: saved.error || 'Failed to save announcement to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save announcement to storage.' });
       return;
     }
 
@@ -3048,7 +3048,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     }
     const saved = await store.saveNow();
     if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to save support reply to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save support reply to storage.' });
       return;
     }
     broadcast('support:updated', { ticketId: ticket.id });
@@ -3352,14 +3352,14 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
 
   router.post('/database/sync-now', async (req, res) => {
     const result = await store.forceSyncDatabase();
-    const dbLabel = result.database.provider === 'aws_postgres' ? 'AWS RDS PostgreSQL' : 'Supabase';
+    const dbLabel = result.database.provider === 'cloudflare_d1' ? 'Cloudflare D1' : 'Local Store';
     store.addAudit(
       actor(req),
       `${dbLabel} Full Sync Triggered`,
       'database',
       result.database.provider,
       result.ok
-        ? `Force-pushed all in-memory records to ${dbLabel} cleanly.`
+        ? `Saved all records to ${dbLabel} cleanly.`
         : `Completed with errors: ${result.error || 'Unknown error'}`,
     );
     res.status(result.ok ? 200 : 207).json(result);
@@ -3539,7 +3539,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       Object.assign(db.settings, prev);
-      res.status(500).json({ error: saved.error || 'Failed to save settings to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save settings to storage.' });
       return;
     }
     await appCache.invalidate('public:platform_info');
@@ -3728,7 +3728,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     const saved = await store.saveNow();
     if (!saved.ok) {
       db.admin.passwordHash = prevHash;
-      res.status(500).json({ error: saved.error || 'Failed to save password change to Supabase.' });
+      res.status(500).json({ error: saved.error || 'Failed to save password change to storage.' });
       return;
     }
     res.json({ ok: true });

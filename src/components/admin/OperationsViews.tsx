@@ -1502,12 +1502,10 @@ export function SettingsView({
     miniAppUrl: string;
   } | null>(null);
   const [database, setDatabase] = useState<{
-    mode: 'aws_postgres' | 'supabase' | 'local_empty' | 'aws_postgres_error' | 'supabase_error';
-    provider?: 'aws_postgres' | 'supabase' | 'local';
-    awsPostgresConfigured?: boolean;
-    supabaseConfigured: boolean;
+    mode: 'local_empty';
+    provider?: 'cloudflare_d1' | 'local';
+    cloudflareD1Ready?: boolean;
     connected: boolean;
-    keyRole?: string;
     detail: string;
     lastSyncError?: string;
   } | null>(null);
@@ -1891,42 +1889,20 @@ export function SettingsView({
           <div className="space-y-0.5 min-w-0">
             <p className="text-xs text-slate-500">
               Database Connection
-              {database.provider === 'aws_postgres'
-                ? ' · AWS RDS PostgreSQL'
-                : database.keyRole
-                  ? ` · Key Role: ${database.keyRole}`
-                  : ''}
+              {database.provider === 'cloudflare_d1' ? ' · Cloudflare D1' : ' · Local Preview Store'}
             </p>
             <p
               className={`font-semibold ${
                 database.connected
                   ? 'text-emerald-700 dark:text-emerald-400'
-                  : database.mode === 'aws_postgres_error' || database.mode === 'supabase_error'
-                    ? 'text-red-700 dark:text-red-400'
-                    : 'text-amber-700 dark:text-amber-400'
+                  : 'text-amber-700 dark:text-amber-400'
               }`}
             >
-              {database.connected
-                ? database.mode === 'aws_postgres'
-                  ? 'AWS RDS PostgreSQL Connected'
-                  : 'Supabase PostgreSQL Connected (Fallback)'
-                : database.mode === 'aws_postgres_error'
-                  ? 'AWS RDS PostgreSQL Connection Error'
-                  : database.mode === 'supabase_error'
-                    ? 'Supabase Connection Error'
-                    : 'Empty Local Store (awaiting AWS_DATABASE_URL or Supabase config)'}
+              {database.provider === 'cloudflare_d1'
+                ? 'Cloudflare D1 Connected'
+                : 'Local Preview Store Active (Cloudflare D1 Ready)'}
             </p>
             <p className="text-xs text-slate-500 break-words">{database.lastSyncError || database.detail}</p>
-            {(database.keyRole === 'anon' || database.keyRole?.startsWith('publishable')) && (
-              <p className="text-xs font-medium text-red-700 dark:text-red-400">
-                Warning: You configured an anon/publishable key. Replace SUPABASE_SERVICE_ROLE_KEY with the service_role (secret) key from Supabase API settings.
-              </p>
-            )}
-            {database.keyRole?.startsWith('unknown') && (
-              <p className="text-xs font-medium text-red-700 dark:text-red-400">
-                Warning: SUPABASE_SERVICE_ROLE_KEY is not in a valid Supabase key format. Paste the exact &quot;service_role&quot; JWT or &quot;sb_secret_...&quot; key from Supabase Project Settings → API Keys into AI Studio Secrets.
-              </p>
-            )}
           </div>
           <button
             type="button"
@@ -1938,9 +1914,9 @@ export function SettingsView({
                 if (res.database) setDatabase(res.database);
                 if (res.database?.connected) {
                   toast.success(
-                    res.database.mode === 'aws_postgres'
-                      ? 'Reconnected to AWS RDS PostgreSQL.'
-                      : 'Reconnected to PostgreSQL.',
+                    res.database.provider === 'cloudflare_d1'
+                      ? 'Reconnected to Cloudflare D1.'
+                      : 'Storage refreshed.',
                   );
                 } else {
                   toast.error(res.database?.detail || 'Still unable to connect to database.');
@@ -1954,7 +1930,7 @@ export function SettingsView({
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium shrink-0 self-start sm:self-center disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${reconnectingDb ? 'animate-spin' : ''}`} />
-            {reconnectingDb ? 'Connecting...' : 'Reconnect Database'}
+            {reconnectingDb ? 'Connecting...' : 'Refresh Storage'}
           </button>
         </div>
       )}

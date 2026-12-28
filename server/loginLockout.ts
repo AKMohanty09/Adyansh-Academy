@@ -138,6 +138,70 @@ export class LoginLockoutTracker {
       if (key) this.buckets.delete(key);
     }
   }
+
+  private redisKey(key: string): string {
+    return `lockout:${this.normalizeKey(key)}`;
+  }
+
+  async checkDistributed(keys: string[]): Promise<LockoutStatus> {
+    const local = this.check(keys);
+    if (local.locked) return local;
+    const { appCache } = await import('./cache.ts');
+    if (!appCache.isRedisConfigured()) return local;
+    const windowSec = Math.max(60, Math.ceil(this.lockoutMs / 1000));
+    let minRemaining = local.remainingAttempts;
+    for (const rawKey of keys) {
+      const key = this.normalizeKey(rawKey);
+      if (!key) continue;
+      const count = await appCache.get<number>(this.redisKey(key));
+      if (typeof count === 'number' && Number.isFinite(count)) {
+        if (count >= this.maxAttempts) {
+          return { locked: true, retryAfterSeconds: windowSec, remainingAttempts: 0 };
+        }
+        minRemaining = Math.min(minRemaining, Math.max(0, this.maxAttempts - count));
+      }
+    }
+    return { locked: false, retryAfterSeconds: 0, remainingAttempts: minRemaining };
+  }
+
+  async recordFailureDistributed(keys: string[]): Promise<LockoutStatus> {
+    const local = this.recordFailure(keys);
+    const { appCache } = await import('./cache.ts');
+    if (!appCache.isRedisConfigured()) return local;
+    const windowSec = Math.max(60, Math.ceil(this.windowMs / 1000));
+    let locked = local.locked;
+    let minRemaining = local.remainingAttempts;
+    for (const rawKey of keys) {
+      const key = this.normalizeKey(rawKey);
+      if (!key) continue;
+      const count = await appCache.incrementCounter(this.redisKey(key), windowSec);
+      if (typeof count === 'number' && Number.isFinite(count)) {
+        if (count >= this.maxAttempts) {
+          locked = true;
+          minRemaining = 0;
+        } else {
+          minRemaining = Math.min(minRemaining, Math.max(0, this.maxAttempts - count));
+        }
+      }
+    }
+    return {
+      locked,
+      retryAfterSeconds: locked ? Math.ceil(this.lockoutMs / 1000) : 0,
+      remainingAttempts: minRemaining,
+    };
+  }
+
+  async resetDistributed(keys: string[]): Promise<void> {
+    this.reset(keys);
+    const { appCache } = await import('./cache.ts');
+    if (!appCache.isRedisConfigured()) return;
+    await Promise.all(
+      keys
+        .map((k) => this.normalizeKey(k))
+        .filter(Boolean)
+        .map((k) => appCache.invalidate(this.redisKey(k))),
+    );
+  }
 }
 
 export const loginLockout = new LoginLockoutTracker({

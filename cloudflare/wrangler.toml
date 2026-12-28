@@ -1,0 +1,122 @@
+# ADYANSH ACADEMY — Pure Cloudflare Workers Configuration
+# Replace placeholder IDs (<...>) after creating resources in your Cloudflare account.
+# NEVER commit secrets here — set secrets with `wrangler secret put <NAME>`.
+
+name = "adyansh-academy"
+main = "src/worker.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Serve built Vite React frontend (dist/) from Cloudflare Workers Static Assets + CDN
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/ws", "/ws/*"]
+
+# ---- D1 Relational SQL Database (primary) ----
+[[d1_databases]]
+binding = "DB"
+database_name = "adyansh-academy-db"
+database_id = "<REPLACE_WITH_D1_DATABASE_ID>"
+migrations_dir = "migrations"
+
+# ---- R2 Private Object Storage (PDFs, images, materials, avatars) ----
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "adyansh-academy-media"
+
+# ---- KV Namespace (sessions hot cache, rate limiting, public catalog cache) ----
+[[kv_namespaces]]
+binding = "CACHE_KV"
+id = "<REPLACE_WITH_KV_NAMESPACE_ID>"
+
+# ---- Durable Objects (real-time WebSocket hubs for Live Classrooms & Global Sync) ----
+[[durable_objects.bindings]]
+name = "CLASSROOM_HUB"
+class_name = "ClassroomHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ClassroomHub"]
+
+# ---- Queues (async emails, receipts, recording post-processing, leaderboard rebuilds) ----
+[[queues.producers]]
+binding = "JOBS_QUEUE"
+queue = "adyansh-academy-jobs"
+
+[[queues.consumers]]
+queue = "adyansh-academy-jobs"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+dead_letter_queue = "adyansh-academy-jobs-dlq"
+
+# ---- Cron Triggers (scheduled polls close, announcements, expiry sweeps) ----
+[triggers]
+crons = ["*/1 * * * *", "0 * * * *"]
+
+# ---- Public non-secret configuration variables ----
+[vars]
+ENVIRONMENT = "production"
+APP_NAME = "Adyansh Academy"
+TEACHER_EMAIL_DOMAIN = "adyansh.academy"
+EMAIL_FROM_ADDRESS = "noreply@yourdomain.com"
+ALLOWED_ORIGINS = "https://yourdomain.com,https://www.yourdomain.com"
+TURNSTILE_ENABLED = "false"
+
+# ---- Development Environment ----
+[env.dev]
+name = "adyansh-academy-dev"
+
+[env.dev.vars]
+ENVIRONMENT = "development"
+APP_NAME = "Adyansh Academy (Dev)"
+TEACHER_EMAIL_DOMAIN = "adyansh.academy"
+EMAIL_FROM_ADDRESS = "noreply@dev.yourdomain.com"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8787"
+TURNSTILE_ENABLED = "false"
+
+[[env.dev.d1_databases]]
+binding = "DB"
+database_name = "adyansh-academy-db-dev"
+database_id = "<REPLACE_WITH_DEV_D1_DATABASE_ID>"
+migrations_dir = "migrations"
+
+[[env.dev.r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "adyansh-academy-media-dev"
+
+[[env.dev.kv_namespaces]]
+binding = "CACHE_KV"
+id = "<REPLACE_WITH_DEV_KV_NAMESPACE_ID>"
+
+[[env.dev.durable_objects.bindings]]
+name = "CLASSROOM_HUB"
+class_name = "ClassroomHub"
+
+[[env.dev.queues.producers]]
+binding = "JOBS_QUEUE"
+queue = "adyansh-academy-jobs-dev"
+
+[[env.dev.queues.consumers]]
+queue = "adyansh-academy-jobs-dev"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+
+# Secrets to configure via `wrangler secret put <NAME>`:
+#   SESSION_SECRET               (32+ byte random string for HMAC token signing)
+#   SECRETS_ENCRYPTION_KEY       (32-byte key for encrypting Stream RTMPS keys in D1)
+#   ADMIN_BOOTSTRAP_EMAIL        (optional env override email for Super Admin)
+#   ADMIN_PASSCODE               (optional env override password for Super Admin)
+#   TURNSTILE_SECRET_KEY         (Cloudflare Turnstile server secret)
+#   CF_ACCOUNT_ID                (Cloudflare Account ID for Stream API)
+#   CF_STREAM_API_TOKEN          (Cloudflare API token scoped to Stream:Edit)
+#   CF_STREAM_WEBHOOK_SECRET     (Cloudflare Stream Webhook signing secret)
+#   CF_STREAM_SIGNING_KEY_ID     (Cloudflare Stream signing key ID for signed playback)
+#   CF_STREAM_SIGNING_KEY_PEM    (Cloudflare Stream signing key RSA PEM / JWK base64)
+#   RESEND_API_KEY               (External transactional email API key — e.g. Resend)
+#   RAZORPAY_KEY_ID              (Razorpay API Key ID)
+#   RAZORPAY_KEY_SECRET          (Razorpay API Key Secret)
+#   RAZORPAY_WEBHOOK_SECRET      (Razorpay Webhook signing secret)

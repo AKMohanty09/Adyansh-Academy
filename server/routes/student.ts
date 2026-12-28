@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { store, uid } from '../store.ts';
 import { verifyToken } from '../security.ts';
+import { appCache } from '../cache.ts';
 import { computeRemainingSeconds, scoreAttempt } from '../../src/utils/examEngine.ts';
 import { calendarDaysLeft } from '../../src/utils/expiry.ts';
 import {
@@ -640,70 +641,96 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
       return;
     }
 
-    const set = db.mcqSets.find((m) => m.id === attempt.mcqSetId)!;
-    const qs = db.questions.filter((q) => q.mcqSetId === set.id);
-    const ansMap: Record<string, number | null> = {};
-    for (const q of qs) ansMap[q.id] = attempt.answers[q.id]?.selectedIndex ?? null;
-
-    const timeTaken = Math.max(1, Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000));
-    const scored = scoreAttempt({
-      questions: qs,
-      answers: ansMap,
-      marksPerCorrect: set.marksPerCorrect,
-      negativeMarking: set.negativeMarking,
-      timeTakenSeconds: timeTaken,
-    });
-
-    // Race-safe check: only the FIRST submitted attempt for this student & MCQ set is official
-    const priorOfficial = db.practiceAttempts.find(
-      (a) => a.studentId === studentId && a.mcqSetId === attempt.mcqSetId && a.status === 'submitted' && a.id !== attempt.id,
-    );
-    const alreadySubmittedCount = db.practiceAttempts.filter(
-      (a) => a.studentId === studentId && a.mcqSetId === attempt.mcqSetId && a.status === 'submitted' && a.id !== attempt.id,
-    ).length;
-
-    attempt.attemptNumber = alreadySubmittedCount + 1;
-    attempt.isOfficial = !priorOfficial;
-    attempt.status = 'submitted';
-    attempt.submittedAt = new Date().toISOString();
-    attempt.result = scored;
-    const saved = await store.saveNow();
-    if (!saved.ok) {
-      res.status(500).json({ error: saved.error || 'Failed to save practice score to Supabase.' });
+    const lockKey = `lock:practice_submit:${studentId}:${attempt.mcqSetId}`;
+    const gotLock = await appCache.acquireLock(lockKey, 10, attempt.id);
+    if (!gotLock) {
+      res.status(409).json({ error: 'Submission is already being processed. Please wait a moment.' });
       return;
     }
 
-    const board = buildMcqSetLeaderboard(attempt.mcqSetId);
-    const myRow = board.find((r) => r.studentId === studentId);
+    try {
+      const set = db.mcqSets.find((m) => m.id === attempt.mcqSetId)!;
+      const qs = db.questions.filter((q) => q.mcqSetId === set.id);
+      const ansMap: Record<string, number | null> = {};
+      for (const q of qs) ansMap[q.id] = attempt.answers[q.id]?.selectedIndex ?? null;
 
-    if (attempt.isOfficial) {
-      broadcast('practice:leaderboard_updated', {
-        mcqSetId: attempt.mcqSetId,
-        studentId,
+      const timeTaken = Math.max(1, Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000));
+      const scored = scoreAttempt({
+        questions: qs,
+        answers: ansMap,
+        marksPerCorrect: set.marksPerCorrect,
+        negativeMarking: set.negativeMarking,
+        timeTakenSeconds: timeTaken,
       });
+
+      // Re-check idempotency after acquiring lock
+      if (attempt.status === 'submitted' && attempt.result) {
+        const board = buildMcqSetLeaderboard(attempt.mcqSetId);
+        const myRow = board.find((r) => r.studentId === studentId);
+        res.json({
+          result: attempt.result,
+          review: [],
+          isOfficial: Boolean(attempt.isOfficial),
+          attemptNumber: attempt.attemptNumber || 1,
+          rank: myRow?.rank ?? null,
+          totalParticipants: board.length,
+        });
+        return;
+      }
+
+      // Race-safe check: only the FIRST submitted attempt for this student & MCQ set is official
+      const priorOfficial = db.practiceAttempts.find(
+        (a) => a.studentId === studentId && a.mcqSetId === attempt.mcqSetId && a.status === 'submitted' && a.id !== attempt.id,
+      );
+      const alreadySubmittedCount = db.practiceAttempts.filter(
+        (a) => a.studentId === studentId && a.mcqSetId === attempt.mcqSetId && a.status === 'submitted' && a.id !== attempt.id,
+      ).length;
+
+      attempt.attemptNumber = alreadySubmittedCount + 1;
+      attempt.isOfficial = !priorOfficial;
+      attempt.status = 'submitted';
+      attempt.submittedAt = new Date().toISOString();
+      attempt.result = scored;
+      const saved = await store.saveNow();
+      if (!saved.ok) {
+        res.status(500).json({ error: saved.error || 'Failed to save practice score to Supabase.' });
+        return;
+      }
+
+      const board = buildMcqSetLeaderboard(attempt.mcqSetId);
+      const myRow = board.find((r) => r.studentId === studentId);
+
+      if (attempt.isOfficial) {
+        broadcast('practice:leaderboard_updated', {
+          mcqSetId: attempt.mcqSetId,
+          studentId,
+        });
+      }
+
+      const review = set.showExplanations
+        ? qs.map((q) => ({
+            id: q.id,
+            questionText: q.questionText,
+            options: q.options,
+            selectedIndex: ansMap[q.id],
+            correctOptionIndex: q.correctOptionIndex,
+            explanation: q.explanation,
+            topicTag: q.topicTag,
+            isMarkedForReview: Boolean(attempt.answers[q.id]?.isMarkedForReview),
+          }))
+        : [];
+
+      res.json({
+        result: scored,
+        review,
+        isOfficial: attempt.isOfficial,
+        attemptNumber: attempt.attemptNumber,
+        rank: myRow?.rank ?? null,
+        totalParticipants: board.length,
+      });
+    } finally {
+      await appCache.releaseLock(lockKey);
     }
-
-    const review = set.showExplanations
-      ? qs.map((q) => ({
-          id: q.id,
-          questionText: q.questionText,
-          options: q.options,
-          selectedIndex: ansMap[q.id],
-          correctOptionIndex: q.correctOptionIndex,
-          explanation: q.explanation,
-          topicTag: q.topicTag,
-          isMarkedForReview: Boolean(attempt.answers[q.id]?.isMarkedForReview),
-        }))
-      : [];
-
-    res.json({
-      result: scored,
-      review,
-      isOfficial: attempt.isOfficial,
-      attemptNumber: attempt.attemptNumber,
-      rank: myRow?.rank ?? null,
-      totalParticipants: board.length,
-    });
   });
 
   router.get('/practice/:mcqSetId/leaderboard', (req, res) => {

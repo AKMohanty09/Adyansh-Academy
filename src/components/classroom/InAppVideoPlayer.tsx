@@ -1,48 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
-import { AlertCircle, Calendar, Clock, Loader2, Video, X } from 'lucide-react';
-import { createClassroomApi, getTokenForRole } from '../../lib/api';
-import { formatRecordedVideoMeta } from '../../utils/liveClassroom';
+import { AlertCircle, Calendar, Clock, RefreshCw, Video, X } from 'lucide-react';
+import { createClassroomApi } from '../../lib/api';
+import { formatRecordedVideoMeta, resolveVideoEmbedUrl } from '../../utils/liveClassroom';
+import type { RecordedVideoProvider } from '../../shared/types';
 
 interface InAppVideoPlayerProps {
   recordingId: string;
   liveClassId?: string | null;
   title: string;
-  classStartedAt: string;
+  classStartedAt?: string;
   classEndedAt?: string;
-  role: 'admin' | 'teacher' | 'student';
+  role: 'student' | 'admin' | 'teacher';
   onClose: () => void;
 }
 
 interface PlaybackPayload {
-  recording: {
-    id: string;
-    liveClassId?: string | null;
-    title: string;
-    classStartedAt: string;
-    classEndedAt?: string;
-    videoProvider: string;
-  };
-  playback: {
-    provider: string;
-    embedUrl: string;
-    isDirectVideo: boolean;
-    isHls: boolean;
-  };
+  id: string;
+  title: string;
+  videoProvider: RecordedVideoProvider;
+  playbackUrl: string;
+  thumbnailUrl?: string;
+  classStartedAt?: string;
+  classEndedAt?: string;
 }
 
 export function InAppVideoPlayer({
   recordingId,
-  liveClassId,
   title,
   classStartedAt,
   classEndedAt,
   role,
   onClose,
 }: InAppVideoPlayerProps) {
-  const [data, setData] = useState<PlaybackPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [playback, setPlayback] = useState<PlaybackPayload | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -50,87 +45,99 @@ export function InAppVideoPlayer({
     setLoading(true);
     setError('');
     const api = createClassroomApi(role);
+
     api
       .get<PlaybackPayload>(`/api/classroom/recordings/${encodeURIComponent(recordingId)}/playback`)
       .then((res) => {
-        if (active) setData(res);
+        if (!active) return;
+        setPlayback(res);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load recorded lecture.');
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to load lecture playback.');
       })
       .finally(() => {
         if (active) setLoading(false);
       });
+
     return () => {
       active = false;
     };
-  }, [recordingId, role]);
+  }, [recordingId, role, reloadSeq]);
 
-  // Attach Hls.js for private AWS IVS / HLS playlists with same-origin auth header scoping
+  const playbackUrl = playback?.playbackUrl || '';
+  const embedUrl = playback ? resolveVideoEmbedUrl(playback.videoProvider, playbackUrl) : null;
+  const isHls =
+    Boolean(playbackUrl) &&
+    !embedUrl &&
+    (playback?.videoProvider === 'aws_ivs' ||
+      playback?.videoProvider === 'direct_hls' ||
+      /\.m3u8(\?|$)/i.test(playbackUrl));
+
   useEffect(() => {
-    if (!data?.playback.isDirectVideo || !data.playback.isHls) return;
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
+    const el = videoRef.current;
+    if (!el || !playbackUrl || embedUrl) return;
 
-    const embedUrl = data.playback.embedUrl;
-    const token = getTokenForRole(role);
+    let hls: Hls | null = null;
+    let mediaRecoveryAttempts = 0;
+    let networkRecoveryAttempts = 0;
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        xhrSetup(xhr, requestUrl) {
-          try {
-            const target = new URL(requestUrl, window.location.origin);
-            // Attach portal auth ONLY to same-origin classroom HLS proxy routes — never to external URLs
-            if (target.origin === window.location.origin && target.pathname.startsWith('/api/classroom/')) {
-              if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-              xhr.setRequestHeader('X-Portal-Role', role);
-              xhr.withCredentials = true;
-            }
-          } catch {
-            // ignore URL parse error
+    if (isHls) {
+      if (el.canPlayType('application/vnd.apple.mpegurl')) {
+        el.src = playbackUrl;
+      } else if (Hls.isSupported()) {
+        hls = new Hls({
+          enableWorker: true,
+          manifestLoadingMaxRetry: 4,
+          levelLoadingMaxRetry: 4,
+          fragLoadingMaxRetry: 5,
+        });
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (!data.fatal || !hls) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveryAttempts < 3) {
+            networkRecoveryAttempts += 1;
+            window.setTimeout(() => hls?.startLoad(), 1000 * networkRecoveryAttempts);
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
+            mediaRecoveryAttempts += 1;
+            hls.recoverMediaError();
+          } else {
+            setError('Video stream interrupted. Tap Retry to refresh your playback link.');
           }
-        },
-      });
-      hls.loadSource(embedUrl);
-      hls.attachMedia(videoEl);
-      return () => {
-        hls.destroy();
-      };
+        });
+        hls.loadSource(playbackUrl);
+        hls.attachMedia(el);
+      } else {
+        setError('Your browser does not support HLS video streaming.');
+      }
+    } else {
+      el.src = playbackUrl;
     }
 
-    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      const isInternalProxy = embedUrl.startsWith('/api/classroom/recordings/');
-      if (isInternalProxy && token && role === 'student' && !embedUrl.includes('token=')) {
-        const sep = embedUrl.includes('?') ? '&' : '?';
-        videoEl.src = `${embedUrl}${sep}token=${encodeURIComponent(token)}`;
-      } else {
-        videoEl.src = embedUrl;
-      }
-    }
-  }, [data, role]);
+    return () => {
+      hls?.destroy();
+    };
+  }, [playbackUrl, embedUrl, isHls]);
 
   const meta = formatRecordedVideoMeta({
-    liveClassId: data?.recording?.liveClassId ?? liveClassId,
-    classStartedAt: data?.recording?.classStartedAt || classStartedAt,
-    classEndedAt: data?.recording?.classEndedAt ?? classEndedAt,
+    classStartedAt: playback?.classStartedAt || classStartedAt,
+    classEndedAt: playback?.classEndedAt || classEndedAt,
+    videoProvider: playback?.videoProvider,
   });
 
-  return (
+  const modal = (
     <div
-      className="fixed inset-0 z-[90] flex flex-col bg-slate-950/95 text-slate-100"
       role="dialog"
       aria-modal="true"
-      aria-label={`Recorded Video: ${title}`}
+      aria-label={title}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6"
     >
-      <header className="h-14 px-3 sm:px-5 border-b border-white/10 bg-slate-900/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-[10px] bg-[var(--brand-soft)] text-[var(--brand-primary-light)] flex items-center justify-center shrink-0">
-            <Video className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white truncate">{title}</h2>
-            <p className="text-[11px] text-slate-400 flex items-center gap-2 truncate">
+      <div className="w-full max-w-4xl rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden shadow-2xl">
+        <header className="px-4 py-3 border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-on-surface truncate">
+              {playback?.title || title}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-outline tabular-nums">
               <span className="inline-flex items-center gap-1">
                 <Calendar className="w-3 h-3" /> {meta.dateLabel}
               </span>
@@ -139,73 +146,62 @@ export function InAppVideoPlayer({
                   <Clock className="w-3 h-3" /> {meta.timeLabel}
                 </span>
               )}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close video player"
-          className="w-9 h-9 rounded-[10px] bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </header>
-
-      <div className="flex-1 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-        {loading && (
-          <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <Loader2 className="w-7 h-7 animate-spin text-[var(--brand-primary)]" />
-            <p className="text-sm font-semibold text-white">Verifying course access &amp; loading player…</p>
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="max-w-md w-full rounded-[16px] border border-red-500/30 bg-red-950/30 p-5 text-center space-y-2">
-            <AlertCircle className="w-7 h-7 text-red-400 mx-auto" />
-            <h3 className="text-sm font-bold text-white">Playback Unavailable</h3>
-            <p className="text-xs text-red-200/90 leading-relaxed">{error}</p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-2 inline-flex items-center px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
-            >
-              Close Player
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && data && (
-          <div className="w-full max-w-5xl space-y-3">
-            <div className="relative w-full aspect-video rounded-[16px] overflow-hidden bg-black border border-white/10 shadow-2xl">
-              {data.playback.isDirectVideo ? (
-                <video
-                  ref={videoRef}
-                  src={data.playback.isHls ? undefined : data.playback.embedUrl}
-                  controls
-                  playsInline
-                  controlsList="nodownload"
-                  className="w-full h-full object-contain bg-black"
-                />
-              ) : (
-                <iframe
-                  src={data.playback.embedUrl}
-                  title={title}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  className="w-full h-full border-0"
-                />
-              )}
+              {meta.durationLabel && <span>Duration: {meta.durationLabel}</span>}
             </div>
-            <p className="text-[11.5px] text-slate-400 text-center">
-              {meta.isLiveRecording
-                ? `Original live session date & time: ${meta.dateLabel} · ${meta.timeLabel}`
-                : `Recorded lecture uploaded on ${meta.dateLabel}`}
-            </p>
           </div>
-        )}
+          <button
+            type="button"
+            aria-label="Close video player"
+            onClick={onClose}
+            className="w-9 h-9 rounded-[10px] border border-slate-200 dark:border-outline-variant flex items-center justify-center text-slate-700 dark:text-on-surface hover:bg-slate-100 dark:hover:bg-surface-high cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </header>
+
+        <div className="aspect-video w-full bg-slate-950 relative flex items-center justify-center">
+          {loading ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-slate-300 animate-pulse">
+              <Video className="w-9 h-9 opacity-60" />
+              <span className="text-xs font-medium">Loading lecture video...</span>
+            </div>
+          ) : error || !playbackUrl ? (
+            <div className="max-w-sm px-6 text-center space-y-3 text-white">
+              <div className="w-11 h-11 mx-auto rounded-full bg-red-500/20 text-red-300 flex items-center justify-center">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <p className="font-display text-sm font-bold">
+                {error || 'Video stream URL is not available yet.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setReloadSeq((n) => n + 1)}
+                className="h-9 px-4 rounded-[10px] bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Retry
+              </button>
+            </div>
+          ) : embedUrl ? (
+            <iframe
+              title={playback?.title || title}
+              src={embedUrl}
+              allow="autoplay; fullscreen; picture-in-picture"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              controls
+              playsInline
+              poster={playback?.thumbnailUrl || undefined}
+              className="w-full h-full bg-black"
+            />
+          )}
+        </div>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

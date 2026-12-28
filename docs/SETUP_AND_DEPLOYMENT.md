@@ -1,45 +1,58 @@
 # ADYANSH ACADEMY — Setup, Integration & Deployment Guide
 
-## 1. Environment Variables
-Copy `.env.example` to `.env` (or configure in Settings → Secrets):
+## 1. Confirmed Production Architecture
+- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS v4 (light & dark themes preserved)
+- **Backend**: Node.js + Express + WebSocket (`server.ts`)
+- **Primary Database**: **Supabase PostgreSQL** (single source of truth; no AWS RDS migration)
+- **Media Storage**: **AWS S3** (private bucket, AES-256 SSE, presigned uploads)
+- **Media Delivery**: **AWS CloudFront** (OAC + canned & HLS wildcard signed URLs)
+- **Live Streaming**: **Amazon IVS** (low-latency OBS broadcast, optional ES384 signed playback JWTs, S3 auto-recording, EventBridge webhook)
+- **Cache & Distributed Rate Limits**: **Upstash Redis REST** (with bounded in-memory fallback)
 
-- `ADMIN_EMAIL` / `ADMIN_PASSCODE` — Optional admin login credentials. If unset, the Admin Portal shows a secure first-run password setup screen that hashes your password with `scrypt` and locks itself once claimed.
-- `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_S3_BUCKET` — Private AWS S3 bucket for Chapter PDFs and uploaded recorded videos (and optional IVS recordings).
-- `AWS_IVS_REGION` / `AWS_IVS_RECORDING_CONFIG_ARN` / `AWS_IVS_PLAYBACK_KEY_ARN` / `AWS_IVS_PLAYBACK_PRIVATE_KEY` — AWS IVS live classroom channels, optional S3 auto-recording, and optional signed playback. See `/docs/AWS_SETUP.md` for IAM & S3 CORS details.
-- `AWS_DATABASE_URL` / `AWS_DATABASE_SSL` — Primary managed PostgreSQL connection string (AWS RDS / Aurora PostgreSQL) initialized using `/database/aws-rds-schema.sql`.
-- `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` — Optional fallback when running on Supabase PostgreSQL instead of AWS RDS.
-- `TELEGRAM_BOT_TOKEN` — Token from `@BotFather`.
-- `TELEGRAM_BOT_USERNAME` — Your bot handle (without `@`).
-- `TELEGRAM_WEBHOOK_SECRET` — Secret sent in `X-Telegram-Bot-Api-Secret-Token` to verify webhook calls.
-- `MINI_APP_URL` — Public HTTPS URL of `/miniapp` registered in BotFather.
-- `UPI_ID` / `UPI_MERCHANT_NAME` — Used to generate real UPI QR payment intents.
-- `PAYMENT_WEBHOOK_SECRET` — HMAC-SHA256 secret used to verify `/api/payments/webhook`.
+See `/docs/AWS_PRODUCTION_SETUP.md` for full S3, CloudFront, IAM, IVS, EventBridge, authentication, and backup instructions.
 
-## 2. Telegram Bot & Mini App Setup
-1. Message `@BotFather` → `/newbot` and save the bot token in `TELEGRAM_BOT_TOKEN`.
-2. In BotFather, configure the Mini App / Menu Button URL to `https://<your-domain>/miniapp`.
-3. Register the webhook (also available in Admin → Telegram Bot Settings):
-   ```bash
-   curl -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
-     -d "url=https://<your-domain>/api/telegram/webhook" \
-     -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
-   ```
-4. Add your bot as Administrator (with *Invite Users via Link* and *Ban Users* permissions) to each course's private Telegram group.
+---
 
-## 3. Payment Verification Webhook
-- Student orders create a unique `order_code` with exact amount matching.
-- Uploaded screenshots and UTR references move orders to `verification_pending` (never automatically activating access).
-- Automated payment providers send signed webhooks to `POST /api/payments/webhook` with header `X-Webhook-Signature` (HMAC-SHA256 hex digest of the raw request body using `PAYMENT_WEBHOOK_SECRET`).
-- All webhook events are deduplicated by `provider_event_id`.
+## 2. Environment Variables
+Copy `.env.example` to `.env` (or configure via your hosting platform's secret manager — never commit secrets):
 
-## 4. PostgreSQL Schema & Migrations (AWS RDS & Supabase)
-- **New AWS RDS / Aurora PostgreSQL database**: Execute `/database/aws-rds-schema.sql` using `psql`.
-- **Existing database upgrade**: Execute `/database/migrations/20261227_shift_to_aws.sql` in your PostgreSQL / Supabase SQL Editor to safely migrate columns and constraints to AWS S3 & AWS IVS without losing any existing rows.
+- **Database**: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server-side only; RLS blocks `anon`/`authenticated`)
+- **Auth & Security**: `SESSION_SECRET`, `SECRETS_ENCRYPTION_KEY` (32+ random bytes for encrypting IVS stream keys at rest), `ADMIN_EMAIL`, `ADMIN_PASSCODE` (optional env override), `TEACHER_EMAIL_DOMAIN`
+- **AWS S3 & CloudFront**: `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`, `AWS_CLOUDFRONT_DOMAIN`, `AWS_CLOUDFRONT_KEY_PAIR_ID`, `AWS_CLOUDFRONT_PRIVATE_KEY`
+- **Amazon IVS**: `AWS_IVS_REGION`, `AWS_IVS_RECORDING_CONFIG_ARN`, `AWS_IVS_PLAYBACK_KEY_ARN`, `AWS_IVS_PLAYBACK_PRIVATE_KEY`, `IVS_WEBHOOK_SECRET`
+- **Redis**: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`
+- **Telegram**: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `MINI_APP_URL`
+- **Payments**: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `UPI_ID`, `UPI_MERCHANT_NAME`, `PAYMENT_WEBHOOK_SECRET`
 
-## 5. Build & Run
+---
+
+## 3. Supabase SQL Scripts (Run Manually in Supabase SQL Editor)
+- **Brand-New Empty Database**: Run `/database/supabase-production-fresh-schema.sql`
+- **Existing Live Production Database (Preserves All Data & Legacy Columns)**: Run `/database/migrations/20261228_live_supabase_reconciliation_aws_ivs.sql` (Section A read-only preflight → Section B additive transaction → Section C verification)
+
+*Note: Never skip taking a manual Supabase backup before running production SQL.*
+
+---
+
+## 4. Build, Test & Run
 ```bash
 npm install
+npx tsx --test server/*.test.ts src/utils/*.test.ts
 npm run build
 npm start
 ```
-The Express + WebSocket + Vite server listens on port `3000`.
+The server listens on port `3000` (configure `PORT` in your container runtime). Health & readiness probes:
+- `GET /api/health` — non-secret integration status flags
+- `GET /api/ready` — load-balancer readiness probe (database + Redis connectivity + media config booleans)
+
+---
+
+## 5. Horizontal Scaling & Staging Load Testing
+For 5,000+ concurrent learners:
+1. Run multiple stateless Node.js instances behind an HTTPS load balancer with sticky sessions for WebSocket upgrades (or add a Redis pub/sub adapter for multi-node live chat broadcasts).
+2. Enable **Upstash Redis** so rate limiting, cache invalidation (`SCAN`), and login lockouts are shared across instances.
+3. Serve all live video via **Amazon IVS CDN** and recorded HLS/PDFs via **CloudFront signed URLs** so Node.js never proxies heavy video bytes.
+4. Run the included configurable load-test script against **staging** before launch:
+   ```bash
+   node scripts/load-test.mjs --url https://<staging-domain> --concurrency 200 --duration 30
+   ```

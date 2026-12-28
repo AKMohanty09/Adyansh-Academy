@@ -1,113 +1,51 @@
-import type { AvailableCheckoutCoupon } from './checkoutPricing';
-
-export interface BillingDetailsInput {
-  fullName: string;
-  email: string;
-  mobile: string;
-}
-
-export interface BillingValidationResult {
-  valid: boolean;
-  errors: {
-    fullName?: string;
-    email?: string;
-    mobile?: string;
-  };
-  firstError?: string;
-}
-
 export function formatInrAmount(amount: number): string {
-  const num = Number(amount || 0);
-  if (!Number.isFinite(num)) return '0';
-  return Number.isInteger(num)
-    ? num.toLocaleString('en-IN')
-    : num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  const rounded = Math.round(num * 100) / 100;
+  const isWhole = Math.abs(rounded - Math.round(rounded)) < 0.001;
+  return rounded.toLocaleString('en-IN', {
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: isWhole ? 0 : 2,
+  });
 }
 
-export function formatCouponHeadline(coupon: Pick<AvailableCheckoutCoupon, 'discountType' | 'discountValue' | 'maxDiscountInr'>): string {
-  if (coupon.discountType === 'percentage') {
-    const pct = `${coupon.discountValue}% OFF`;
-    return coupon.maxDiscountInr
-      ? `${pct} (up to ₹${formatInrAmount(coupon.maxDiscountInr)})`
-      : pct;
-  }
-  return `₹${formatInrAmount(coupon.discountValue)} OFF`;
+export function formatAccessValidityLabel(validityDays?: number): string {
+  const days = Number(validityDays || 0);
+  if (!Number.isFinite(days) || days <= 0) return 'Lifetime Access';
+  const rounded = Math.round(days);
+  if (rounded === 1) return '1 Day Access';
+  return `${rounded} Days Access`;
 }
 
-export function formatCouponExpiryLabel(iso?: string): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return null;
-  return `Valid till ${date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-  })}`;
-}
-
-export function formatAccessValidityLabel(days?: number): string {
-  if (!days || days <= 0) return 'Full course access';
-  if (days >= 365 && days % 365 === 0) {
-    const years = days / 365;
-    return `${years} ${years === 1 ? 'Year' : 'Years'} validity`;
-  }
-  return `${days} days validity`;
-}
-
-export function validateBillingDetails(input: BillingDetailsInput): BillingValidationResult {
-  const cleanName = (input.fullName || '').trim();
-  const cleanEmail = (input.email || '').trim();
-  const cleanMobile = (input.mobile || '').trim();
-  const errors: BillingValidationResult['errors'] = {};
-
-  if (cleanName.length < 2) {
-    errors.fullName = 'Please enter your full name before paying.';
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    errors.email = 'Please enter a valid email address before paying.';
-  }
-  if (!/^[0-9+\-\s()]{8,20}$/.test(cleanMobile)) {
-    errors.mobile = 'Please enter a valid mobile number before paying.';
-  }
-
-  const firstError = errors.fullName || errors.email || errors.mobile;
-  return {
-    valid: !firstError,
-    errors,
-    firstError,
-  };
-}
-
-export function computeCheckoutSavingsBreakdown(params: {
+export interface CheckoutSavingsBreakdownInput {
   hasCourseDiscount: boolean;
   originalCoursePrice: number | null;
   billOriginalAmount: number;
   couponDiscountAmount: number;
-}): {
+}
+
+export interface CheckoutSavingsBreakdown {
   mrpPrice: number;
   batchDiscountAmount: number;
   couponDiscountAmount: number;
   totalDiscountAmount: number;
-} {
+}
+
+export function computeCheckoutSavingsBreakdown(
+  input: CheckoutSavingsBreakdownInput,
+): CheckoutSavingsBreakdown {
+  const base = Math.max(0, Number(input.billOriginalAmount) || 0);
   const mrpPrice =
-    params.hasCourseDiscount && params.originalCoursePrice !== null
-      ? params.originalCoursePrice
-      : params.billOriginalAmount;
+    input.hasCourseDiscount &&
+    typeof input.originalCoursePrice === 'number' &&
+    Number.isFinite(input.originalCoursePrice) &&
+    input.originalCoursePrice > base
+      ? Math.round(input.originalCoursePrice * 100) / 100
+      : Math.round(base * 100) / 100;
 
-  const batchDiscountAmount =
-    params.hasCourseDiscount && params.originalCoursePrice !== null
-      ? Math.max(0, Math.round((params.originalCoursePrice - params.billOriginalAmount) * 100) / 100)
-      : 0;
-
-  const couponDiscountAmount =
-    params.couponDiscountAmount > 0
-      ? Math.round(params.couponDiscountAmount * 100) / 100
-      : 0;
-
-  const totalDiscountAmount =
-    Math.round((batchDiscountAmount + couponDiscountAmount) * 100) / 100;
+  const batchDiscountAmount = Math.max(0, Math.round((mrpPrice - base) * 100) / 100);
+  const couponDiscountAmount = Math.max(0, Math.round((Number(input.couponDiscountAmount) || 0) * 100) / 100);
+  const totalDiscountAmount = Math.round((batchDiscountAmount + couponDiscountAmount) * 100) / 100;
 
   return {
     mrpPrice,
@@ -117,17 +55,99 @@ export function computeCheckoutSavingsBreakdown(params: {
   };
 }
 
-export type VerificationStageState = 'done' | 'active' | 'pending';
+export interface BillingDetailsInput {
+  fullName: string;
+  email: string;
+  mobile: string;
+}
+
+export interface BillingDetailsValidationResult {
+  valid: boolean;
+  errors: {
+    fullName?: string;
+    email?: string;
+    mobile?: string;
+  };
+  firstError?: string;
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function validateBillingDetails(
+  input: BillingDetailsInput,
+): BillingDetailsValidationResult {
+  const errors: { fullName?: string; email?: string; mobile?: string } = {};
+  const cleanName = String(input.fullName || '').trim();
+  const cleanEmail = String(input.email || '').trim();
+  const rawMobile = String(input.mobile || '').trim();
+  const digits = rawMobile.replace(/\D/g, '');
+
+  if (cleanName.length < 2) {
+    errors.fullName = 'Enter your full name (at least 2 characters).';
+  }
+  if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+    errors.email = 'Enter a valid email address for your receipt.';
+  }
+  if (digits.length < 10 || digits.length > 13) {
+    errors.mobile = 'Enter a valid 10-digit mobile number.';
+  }
+
+  const firstError = errors.fullName || errors.email || errors.mobile;
+  return {
+    valid: !firstError,
+    errors,
+    ...(firstError ? { firstError } : {}),
+  };
+}
+
+export function formatCouponExpiryLabel(expiresAt?: string): string {
+  if (!expiresAt) return '';
+  const ts = new Date(expiresAt).getTime();
+  if (!Number.isFinite(ts)) return '';
+  const now = Date.now();
+  if (ts < now) return 'Expired';
+  const today = new Date(now);
+  const exp = new Date(ts);
+  if (
+    today.getFullYear() === exp.getFullYear() &&
+    today.getMonth() === exp.getMonth() &&
+    today.getDate() === exp.getDate()
+  ) {
+    return 'Expires Today';
+  }
+  return `Expires ${exp.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+  })}`;
+}
+
+export function formatCouponHeadline(coupon: {
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  maxDiscountInr?: number;
+}): string {
+  const value = Math.max(0, Number(coupon.discountValue) || 0);
+  if (coupon.discountType === 'percentage') {
+    const pct = Math.round(value * 100) / 100;
+    const cap = Number(coupon.maxDiscountInr || 0);
+    return cap > 0 ? `${pct}% OFF (up to ₹${formatInrAmount(cap)})` : `${pct}% OFF`;
+  }
+  return `Flat ₹${formatInrAmount(value)} OFF`;
+}
+
+export type VerificationStepState = 'done' | 'active' | 'pending';
 
 export function getVerificationStepStates(
   activeStep: number,
   totalSteps: number,
-): VerificationStageState[] {
-  const states: VerificationStageState[] = [];
-  for (let i = 0; i < totalSteps; i += 1) {
-    if (i < activeStep) {
+): VerificationStepState[] {
+  const count = Math.max(0, Math.floor(totalSteps));
+  const clampedActive = Math.max(0, Math.floor(activeStep));
+  const states: VerificationStepState[] = [];
+  for (let i = 0; i < count; i++) {
+    if (i < clampedActive) {
       states.push('done');
-    } else if (i === activeStep) {
+    } else if (i === clampedActive) {
       states.push('active');
     } else {
       states.push('pending');

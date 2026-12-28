@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { store, uid } from '../store.ts';
 import {
   hashPassword,
+  isTokenRevokedDistributed,
   needsPasswordRehash,
+  revokeTokenDistributed,
   signToken,
   verifyPassword,
   verifyToken,
@@ -15,7 +17,6 @@ import {
   saveImageToDatabase,
   savePrivateAttachment,
 } from '../mediaStore.ts';
-import { deleteAwsS3ObjectSafely } from '../awsS3.ts';
 import {
   clearTeacherSessionCookie,
   extractTeacherTokenFromRequest,
@@ -165,10 +166,10 @@ export function createTeacherAuthRouter() {
   });
 
   // GET /api/auth/teacher/status
-  router.get('/status', (req, res) => {
+  router.get('/status', async (req, res) => {
     const { token } = extractTeacherTokenFromRequest(req);
     const payload = verifyToken(token);
-    if (!payload || payload.role !== 'teacher') {
+    if (!payload || payload.role !== 'teacher' || (await isTokenRevokedDistributed(payload))) {
       res.json({ authenticated: false, mustChangePassword: false, teacher: null });
       return;
     }
@@ -185,12 +186,13 @@ export function createTeacherAuthRouter() {
   });
 
   // POST /api/auth/teacher/logout
-  router.post('/logout', (req, res) => {
-    const { viaCookie } = extractTeacherTokenFromRequest(req);
+  router.post('/logout', async (req, res) => {
+    const { token, viaCookie } = extractTeacherTokenFromRequest(req);
     if (viaCookie && !verifyCookieMutationOrigin(req)) {
       res.status(403).json({ error: 'Cross-origin request blocked.' });
       return;
     }
+    await revokeTokenDistributed(token);
     clearTeacherSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -238,6 +240,10 @@ export function createTeacherAuthRouter() {
         `Teacher ${teacher.email} updated account password.`,
       );
       await store.saveNow();
+
+      // Invalidate the previous session token across all instances before issuing a new one
+      const { token: prevToken } = extractTeacherTokenFromRequest(req);
+      await revokeTokenDistributed(prevToken);
 
       const ttlMinutes = Math.max(60, store.read().settings.sessionTimeoutMinutes || 480);
       const token = signToken(
@@ -704,7 +710,6 @@ export function createTeacherRouter(broadcast: (event: string, payload: unknown)
       return;
     }
     if (mat.attachmentId) await deletePrivateAttachment(mat.attachmentId);
-    if (mat.s3Key) await deleteAwsS3ObjectSafely(mat.s3Key);
     db.studyMaterials = (db.studyMaterials || []).filter((m) => m.id !== mat.id);
     await store.saveNow();
     res.json({ ok: true });

@@ -1,10 +1,32 @@
 import crypto from 'node:crypto';
 import { hashSync as argon2HashSync, verifySync as argon2VerifySync } from '@node-rs/argon2';
 
+const CONFIGURED_SESSION_SECRET = (process.env.SESSION_SECRET || '').trim();
+if (process.env.NODE_ENV === 'production' && CONFIGURED_SESSION_SECRET.length < 16) {
+  console.warn(
+    '[Security] SESSION_SECRET is missing or shorter than 16 chars in production. ' +
+      'Sessions will invalidate on restart and across multiple instances.',
+  );
+}
 const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
+  CONFIGURED_SESSION_SECRET.length >= 16
+    ? CONFIGURED_SESSION_SECRET
     : crypto.randomBytes(32).toString('hex');
+
+const MAX_REVOKED_JTIS = 10_000;
+const revokedJtis = new Map<string, number>();
+
+function pruneRevokedJtis(nowSec = Math.floor(Date.now() / 1000)): void {
+  if (revokedJtis.size === 0) return;
+  for (const [jti, exp] of revokedJtis.entries()) {
+    if (exp <= nowSec) revokedJtis.delete(jti);
+  }
+  while (revokedJtis.size > MAX_REVOKED_JTIS) {
+    const oldest = revokedJtis.keys().next().value;
+    if (oldest === undefined) break;
+    revokedJtis.delete(oldest);
+  }
+}
 
 const ARGON2ID_OPTIONS = {
   algorithm: 2, // Argon2id (avoids TS2748 ambient const enum access under isolatedModules)
@@ -93,10 +115,59 @@ export function verifyToken(token: string | undefined): TokenPayload | null {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as TokenPayload;
     if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
     if (!parsed.sub || (parsed.role !== 'admin' && parsed.role !== 'student' && parsed.role !== 'teacher')) return null;
+    if (parsed.jti) {
+      const revokedUntil = revokedJtis.get(parsed.jti);
+      if (revokedUntil !== undefined) {
+        if (revokedUntil >= Math.floor(Date.now() / 1000)) return null;
+        revokedJtis.delete(parsed.jti);
+      }
+    }
     return parsed;
   } catch {
     return null;
   }
+}
+
+/**
+ * Revokes a verified token's jti locally until its natural expiration.
+ */
+export function revokeToken(token: string | undefined): { revoked: boolean; jti?: string; ttlSeconds?: number } {
+  const payload = verifyToken(token);
+  if (!payload || !payload.jti) return { revoked: false };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttlSeconds = Math.max(1, payload.exp - nowSec);
+  pruneRevokedJtis(nowSec);
+  revokedJtis.set(payload.jti, payload.exp);
+  return { revoked: true, jti: payload.jti, ttlSeconds };
+}
+
+/**
+ * Revokes a token both in-process and in Redis (when configured) so logout and
+ * password changes invalidate tokens across all horizontally scaled instances.
+ */
+export async function revokeTokenDistributed(token: string | undefined): Promise<boolean> {
+  const local = revokeToken(token);
+  if (!local.revoked || !local.jti || !local.ttlSeconds) return false;
+  const { appCache } = await import('./cache.ts');
+  if (appCache.isRedisConfigured()) {
+    await appCache.set(`revoked_jti:${local.jti}`, 1, local.ttlSeconds);
+  }
+  return true;
+}
+
+export async function isTokenRevokedDistributed(payload: TokenPayload | null): Promise<boolean> {
+  if (!payload || !payload.jti) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const localExp = revokedJtis.get(payload.jti);
+  if (localExp !== undefined && localExp >= nowSec) return true;
+  const { appCache } = await import('./cache.ts');
+  if (!appCache.isRedisConfigured()) return false;
+  const remote = await appCache.get<number>(`revoked_jti:${payload.jti}`);
+  if (remote) {
+    revokedJtis.set(payload.jti, payload.exp);
+    return true;
+  }
+  return false;
 }
 
 /**

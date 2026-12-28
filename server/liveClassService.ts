@@ -1,458 +1,303 @@
 import { store, uid } from './store.ts';
-import { isAwsS3Configured, listAwsIvsS3Recordings } from './awsS3.ts';
-import {
-  buildOverallClassLeaderboard,
-  buildPollLeaderboard,
-  buildStudentPollLeaderboardView,
-  pickAwsIvsAutoRecording,
-} from '../src/utils/liveClassroom.ts';
 import type {
   LiveClass,
   LiveClassAttendanceRecord,
-  LiveClassChatMessage,
   LiveClassPoll,
-  RecordedVideo,
+  LivePollLeaderboardRow,
+  OverallClassLeaderboardRow,
 } from '../src/shared/types.ts';
 
-const HEARTBEAT_STALE_MS = 55_000;
-const pendingIvsSyncClasses = new Set<string>();
+type Broadcaster = (event: string, payload: unknown) => void;
 
-/**
- * Closes any live poll whose server-side `closesAt` timestamp has elapsed.
- * Returns true if any poll changed state.
- */
-export function sweepExpiredLivePolls(
-  targetClassId?: string,
-  broadcast?: (event: string, payload?: unknown) => void,
-): boolean {
+const HEARTBEAT_GRACE_SECONDS = 40;
+
+export function sanitizeLiveClassForStudent(lc: LiveClass, hostName: string) {
+  return {
+    id: lc.id,
+    courseId: lc.courseId,
+    subjectId: lc.subjectId,
+    chapterId: lc.chapterId,
+    title: lc.title,
+    description: lc.description,
+    thumbnailUrl: lc.thumbnailUrl,
+    scheduledDate: lc.scheduledDate,
+    scheduledTime: lc.scheduledTime,
+    scheduledAt: lc.scheduledAt,
+    publishStatus: lc.publishStatus,
+    liveStatus: lc.liveStatus,
+    streamProvider: lc.streamProvider,
+    awsIvsPlaybackUrl: lc.awsIvsPlaybackUrl,
+    hostName,
+    startedAt: lc.startedAt,
+    endedAt: lc.endedAt,
+  };
+}
+
+export function sanitizePollForRole(
+  poll: LiveClassPoll,
+  role: 'admin' | 'teacher' | 'student',
+): LiveClassPoll {
+  if (role === 'student' && (poll.status === 'live' || poll.status === 'draft')) {
+    return {
+      ...poll,
+      correctOptionIndex: -1,
+    };
+  }
+  return poll;
+}
+
+export function sweepExpiredLivePolls(liveClassId?: string, broadcast?: Broadcaster): number {
   const db = store.read();
+  const polls = db.liveClassPolls || [];
+  if (polls.length === 0) return 0;
+
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  let changed = false;
+  let closedCount = 0;
 
-  for (const poll of db.liveClassPolls || []) {
-    if (targetClassId && poll.liveClassId !== targetClassId) continue;
+  for (const poll of polls) {
+    if (liveClassId && poll.liveClassId !== liveClassId) continue;
     if (poll.status !== 'live' || !poll.closesAt) continue;
-    const closeMs = new Date(poll.closesAt).getTime();
-    if (Number.isFinite(closeMs) && closeMs <= nowMs) {
-      poll.status = 'closed';
-      poll.closedAt = nowIso;
-      poll.updatedAt = nowIso;
-      changed = true;
-      broadcast?.('live_class:poll', {
-        classId: poll.liveClassId,
-        pollId: poll.id,
-        status: 'closed',
-      });
-    }
+    const closesMs = new Date(poll.closesAt).getTime();
+    if (!Number.isFinite(closesMs) || nowMs < closesMs) continue;
+
+    poll.status = 'closed';
+    poll.closedAt = nowIso;
+    poll.updatedAt = nowIso;
+    closedCount += 1;
+    broadcast?.('live_class:poll', {
+      liveClassId: poll.liveClassId,
+      pollId: poll.id,
+      status: 'closed',
+    });
   }
 
-  if (changed) store.save();
+  if (closedCount > 0) {
+    store.save();
+  }
+  return closedCount;
+}
+
+export function sweepStaleAttendanceHeartbeats(broadcast?: Broadcaster): number {
+  const db = store.read();
+  const records = db.liveClassAttendance || [];
+  if (records.length === 0) return 0;
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  let changed = 0;
+
+  for (const rec of records) {
+    if (!rec.isCurrentlyLive) continue;
+    const lastSeen = rec.lastHeartbeatAt || rec.lastJoinedAt;
+    const lastMs = new Date(lastSeen).getTime();
+    if (!Number.isFinite(lastMs)) continue;
+    if (nowMs - lastMs < HEARTBEAT_GRACE_SECONDS * 1000) continue;
+
+    rec.isCurrentlyLive = false;
+    rec.status = 'left';
+    rec.lastLeftAt = nowIso;
+    rec.updatedAt = nowIso;
+    rec.connectionEvents = [
+      ...(rec.connectionEvents || []).slice(-48),
+      {
+        type: 'disconnect_grace',
+        at: nowIso,
+        source: 'client_heartbeat',
+      },
+    ];
+    changed += 1;
+    broadcast?.('live_class:attendance', {
+      liveClassId: rec.liveClassId,
+      studentId: rec.studentId,
+      status: 'left',
+    });
+  }
+
+  if (changed > 0) {
+    store.save();
+  }
   return changed;
 }
 
-/**
- * Marks students who stopped sending heartbeats (e.g. closed tab abruptly or network dropped
- * without webhook firing yet) as offline/reconnecting so green live counts stay accurate.
- */
-export function sweepStaleAttendanceHeartbeats(
-  broadcast?: (event: string, payload?: unknown) => void,
-): number {
+export function recordStudentAttendanceHeartbeat(input: {
+  liveClassId: string;
+  studentId: string;
+  isLeaving?: boolean;
+}): LiveClassAttendanceRecord {
   const db = store.read();
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  const changedClassIds = new Set<string>();
-  let updated = 0;
-
-  for (const rec of db.liveClassAttendance || []) {
-    if (!rec.isCurrentlyLive) continue;
-    const cls = (db.liveClasses || []).find((c) => c.id === rec.liveClassId);
-    if (!cls || cls.liveStatus !== 'live') {
-      rec.isCurrentlyLive = false;
-      rec.status = 'left';
-      rec.lastLeftAt = rec.lastLeftAt || nowIso;
-      rec.updatedAt = nowIso;
-      changedClassIds.add(rec.liveClassId);
-      updated += 1;
-      continue;
-    }
-    const lastSeen = new Date(rec.lastHeartbeatAt || rec.lastJoinedAt).getTime();
-    if (Number.isFinite(lastSeen) && nowMs - lastSeen > HEARTBEAT_STALE_MS) {
-      const joinedMs = new Date(rec.lastJoinedAt).getTime();
-      const deltaSec = Number.isFinite(joinedMs)
-        ? Math.max(0, Math.round((lastSeen - joinedMs) / 1000))
-        : 0;
-      rec.totalDurationSeconds = (rec.totalDurationSeconds || 0) + Math.min(deltaSec, 8 * 3600);
-      rec.isCurrentlyLive = false;
-      rec.status = 'left';
-      rec.lastLeftAt = nowIso;
-      rec.connectionEvents = [
-        ...(rec.connectionEvents || []).slice(-49),
-        { type: 'disconnect_grace', at: nowIso, source: 'client_heartbeat' },
-      ];
-      rec.updatedAt = nowIso;
-      changedClassIds.add(rec.liveClassId);
-      updated += 1;
-    }
-  }
-
-  if (updated > 0) {
-    store.save();
-    for (const classId of changedClassIds) {
-      broadcast?.('live_class:attendance', { classId });
-    }
-  }
-  return updated;
-}
-
-export function markAllStudentsLeftOnClassEnd(classId: string): void {
-  const db = store.read();
+  db.liveClassAttendance = db.liveClassAttendance || [];
   const nowIso = new Date().toISOString();
-  for (const rec of db.liveClassAttendance || []) {
-    if (rec.liveClassId !== classId || !rec.isCurrentlyLive) continue;
-    const joinedMs = new Date(rec.lastJoinedAt).getTime();
-    const deltaSec = Number.isFinite(joinedMs)
-      ? Math.max(0, Math.round((Date.now() - joinedMs) / 1000))
-      : 0;
-    rec.totalDurationSeconds = (rec.totalDurationSeconds || 0) + Math.min(deltaSec, 8 * 3600);
+  const nowMs = Date.now();
+
+  let rec = db.liveClassAttendance.find(
+    (a) => a.liveClassId === input.liveClassId && a.studentId === input.studentId,
+  );
+
+  if (!rec) {
+    rec = {
+      id: uid('att'),
+      liveClassId: input.liveClassId,
+      studentId: input.studentId,
+      status: input.isLeaving ? 'left' : 'present',
+      isCurrentlyLive: !input.isLeaving,
+      firstJoinedAt: nowIso,
+      lastJoinedAt: nowIso,
+      lastHeartbeatAt: nowIso,
+      ...(input.isLeaving ? { lastLeftAt: nowIso } : {}),
+      reconnectCount: 0,
+      totalDurationSeconds: 0,
+      connectionEvents: [
+        {
+          type: input.isLeaving ? 'leave' : 'join',
+          at: nowIso,
+          source: 'client_heartbeat',
+        },
+      ],
+      updatedAt: nowIso,
+    };
+    db.liveClassAttendance.push(rec);
+    store.save();
+    return rec;
+  }
+
+  const prevMs = new Date(rec.lastHeartbeatAt || rec.lastJoinedAt || nowIso).getTime();
+  if (rec.isCurrentlyLive && Number.isFinite(prevMs) && nowMs > prevMs) {
+    const delta = Math.min(60, Math.round((nowMs - prevMs) / 1000));
+    rec.totalDurationSeconds = Math.max(0, (rec.totalDurationSeconds || 0) + delta);
+  }
+
+  if (input.isLeaving) {
     rec.isCurrentlyLive = false;
     rec.status = 'left';
     rec.lastLeftAt = nowIso;
     rec.connectionEvents = [
-      ...(rec.connectionEvents || []).slice(-49),
-      { type: 'leave', at: nowIso, source: 'class_end' },
+      ...(rec.connectionEvents || []).slice(-48),
+      { type: 'leave', at: nowIso, source: 'client_heartbeat' },
     ];
-    rec.updatedAt = nowIso;
-  }
-}
-
-export function recordStudentAttendanceJoin(classId: string, studentId: string): LiveClassAttendanceRecord {
-  const db = store.read();
-  const nowIso = new Date().toISOString();
-  db.liveClassAttendance = db.liveClassAttendance || [];
-  let rec = db.liveClassAttendance.find(
-    (a) => a.liveClassId === classId && a.studentId === studentId,
-  );
-  if (!rec) {
-    rec = {
-      id: uid('att'),
-      liveClassId: classId,
-      studentId,
-      status: 'present',
-      isCurrentlyLive: true,
-      firstJoinedAt: nowIso,
-      lastJoinedAt: nowIso,
-      lastHeartbeatAt: nowIso,
-      reconnectCount: 0,
-      totalDurationSeconds: 0,
-      connectionEvents: [{ type: 'join', at: nowIso, source: 'token_issue' }],
-      updatedAt: nowIso,
-    };
-    db.liveClassAttendance.push(rec);
   } else {
-    const isReconnect = !rec.isCurrentlyLive;
-    if (isReconnect) rec.reconnectCount = (rec.reconnectCount || 0) + 1;
-    rec.status = 'present';
+    const wasOffline = !rec.isCurrentlyLive;
+    if (wasOffline) {
+      rec.reconnectCount = (rec.reconnectCount || 0) + 1;
+      rec.lastJoinedAt = nowIso;
+      rec.connectionEvents = [
+        ...(rec.connectionEvents || []).slice(-48),
+        { type: 'reconnect', at: nowIso, source: 'client_heartbeat' },
+      ];
+    }
     rec.isCurrentlyLive = true;
-    rec.lastJoinedAt = nowIso;
-    rec.lastHeartbeatAt = nowIso;
-    rec.connectionEvents = [
-      ...(rec.connectionEvents || []).slice(-49),
-      { type: isReconnect ? 'reconnect' : 'join', at: nowIso, source: 'token_issue' },
-    ];
-    rec.updatedAt = nowIso;
+    rec.status = 'present';
   }
+
+  rec.lastHeartbeatAt = nowIso;
+  rec.updatedAt = nowIso;
+  store.save();
   return rec;
 }
 
-export function computeLiveAttendanceSummary(classId: string, courseId: string): {
-  liveCount: number;
-  offlineCount: number;
-  totalEnrolled: number;
-  totalJoinedEver: number;
-} {
+export function finalizeAttendanceOnClassEnd(liveClassId: string): void {
   const db = store.read();
-  const course = db.courses.find((c) => c.id === courseId);
-  const nowMs = Date.now();
-  const activeEnrolledIds = course?.isFree
-    ? new Set(db.students.filter((s) => s.status === 'active').map((s) => s.id))
-    : new Set(
-        db.enrollments
-          .filter(
-            (e) =>
-              e.courseId === courseId &&
-              e.status === 'active' &&
-              new Date(e.expiresAt).getTime() > nowMs,
-          )
-          .map((e) => e.studentId),
-      );
-  const records = (db.liveClassAttendance || []).filter((a) => a.liveClassId === classId);
-  const liveCount = records.filter((a) => a.isCurrentlyLive).length;
-  const totalEnrolled = Math.max(activeEnrolledIds.size, liveCount);
-  return {
-    liveCount,
-    offlineCount: Math.max(0, totalEnrolled - liveCount),
-    totalEnrolled,
-    totalJoinedEver: records.length,
-  };
-}
-
-export function enrichLiveClassSummary(cls: LiveClass, includeHostSecrets = false) {
-  const db = store.read();
-  const course = db.courses.find((c) => c.id === cls.courseId);
-  const subject = db.subjects.find((s) => s.id === cls.subjectId);
-  const chapter = db.chapters.find((c) => c.id === cls.chapterId);
-  const teacher = cls.teacherId
-    ? (db.teachers || []).find((t) => t.id === cls.teacherId)
-    : undefined;
-  const attendance = computeLiveAttendanceSummary(cls.id, cls.courseId);
-  const recordings = (db.recordedVideos || []).filter((v) => v.liveClassId === cls.id);
-  const pollsCount = (db.liveClassPolls || []).filter(
-    (p) => p.liveClassId === cls.id && p.status !== 'voided',
-  ).length;
-
-  const {
-    awsIvsChannelArn,
-    awsIvsIngestEndpoint,
-    awsIvsStreamKey,
-    awsIvsPlaybackUrl,
-    ...publicBase
-  } = cls;
-
-  return {
-    ...publicBase,
-    streamProvider: 'aws_ivs' as const,
-    ...(includeHostSecrets
-      ? {
-          awsIvsChannelArn,
-          awsIvsIngestEndpoint,
-          awsIvsStreamKey,
-          awsIvsPlaybackUrl,
-        }
-      : {
-          hasAwsIvsChannel: Boolean(awsIvsChannelArn),
-        }),
-    courseName: course?.name || '',
-    subjectName: subject?.name || '',
-    chapterName: chapter?.name || '',
-    hostName: teacher?.fullName || cls.createdByName || 'Instructor',
-    attendance,
-    recordingsCount: recordings.length,
-    hasPrimaryRecording: recordings.some((r) => r.isPrimary),
-    pollsCount,
-  };
-}
-
-export function buildStudentsMap() {
-  const map = new Map<string, { name: string; avatarUrl: string }>();
-  for (const s of store.read().students) {
-    map.set(s.id, { name: s.name || 'Student', avatarUrl: s.avatarUrl || '' });
+  const nowIso = new Date().toISOString();
+  for (const rec of db.liveClassAttendance || []) {
+    if (rec.liveClassId !== liveClassId || !rec.isCurrentlyLive) continue;
+    rec.isCurrentlyLive = false;
+    rec.status = 'present';
+    rec.lastLeftAt = nowIso;
+    rec.updatedAt = nowIso;
+    rec.connectionEvents = [
+      ...(rec.connectionEvents || []).slice(-48),
+      { type: 'leave', at: nowIso, source: 'class_end' },
+    ];
   }
-  return map;
 }
 
-export function serializePollForHost(poll: LiveClassPoll) {
+export function computeLivePollLeaderboard(pollId: string): LivePollLeaderboardRow[] {
   const db = store.read();
-  const responses = (db.liveClassPollResponses || []).filter((r) => r.pollId === poll.id);
-  const studentsMap = buildStudentsMap();
-  const fullBoard = buildPollLeaderboard(responses, studentsMap);
-  const counts = [0, 0, 0, 0];
-  let correctCount = 0;
-  for (const r of responses) {
-    if (r.selectedOptionIndex >= 0 && r.selectedOptionIndex <= 3) {
-      counts[r.selectedOptionIndex] += 1;
-    }
-    if (r.isCorrect) correctCount += 1;
-  }
-  return {
-    ...poll,
-    responseCount: responses.length,
-    correctCount,
-    incorrectCount: responses.length - correctCount,
-    optionCounts: counts,
-    leaderboard: fullBoard,
-  };
-}
-
-export function serializePollForStudent(poll: LiveClassPoll, studentId: string) {
-  const db = store.read();
-  const responses = (db.liveClassPollResponses || []).filter((r) => r.pollId === poll.id);
-  const myResponse = responses.find((r) => r.studentId === studentId) || null;
-  const studentsMap = buildStudentsMap();
-  const revealAnswer = poll.status === 'closed';
-  const fullBoard = revealAnswer ? buildPollLeaderboard(responses, studentsMap) : [];
-
-  return {
-    id: poll.id,
-    liveClassId: poll.liveClassId,
-    questionText: poll.questionText,
-    optionA: poll.optionA,
-    optionB: poll.optionB,
-    optionC: poll.optionC,
-    optionD: poll.optionD,
-    // Strictly NEVER expose the correct answer before the poll closes!
-    correctOptionIndex: revealAnswer ? poll.correctOptionIndex : undefined,
-    positiveMarks: poll.positiveMarks,
-    negativeMarks: poll.negativeMarks,
-    timerSeconds: poll.timerSeconds,
-    status: poll.status,
-    publishedAt: poll.publishedAt,
-    closesAt: poll.closesAt,
-    closedAt: poll.closedAt,
-    myResponse: myResponse
-      ? {
-          selectedOptionIndex: myResponse.selectedOptionIndex,
-          submittedAt: myResponse.submittedAt,
-          // Reveal correctness/marks/response time only after poll closes
-          isCorrect: revealAnswer ? myResponse.isCorrect : undefined,
-          marksAwarded: revealAnswer ? myResponse.marksAwarded : undefined,
-          responseTimeMs: revealAnswer && myResponse.isCorrect ? myResponse.responseTimeMs : null,
-        }
-      : null,
-    leaderboardView: revealAnswer
-      ? buildStudentPollLeaderboardView(fullBoard, studentId)
-      : null,
-  };
-}
-
-export function getOverallClassLeaderboardPayload(classId: string) {
-  const db = store.read();
-  const polls = (db.liveClassPolls || []).filter((p) => p.liveClassId === classId);
-  const responses = (db.liveClassPollResponses || []).filter((r) => r.liveClassId === classId);
-  return {
-    classId,
-    countedPolls: polls.filter((p) => p.status === 'closed').length,
-    leaderboard: buildOverallClassLeaderboard(polls, responses, buildStudentsMap()),
-  };
-}
-
-export function getVisibleChatMessages(classId: string, includeDeleted: boolean): LiveClassChatMessage[] {
-  return (store.read().liveClassChatMessages || [])
-    .filter((m) => m.liveClassId === classId && (includeDeleted || !m.isDeleted))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .slice(-250);
-}
-
-export function sanitizeRecordingForStudent(v: RecordedVideo) {
-  return {
-    id: v.id,
-    liveClassId: v.liveClassId || null,
-    courseId: v.courseId,
-    subjectId: v.subjectId,
-    chapterId: v.chapterId,
-    title: v.title,
-    thumbnailUrl: v.thumbnailUrl,
-    videoProvider: v.videoProvider,
-    classStartedAt: v.classStartedAt,
-    classEndedAt: v.classEndedAt || '',
-    isPrimary: v.isPrimary,
-  };
-}
-
-/**
- * Automatically checks AWS S3 for an AWS IVS recording of an ended live class
- * and links it as a published RecordedVideo inside the class's chapter.
- */
-export async function syncAwsIvsAutoRecordingForClass(
-  classId: string,
-  broadcast?: (event: string, payload?: unknown) => void,
-): Promise<RecordedVideo | null> {
-  if (!isAwsS3Configured() || pendingIvsSyncClasses.has(classId)) return null;
-  const db = store.read();
-  const cls = (db.liveClasses || []).find((c) => c.id === classId);
-  if (!cls || cls.liveStatus !== 'ended' || !cls.awsIvsChannelArn) return null;
-
-  db.recordedVideos = db.recordedVideos || [];
-  const existingAuto = db.recordedVideos.find(
-    (v) => v.liveClassId === cls.id && v.videoProvider === 'aws_ivs' && Boolean(v.s3Key),
-  );
-  if (existingAuto) return existingAuto;
-
-  pendingIvsSyncClasses.add(classId);
-  try {
-    const listed = await listAwsIvsS3Recordings(cls.awsIvsChannelArn);
-    if (!listed.ok || listed.videos.length === 0) return null;
-
-    const claimedKeys = new Set(
-      db.recordedVideos
-        .filter((v) => v.s3Key && v.videoProvider === 'aws_ivs')
-        .map((v) => String(v.s3Key)),
-    );
-    const chosen = pickAwsIvsAutoRecording(listed.videos, cls.startedAt || cls.scheduledAt, claimedKeys);
-    if (!chosen) return null;
-
-    const hasPrimary = db.recordedVideos.some((v) => v.liveClassId === cls.id && v.isPrimary);
-    const nowIso = new Date().toISOString();
-    const rec: RecordedVideo = {
-      id: uid('rec'),
-      liveClassId: cls.id,
-      courseId: cls.courseId,
-      subjectId: cls.subjectId,
-      chapterId: cls.chapterId,
-      title: cls.title,
-      thumbnailUrl: cls.thumbnailUrl || '',
-      videoProvider: 'aws_ivs',
-      videoUrl: '',
-      s3Key: chosen.s3Key,
-      ivsRecordingPrefix: chosen.s3Key.slice(0, chosen.s3Key.lastIndexOf('/') + 1),
-      classStartedAt: cls.startedAt || cls.scheduledAt || nowIso,
-      classEndedAt: cls.endedAt || nowIso,
-      isPublished: true,
-      isPrimary: !hasPrimary,
-      allowDuplicateOverride: false,
-      createdByRole: cls.endedByRole || cls.createdByRole,
-      createdById: cls.endedById || cls.createdById,
-      createdByName: cls.createdByName || 'Instructor',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    db.recordedVideos.unshift(rec);
-    store.addAudit(
-      cls.createdByName || 'System',
-      'Live Stream Auto-Recorded to AWS S3',
-      'recorded_video',
-      rec.id,
-      `Automatically linked AWS IVS recording in S3 for "${cls.title}"`,
-    );
-    await store.saveNow();
-    broadcast?.('recording:updated', {
-      classId: cls.id,
-      courseId: cls.courseId,
-      recordingId: rec.id,
-      autoSynced: true,
+  const studentMap = new Map(db.students.map((s) => [s.id, s]));
+  const rows = (db.liveClassPollResponses || [])
+    .filter((r) => r.pollId === pollId)
+    .sort((a, b) => {
+      if (b.marksAwarded !== a.marksAwarded) return b.marksAwarded - a.marksAwarded;
+      return a.responseTimeMs - b.responseTimeMs;
     });
-    return rec;
-  } catch (err) {
-    console.warn(
-      '[AWS IVS Auto Recording Sync] Non-fatal error:',
-      err instanceof Error ? err.message : err,
-    );
-    return null;
-  } finally {
-    pendingIvsSyncClasses.delete(classId);
-  }
+
+  return rows.map((r, idx) => {
+    const stu = studentMap.get(r.studentId);
+    return {
+      rank: idx + 1,
+      studentId: r.studentId,
+      studentName: stu?.name || 'Student',
+      avatarUrl: stu?.avatarUrl || '',
+      selectedOptionIndex: r.selectedOptionIndex,
+      isCorrect: r.isCorrect,
+      marksAwarded: r.marksAwarded,
+      responseTimeMs: r.responseTimeMs,
+      submittedAt: r.submittedAt,
+    };
+  });
 }
 
-/**
- * AWS IVS finishes flushing `master.m3u8` and final segments to S3 a few seconds after stream stop.
- * Schedules short-lived non-blocking checks so live classes appear automatically in Recorded Videos.
- */
-export function scheduleAwsIvsAutoRecordingSync(
-  classId: string,
-  broadcast?: (event: string, payload?: unknown) => void,
-): void {
-  if (!isAwsS3Configured()) return;
-  const delaysMs = [2000, 10_000, 28_000, 60_000];
-  for (const delay of delaysMs) {
-    const timer = setTimeout(() => {
-      const db = store.read();
-      const alreadySynced = (db.recordedVideos || []).some(
-        (v) => v.liveClassId === classId && v.videoProvider === 'aws_ivs' && Boolean(v.s3Key),
-      );
-      if (alreadySynced) return;
-      void syncAwsIvsAutoRecordingForClass(classId, broadcast);
-    }, delay);
-    if (typeof timer.unref === 'function') timer.unref();
+export function computeOverallClassLeaderboard(liveClassId: string): OverallClassLeaderboardRow[] {
+  const db = store.read();
+  const validPollIds = new Set(
+    (db.liveClassPolls || [])
+      .filter((p) => p.liveClassId === liveClassId && p.status !== 'voided')
+      .map((p) => p.id),
+  );
+  const studentMap = new Map(db.students.map((s) => [s.id, s]));
+
+  const agg = new Map<
+    string,
+    {
+      totalPollsAttempted: number;
+      correctAnswers: number;
+      incorrectAnswers: number;
+      totalSecuredMarks: number;
+      totalTimeMs: number;
+    }
+  >();
+
+  for (const r of db.liveClassPollResponses || []) {
+    if (r.liveClassId !== liveClassId || !validPollIds.has(r.pollId)) continue;
+    const cur = agg.get(r.studentId) || {
+      totalPollsAttempted: 0,
+      correctAnswers: 0,
+      incorrectAnswers: 0,
+      totalSecuredMarks: 0,
+      totalTimeMs: 0,
+    };
+    cur.totalPollsAttempted += 1;
+    if (r.isCorrect) cur.correctAnswers += 1;
+    else cur.incorrectAnswers += 1;
+    cur.totalSecuredMarks = Math.round((cur.totalSecuredMarks + r.marksAwarded) * 100) / 100;
+    cur.totalTimeMs += Math.max(0, r.responseTimeMs || 0);
+    agg.set(r.studentId, cur);
   }
+
+  return Array.from(agg.entries())
+    .sort(([, a], [, b]) => {
+      if (b.totalSecuredMarks !== a.totalSecuredMarks) {
+        return b.totalSecuredMarks - a.totalSecuredMarks;
+      }
+      const avgA = a.totalPollsAttempted > 0 ? a.totalTimeMs / a.totalPollsAttempted : Number.MAX_SAFE_INTEGER;
+      const avgB = b.totalPollsAttempted > 0 ? b.totalTimeMs / b.totalPollsAttempted : Number.MAX_SAFE_INTEGER;
+      return avgA - avgB;
+    })
+    .map(([studentId, stats], idx) => {
+      const stu = studentMap.get(studentId);
+      return {
+        rank: idx + 1,
+        studentId,
+        studentName: stu?.name || 'Student',
+        avatarUrl: stu?.avatarUrl || '',
+        totalPollsAttempted: stats.totalPollsAttempted,
+        correctAnswers: stats.correctAnswers,
+        incorrectAnswers: stats.incorrectAnswers,
+        totalSecuredMarks: stats.totalSecuredMarks,
+        avgResponseTimeMs:
+          stats.totalPollsAttempted > 0
+            ? Math.round(stats.totalTimeMs / stats.totalPollsAttempted)
+            : null,
+      };
+    });
 }
