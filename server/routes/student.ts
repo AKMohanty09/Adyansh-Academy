@@ -418,6 +418,67 @@ export function createStudentRouter(broadcast: (event: string, payload: unknown)
           .sort((a, b) => a.sortOrder - b.sortOrder)
           .map((ch) => ({
             ...ch,
+            materials: (db.studyMaterials || [])
+              .filter((mat) => mat.chapterId === ch.id && mat.materialType === 'pdf')
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+              .map((mat) => ({
+                id: mat.id,
+                courseId: mat.courseId,
+                subjectId: mat.subjectId,
+                chapterId: mat.chapterId,
+                title: mat.title,
+                description: mat.description || '',
+                materialType: mat.materialType,
+                sourceType: mat.sourceType || (mat.s3Key ? 'aws_s3' : 'upload'),
+                sizeBytes: mat.sizeBytes,
+                createdAt: mat.createdAt,
+              })),
+            liveClasses: (db.liveClasses || [])
+              .filter(
+                (lc) =>
+                  lc.chapterId === ch.id &&
+                  lc.publishStatus === 'published' &&
+                  lc.liveStatus !== 'cancelled',
+              )
+              .sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))
+              .map((lc) => {
+                const teacher = lc.teacherId
+                  ? (db.teachers || []).find((t) => t.id === lc.teacherId)
+                  : undefined;
+                return {
+                  id: lc.id,
+                  courseId: lc.courseId,
+                  subjectId: lc.subjectId,
+                  chapterId: lc.chapterId,
+                  title: lc.title,
+                  description: lc.description,
+                  thumbnailUrl: lc.thumbnailUrl,
+                  scheduledDate: lc.scheduledDate,
+                  scheduledTime: lc.scheduledTime,
+                  scheduledAt: lc.scheduledAt,
+                  liveStatus: lc.liveStatus,
+                  streamProvider: 'aws_ivs',
+                  hostName: teacher?.fullName || lc.createdByName || 'Instructor',
+                  startedAt: lc.startedAt,
+                  endedAt: lc.endedAt,
+                };
+              }),
+            recordedVideos: (db.recordedVideos || [])
+              .filter((rv) => rv.chapterId === ch.id && rv.isPublished)
+              .sort((a, b) => (b.classStartedAt || b.createdAt).localeCompare(a.classStartedAt || a.createdAt))
+              .map((rv) => ({
+                id: rv.id,
+                liveClassId: rv.liveClassId || null,
+                courseId: rv.courseId,
+                subjectId: rv.subjectId,
+                chapterId: rv.chapterId,
+                title: rv.title,
+                thumbnailUrl: rv.thumbnailUrl,
+                videoProvider: rv.videoProvider,
+                classStartedAt: rv.classStartedAt || rv.createdAt,
+                classEndedAt: rv.classEndedAt || '',
+                isPrimary: rv.isPrimary,
+              })),
             mcqSets: db.mcqSets
               .filter((m) => m.chapterId === ch.id && m.status === 'published')
               .sort((a, b) => a.sortOrder - b.sortOrder)

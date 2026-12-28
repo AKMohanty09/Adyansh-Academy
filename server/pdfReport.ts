@@ -1094,7 +1094,7 @@ export async function generateEnrollmentReceiptPdfBuffer(input: EnrollmentReceip
         title: 'Join Batch Group',
         body: input.communityName
           ? `Use the single-use invite sent by our bot to join ${input.communityName}.`
-          : 'Linked Telegram updates & live quizzes arrive via our official bot.',
+          : 'Linked Telegram group updates & schedules arrive via our official bot.',
       },
       {
         num: '03',

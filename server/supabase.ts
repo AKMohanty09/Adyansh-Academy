@@ -8,11 +8,12 @@ import type {
   Coupon,
   Course,
   CourseEnrollment,
-  ExamAnswerRecord,
-  ExamSession,
-  ExamSnapshotQuestion,
-  LiveExamination,
-  LiveExamSession,
+  LiveClass,
+  LiveClassAttendanceRecord,
+  LiveClassChatMessage,
+  LiveClassMute,
+  LiveClassPoll,
+  LiveClassPollResponse,
   McqSet,
   NotificationRecord,
   PaymentOrder,
@@ -20,6 +21,7 @@ import type {
   PracticeAnswerRecord,
   PracticeAttempt,
   Question,
+  RecordedVideo,
   ScheduledGroupMessage,
   ScoredResult,
   Student,
@@ -30,8 +32,6 @@ import type {
   TeacherAccount,
   TelegramCommunity,
   TelegramInviteLink,
-  TelegramQuizAnswer,
-  TelegramQuizPoll,
   TopicBreakdownItem,
   UpiBankStatement,
   UpiBankTransaction,
@@ -40,8 +40,50 @@ import type { PlatformDatabase } from './store.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isUuid(v?: string | null): v is string {
+export function isUuid(v?: string | null): v is string {
   return Boolean(v && UUID_RE.test(v));
+}
+
+export interface RawDatabaseTables {
+  adminsRows: Record<string, any>[];
+  studentsRows: Record<string, any>[];
+  coursesRows: Record<string, any>[];
+  enrollmentsRows: Record<string, any>[];
+  subjectsRows: Record<string, any>[];
+  chaptersRows: Record<string, any>[];
+  mcqSetsRows: Record<string, any>[];
+  questionsRows: Record<string, any>[];
+  optionsRows: Record<string, any>[];
+  versionsRows: Record<string, any>[];
+  practiceAttemptsRows: Record<string, any>[];
+  practiceAnswersRows: Record<string, any>[];
+  practiceResultsRows: Record<string, any>[];
+  paymentsRows: Record<string, any>[];
+  bankStatementsRows: Record<string, any>[];
+  bankTransactionsRows: Record<string, any>[];
+  paymentLogsRows: Record<string, any>[];
+  webhookEventsRows: Record<string, any>[];
+  communitiesRows: Record<string, any>[];
+  invitesRows: Record<string, any>[];
+  membershipsRows: Record<string, any>[];
+  announcementsRows: Record<string, any>[];
+  ticketsRows: Record<string, any>[];
+  ticketMessagesRows: Record<string, any>[];
+  notificationsRows: Record<string, any>[];
+  auditRows: Record<string, any>[];
+  settingsRows: Record<string, any>[];
+  couponsRows: Record<string, any>[];
+  categoriesRows: Record<string, any>[];
+  subcategoriesRows: Record<string, any>[];
+  teachersRows: Record<string, any>[];
+  studyMaterialsRows: Record<string, any>[];
+  liveClassesRows: Record<string, any>[];
+  liveAttendanceRows: Record<string, any>[];
+  liveChatRows: Record<string, any>[];
+  liveMutesRows: Record<string, any>[];
+  livePollsRows: Record<string, any>[];
+  livePollResponsesRows: Record<string, any>[];
+  recordedVideosRows: Record<string, any>[];
 }
 
 export function normalizeSupabaseUrl(raw?: string): string {
@@ -168,14 +210,6 @@ export async function loadDatabaseFromSupabase(
     practiceAttemptsRows,
     practiceAnswersRows,
     practiceResultsRows,
-    examsRows,
-    snapshotsRows,
-    sessionsRows,
-    examAnswersRows,
-    examResultsRows,
-    liveExamSessionsRows,
-    quizPollsRows,
-    quizAnswersRows,
     paymentsRows,
     bankStatementsRows,
     bankTransactionsRows,
@@ -204,14 +238,6 @@ export async function loadDatabaseFromSupabase(
     selectAll<Record<string, any>>(client, 'practice_attempts'),
     selectAll<Record<string, any>>(client, 'practice_answers'),
     selectAll<Record<string, any>>(client, 'practice_results'),
-    selectAll<Record<string, any>>(client, 'examinations'),
-    selectAll<Record<string, any>>(client, 'examination_question_snapshots'),
-    selectAll<Record<string, any>>(client, 'examination_sessions'),
-    selectAll<Record<string, any>>(client, 'examination_answers'),
-    selectAll<Record<string, any>>(client, 'examination_results'),
-    selectAll<Record<string, any>>(client, 'live_exam_sessions'),
-    selectAll<Record<string, any>>(client, 'telegram_quiz_polls'),
-    selectAll<Record<string, any>>(client, 'telegram_quiz_answers'),
     selectAll<Record<string, any>>(client, 'payment_orders'),
     selectAll<Record<string, any>>(client, 'upi_bank_statements'),
     selectAll<Record<string, any>>(client, 'upi_bank_transactions'),
@@ -249,14 +275,118 @@ export async function loadDatabaseFromSupabase(
     subcategoriesRows,
     teachersRows,
     studyMaterialsRows,
-    liveLockRows,
+    liveClassesRows,
+    liveAttendanceRows,
+    liveChatRows,
+    liveMutesRows,
+    livePollsRows,
+    livePollResponsesRows,
+    recordedVideosRows,
   ] = await Promise.all([
     selectOptional('categories'),
     selectOptional('subcategories'),
     selectOptional('teachers'),
     selectOptional('study_materials'),
-    selectOptional('live_quiz_global_lock'),
+    selectOptional('live_classes'),
+    selectOptional('live_class_attendance'),
+    selectOptional('live_class_chat_messages'),
+    selectOptional('live_class_mutes'),
+    selectOptional('live_class_polls'),
+    selectOptional('live_class_poll_responses'),
+    selectOptional('recorded_videos'),
   ]);
+
+  return hydratePlatformDatabaseFromRows(
+    {
+      adminsRows,
+      studentsRows,
+      coursesRows,
+      enrollmentsRows,
+      subjectsRows,
+      chaptersRows,
+      mcqSetsRows,
+      questionsRows,
+      optionsRows,
+      versionsRows,
+      practiceAttemptsRows,
+      practiceAnswersRows,
+      practiceResultsRows,
+      paymentsRows,
+      bankStatementsRows,
+      bankTransactionsRows,
+      paymentLogsRows,
+      webhookEventsRows,
+      communitiesRows,
+      invitesRows,
+      membershipsRows,
+      announcementsRows,
+      ticketsRows,
+      ticketMessagesRows,
+      notificationsRows,
+      auditRows,
+      settingsRows,
+      couponsRows,
+      categoriesRows,
+      subcategoriesRows,
+      teachersRows,
+      studyMaterialsRows,
+      liveClassesRows,
+      liveAttendanceRows,
+      liveChatRows,
+      liveMutesRows,
+      livePollsRows,
+      livePollResponsesRows,
+      recordedVideosRows,
+    },
+    defaultSettings,
+  );
+}
+
+export function hydratePlatformDatabaseFromRows(
+  raw: RawDatabaseTables,
+  defaultSettings: PlatformSettings,
+): PlatformDatabase {
+  const {
+    adminsRows,
+    studentsRows,
+    coursesRows,
+    enrollmentsRows,
+    subjectsRows,
+    chaptersRows,
+    mcqSetsRows,
+    questionsRows,
+    optionsRows,
+    versionsRows,
+    practiceAttemptsRows,
+    practiceAnswersRows,
+    practiceResultsRows,
+    paymentsRows,
+    bankStatementsRows,
+    bankTransactionsRows,
+    paymentLogsRows,
+    webhookEventsRows,
+    communitiesRows,
+    invitesRows,
+    membershipsRows,
+    announcementsRows,
+    ticketsRows,
+    ticketMessagesRows,
+    notificationsRows,
+    auditRows,
+    settingsRows,
+    couponsRows,
+    categoriesRows,
+    subcategoriesRows,
+    teachersRows,
+    studyMaterialsRows,
+    liveClassesRows,
+    liveAttendanceRows,
+    liveChatRows,
+    liveMutesRows,
+    livePollsRows,
+    livePollResponsesRows,
+    recordedVideosRows,
+  } = raw;
 
   const adminRow = adminsRows[0];
   const admin = adminRow
@@ -356,130 +486,6 @@ export async function loadDatabaseFromSupabase(
     answers: pAnsByAttempt.get(p.id) || {},
     result: pResByAttempt.get(p.id),
   }));
-
-  const snapsByExam = new Map<string, ExamSnapshotQuestion[]>();
-  for (const s of snapshotsRows) {
-    const list = snapsByExam.get(s.examination_id) || [];
-    list.push({
-      id: s.id,
-      sourceQuestionId: s.source_question_id || s.id,
-      order: s.question_order,
-      questionText: s.question_text,
-      options: (s.options_json || ['', '', '', '']) as [string, string, string, string],
-      correctOptionIndex: s.correct_option_index,
-      explanation: s.explanation || '',
-      topicTag: s.topic_tag || 'General',
-      difficulty: s.difficulty || 'medium',
-    });
-    snapsByExam.set(s.examination_id, list);
-  }
-
-  const settingsRowEarly = settingsRows.find((r) => r.id === 'global') || settingsRows[0];
-  const rawTogglesEarly: Record<string, unknown> =
-    settingsRowEarly?.notification_toggles && typeof settingsRowEarly.notification_toggles === 'object'
-      ? settingsRowEarly.notification_toggles
-      : {};
-  const extMetaEarly = (rawTogglesEarly.__ext && typeof rawTogglesEarly.__ext === 'object'
-    ? rawTogglesEarly.__ext
-    : {}) as {
-    examMeta?: Record<string, { timePerQuestionSeconds?: number; questionCount?: number }>;
-  };
-  const examMetaMap = extMetaEarly.examMeta && typeof extMetaEarly.examMeta === 'object' ? extMetaEarly.examMeta : {};
-
-  const examinations: LiveExamination[] = examsRows.map((e) => {
-    const snaps = (snapsByExam.get(e.id) || []).sort((a, b) => a.order - b.order);
-    const meta = examMetaMap[e.id] || {};
-    return {
-      id: e.id,
-      title: e.title,
-      description: e.description || '',
-      instructions: e.instructions || '',
-      courseId: e.course_id,
-      subjectId: e.subject_id || undefined,
-      chapterId: e.chapter_id || undefined,
-      selectedSetIds: Array.isArray(e.selected_set_ids) ? e.selected_set_ids : [],
-      selectedQuestionIds: Array.isArray(e.selected_question_ids) ? e.selected_question_ids : [],
-      randomCount: Number(e.random_count || 0),
-      durationMinutes: Number(e.duration_minutes),
-      timePerQuestionSeconds: Number(e.time_per_question_seconds ?? meta.timePerQuestionSeconds ?? 30),
-      questionCount: Number(e.snapshot_question_count ?? meta.questionCount ?? snaps.length),
-      marksPerCorrect: Number(e.marks_per_correct),
-      negativeMarking: Number(e.negative_marking),
-      scheduledStartAt: e.scheduled_start_at,
-      scheduledEndAt: e.scheduled_end_at,
-      maxAttempts: Number(e.max_attempts || 1),
-      eligibilityType: e.eligibility_type,
-      status: e.status,
-      leaderboardEnabled: Boolean(e.leaderboard_enabled),
-      provisionalLeaderboard: Boolean(e.provisional_leaderboard),
-      hideStudentNames: Boolean(e.hide_student_names),
-      resultReleasePolicy: e.result_release_policy,
-      tieBreaker: e.tie_breaker,
-      reminderMinutes: Array.isArray(e.reminder_minutes) ? e.reminder_minutes : [1440, 60, 15, 0],
-      snapshotLocked: Boolean(e.is_snapshot_locked),
-      snapshotQuestions: snaps,
-      createdAt: e.created_at,
-    };
-  });
-
-  const eAnsBySession = new Map<string, Record<string, ExamAnswerRecord>>();
-  for (const a of examAnswersRows) {
-    const map = eAnsBySession.get(a.session_id) || {};
-    map[a.snapshot_question_id] = {
-      snapshotQuestionId: a.snapshot_question_id,
-      selectedIndex: a.selected_index,
-      status: a.status,
-      idempotencyKey: a.idempotency_key || undefined,
-      updatedAt: a.updated_at,
-    };
-    eAnsBySession.set(a.session_id, map);
-  }
-
-  const eResBySession = new Map<string, { result: ScoredResult; rank?: number }>();
-  for (const r of examResultsRows) {
-    const correct = Number(r.correct);
-    const incorrect = Number(r.incorrect);
-    const unattempted = Number(r.unattempted);
-    const breakdown = Array.isArray(r.topic_breakdown_json)
-      ? (r.topic_breakdown_json as TopicBreakdownItem[])
-      : [];
-    eResBySession.set(r.session_id, {
-      rank: r.rank ?? undefined,
-      result: {
-        totalQuestions: correct + incorrect + unattempted,
-        attempted: correct + incorrect,
-        correct,
-        incorrect,
-        unattempted,
-        marksObtained: Number(r.marks_obtained),
-        negativeMarks: Number(r.negative_marks),
-        finalScore: Number(r.final_score),
-        maxMarks: Number(r.max_marks),
-        percentage: Number(r.percentage),
-        accuracy: Number(r.accuracy),
-        timeTakenSeconds: Number(r.time_taken_seconds),
-        topicBreakdown: breakdown,
-      },
-    });
-  }
-
-  const examSessions: ExamSession[] = sessionsRows.map((s) => {
-    const res = eResBySession.get(s.id);
-    return {
-      id: s.id,
-      examinationId: s.examination_id,
-      studentId: s.student_id,
-      state: s.state,
-      joinedWaitingAt: s.joined_waiting_at || s.started_at || s.last_seen_at,
-      startedAt: s.started_at || undefined,
-      deadlineAt: s.deadline_at,
-      submittedAt: s.submitted_at || undefined,
-      lastSeenAt: s.last_seen_at,
-      answers: eAnsBySession.get(s.id) || {},
-      result: res?.result,
-      rank: res?.rank,
-    };
-  });
 
   const logsByPayment = new Map<string, PaymentOrder['logs']>();
   for (const l of paymentLogsRows) {
@@ -856,11 +862,19 @@ export async function loadDatabaseFromSupabase(
         categoryId: c.category_id || undefined,
         subcategoryId: c.subcategory_id || undefined,
         assignedTeacherId: c.assigned_teacher_id || undefined,
-        teacherIds: Array.isArray(meta.teacherIds)
-          ? meta.teacherIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
-          : c.assigned_teacher_id
-            ? [c.assigned_teacher_id]
-            : undefined,
+        teacherIds: (() => {
+          const fromMeta = Array.isArray(meta.teacherIds)
+            ? meta.teacherIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+            : [];
+          const fromCol = Array.isArray((c as Record<string, unknown>).teacher_ids)
+            ? ((c as Record<string, unknown>).teacher_ids as unknown[]).filter(
+                (id): id is string => typeof id === 'string' && Boolean(id.trim()),
+              )
+            : [];
+          const merged = fromMeta.length > 0 ? fromMeta : fromCol;
+          if (merged.length > 0) return Array.from(new Set(merged));
+          return c.assigned_teacher_id ? [c.assigned_teacher_id] : undefined;
+        })(),
         createdAt: c.created_at,
         updatedAt: c.updated_at,
       };
@@ -911,48 +925,6 @@ export async function loadDatabaseFromSupabase(
     })) as McqSet[],
     questions,
     practiceAttempts,
-    examinations,
-    examSessions,
-    liveExamSessions: liveExamSessionsRows.map((ls) => ({
-      id: ls.id,
-      examinationId: ls.examination_id,
-      courseId: ls.course_id,
-      telegramGroupId: ls.telegram_group_id,
-      groupName: ls.group_name || '',
-      sessionNumber: Number(ls.session_number || 1),
-      status: ls.status,
-      startedBy: ls.started_by || 'Admin',
-      startedAt: ls.started_at,
-      endedAt: ls.ended_at || undefined,
-    })) as LiveExamSession[],
-    telegramQuizPolls: quizPollsRows.map((p) => ({
-      id: p.id,
-      examinationId: p.examination_id,
-      liveExamSessionId: p.live_exam_session_id || undefined,
-      questionId: p.question_id,
-      questionOrder: Number(p.question_order || 1),
-      telegramGroupId: p.telegram_group_id,
-      telegramPollId: p.telegram_poll_id,
-      telegramMessageId: p.telegram_message_id ? Number(p.telegram_message_id) : undefined,
-      questionText: p.question_text,
-      options: (p.options_json || ['', '', '', '']) as [string, string, string, string],
-      correctOptionIndex: Number(p.correct_option_index ?? 0),
-      explanation: p.explanation || '',
-      openPeriodSeconds: Number(p.open_period_seconds || 30),
-      sentAt: p.sent_at,
-      closesAt: p.closes_at || undefined,
-    })) as TelegramQuizPoll[],
-    telegramQuizAnswers: quizAnswersRows.map((a) => ({
-      id: a.id,
-      examinationId: a.examination_id,
-      liveExamSessionId: a.live_exam_session_id || undefined,
-      telegramPollId: a.telegram_poll_id,
-      studentId: a.student_id,
-      telegramUserId: String(a.telegram_user_id),
-      selectedOptionIndex: Number(a.selected_option_index),
-      isCorrect: Boolean(a.is_correct),
-      answeredAt: a.answered_at,
-    })) as TelegramQuizAnswer[],
     payments: payments.map((p) => {
       const extra = paymentMeta[p.id];
       if (!extra) return p;
@@ -973,6 +945,7 @@ export async function loadDatabaseFromSupabase(
     processedWebhookEvents: webhookEventsRows.map((w) => w.provider_event_id),
     communities: communitiesRows.map((c) => {
       const extra = (communityMeta[c.id] || {}) as Partial<TelegramCommunity>;
+      const inviteUrl = typeof c.invite_url === 'string' && c.invite_url ? c.invite_url : extra.inviteUrl;
       const description = typeof c.description === 'string' ? c.description : extra.description;
       const photoUrl = typeof c.photo_url === 'string' && c.photo_url ? c.photo_url : extra.photoUrl;
       const welcomeMessage = typeof c.welcome_message === 'string' ? c.welcome_message : extra.welcomeMessage;
@@ -989,7 +962,7 @@ export async function loadDatabaseFromSupabase(
         courseId: c.course_id,
         groupName: c.group_name,
         telegramGroupId: c.telegram_group_id,
-        inviteUrl: c.invite_url || undefined,
+        inviteUrl: inviteUrl || undefined,
         isEnabled: Boolean(c.is_enabled),
         botIsAdmin: Boolean(c.bot_is_admin),
         autoRemoveOnExpiry: Boolean(c.auto_remove_on_expiry),
@@ -1131,6 +1104,11 @@ export async function loadDatabaseFromSupabase(
       title: m.title,
       description: m.description || '',
       materialType: m.material_type,
+      sourceType:
+        m.source_type === 'cloudflare_r2'
+          ? 'aws_s3'
+          : m.source_type || (m.s3_key || m.r2_key ? 'aws_s3' : m.attachment_id ? 'upload' : m.external_url ? 'external_link' : 'upload'),
+      s3Key: m.s3_key || m.r2_key || undefined,
       attachmentId: m.attachment_id || undefined,
       externalUrl: m.external_url || undefined,
       originalFilename: m.original_filename || undefined,
@@ -1140,35 +1118,187 @@ export async function loadDatabaseFromSupabase(
       uploadedById: m.uploaded_by_id,
       uploadedByName: m.uploaded_by_name || '',
       createdAt: m.created_at,
+      updatedAt: m.updated_at || m.created_at,
     })) as StudyMaterial[],
-    liveQuizGlobalLock: (() => {
-      const row = liveLockRows.find((r) => r.id === 'global') || liveLockRows[0];
-      if (!row) return { isLocked: false };
-      return {
-        isLocked: Boolean(row.is_locked),
-        activeExamId: row.active_exam_id || null,
-        activeExamTitle: row.active_exam_title || null,
-        activeSessionId: row.active_session_id || null,
-        courseId: row.course_id || null,
-        courseName: row.course_name || null,
-        ownerRole: row.owner_role === 'teacher' ? 'teacher' : row.owner_role === 'admin' ? 'admin' : null,
-        ownerId: row.owner_id || null,
-        ownerName: row.owner_name || null,
-        lockedAt: row.locked_at || null,
-        heartbeatAt: row.heartbeat_at || null,
-      };
-    })(),
+    liveClasses: liveClassesRows.map((c) => ({
+      id: c.id,
+      courseId: c.course_id,
+      subjectId: c.subject_id,
+      chapterId: c.chapter_id,
+      title: c.title,
+      description: c.description || '',
+      thumbnailUrl: c.thumbnail_url || '',
+      scheduledDate: String(c.scheduled_date || '').slice(0, 10),
+      scheduledTime: c.scheduled_time || '18:00',
+      scheduledAt: c.scheduled_at,
+      publishStatus: c.publish_status === 'published' ? 'published' : 'draft',
+      liveStatus: c.live_status || 'scheduled',
+      streamProvider: 'aws_ivs',
+      awsIvsChannelArn: c.aws_ivs_channel_arn || undefined,
+      awsIvsIngestEndpoint: c.aws_ivs_ingest_endpoint || undefined,
+      awsIvsStreamKey: c.aws_ivs_stream_key || undefined,
+      awsIvsPlaybackUrl: c.aws_ivs_playback_url || undefined,
+      createdByRole: c.created_by_role === 'teacher' ? 'teacher' : 'admin',
+      createdById: c.created_by_id,
+      createdByName: c.created_by_name || '',
+      teacherId: c.teacher_id || undefined,
+      allowOtherTeachersStart: Boolean(c.allow_other_teachers_start),
+      startedAt: c.started_at || undefined,
+      endedAt: c.ended_at || undefined,
+      startedByRole: c.started_by_role || undefined,
+      startedById: c.started_by_id || undefined,
+      endedByRole: c.ended_by_role || undefined,
+      endedById: c.ended_by_id || undefined,
+      createdAt: c.created_at,
+      updatedAt: c.updated_at || c.created_at,
+    })) as LiveClass[],
+    liveClassAttendance: liveAttendanceRows.map((a) => ({
+      id: a.id,
+      liveClassId: a.live_class_id,
+      studentId: a.student_id,
+      status: a.status || 'left',
+      isCurrentlyLive: Boolean(a.is_currently_live),
+      firstJoinedAt: a.first_joined_at,
+      lastJoinedAt: a.last_joined_at,
+      lastLeftAt: a.last_left_at || undefined,
+      lastHeartbeatAt: a.last_heartbeat_at || undefined,
+      reconnectCount: Number(a.reconnect_count || 0),
+      totalDurationSeconds: Number(a.total_duration_seconds || 0),
+      connectionEvents: Array.isArray(a.connection_events_json) ? a.connection_events_json : [],
+      updatedAt: a.updated_at || a.last_joined_at,
+    })) as LiveClassAttendanceRecord[],
+    liveClassChatMessages: liveChatRows.map((m) => ({
+      id: m.id,
+      liveClassId: m.live_class_id,
+      clientMessageId: m.client_message_id || undefined,
+      senderRole: m.sender_role,
+      senderId: m.sender_id,
+      senderName: m.sender_name || '',
+      senderAvatarUrl: m.sender_avatar_url || '',
+      messageText: m.message_text || '',
+      isPinned: Boolean(m.is_pinned),
+      isDeleted: Boolean(m.is_deleted),
+      deletedByRole: m.deleted_by_role || undefined,
+      deletedByName: m.deleted_by_name || undefined,
+      deletedAt: m.deleted_at || undefined,
+      createdAt: m.created_at,
+    })) as LiveClassChatMessage[],
+    liveClassMutes: liveMutesRows.map((m) => ({
+      id: m.id,
+      liveClassId: m.live_class_id,
+      studentId: m.student_id,
+      mutedByRole: m.muted_by_role === 'teacher' ? 'teacher' : 'admin',
+      mutedByName: m.muted_by_name || '',
+      reason: m.reason || '',
+      createdAt: m.created_at,
+    })) as LiveClassMute[],
+    liveClassPolls: livePollsRows.map((p) => ({
+      id: p.id,
+      liveClassId: p.live_class_id,
+      questionText: p.question_text,
+      optionA: p.option_a,
+      optionB: p.option_b,
+      optionC: p.option_c,
+      optionD: p.option_d,
+      correctOptionIndex: Number(p.correct_option_index),
+      positiveMarks: Number(p.positive_marks ?? 2),
+      negativeMarks: Number(p.negative_marks ?? 0),
+      timerSeconds: Number(p.timer_seconds ?? 30),
+      status: p.status || 'draft',
+      publishedAt: p.published_at || undefined,
+      closesAt: p.closes_at || undefined,
+      closedAt: p.closed_at || undefined,
+      voidedAt: p.voided_at || undefined,
+      voidReason: p.void_reason || undefined,
+      createdByRole: p.created_by_role === 'teacher' ? 'teacher' : 'admin',
+      createdById: p.created_by_id,
+      createdByName: p.created_by_name || '',
+      createdAt: p.created_at,
+      updatedAt: p.updated_at || p.created_at,
+    })) as LiveClassPoll[],
+    liveClassPollResponses: livePollResponsesRows.map((r) => ({
+      id: r.id,
+      pollId: r.poll_id,
+      liveClassId: r.live_class_id,
+      studentId: r.student_id,
+      selectedOptionIndex: Number(r.selected_option_index),
+      isCorrect: Boolean(r.is_correct),
+      marksAwarded: Number(r.marks_awarded),
+      responseTimeMs: Number(r.response_time_ms),
+      submittedAt: r.submitted_at,
+    })) as LiveClassPollResponse[],
+    recordedVideos: recordedVideosRows.map((v) => ({
+      id: v.id,
+      liveClassId: v.live_class_id || null,
+      courseId: v.course_id,
+      subjectId: v.subject_id,
+      chapterId: v.chapter_id,
+      title: v.title,
+      thumbnailUrl: v.thumbnail_url || '',
+      videoProvider:
+        v.video_provider === 'cloudflare_r2'
+          ? 'aws_s3'
+          : v.video_provider === 'cloudflare_stream'
+            ? 'aws_ivs'
+            : v.video_provider,
+      videoUrl: v.video_url || '',
+      s3Key: v.s3_key || v.r2_key || undefined,
+      ivsRecordingPrefix: v.ivs_recording_prefix || undefined,
+      classStartedAt: v.class_started_at || v.created_at,
+      classEndedAt: v.class_ended_at || undefined,
+      isPublished: v.is_published !== false,
+      isPrimary: v.is_primary !== false,
+      allowDuplicateOverride: Boolean(v.allow_duplicate_override),
+      createdByRole: v.created_by_role === 'teacher' ? 'teacher' : 'admin',
+      createdById: v.created_by_id,
+      createdByName: v.created_by_name || '',
+      createdAt: v.created_at,
+      updatedAt: v.updated_at || v.created_at,
+    })) as RecordedVideo[],
   };
+}
+
+export function extractMissingColumnName(errorMessage: string): string | null {
+  // PostgREST format: Could not find the 'foo_bar' column of 'table_name' in the schema cache
+  const pgrst = /Could not find the '([a-zA-Z0-9_]+)' column/i.exec(errorMessage);
+  if (pgrst) return pgrst[1];
+  // Postgres format: column "foo_bar" of relation "table_name" does not exist
+  const pg = /column "([a-zA-Z0-9_]+)" of relation/i.exec(errorMessage);
+  if (pg) return pg[1];
+  return null;
+}
+
+export function stripMissingColumnsFromRows(
+  rows: Record<string, any>[],
+  missingCols: Iterable<string>,
+): Record<string, any>[] {
+  const omit = Array.from(missingCols).filter(Boolean);
+  if (omit.length === 0) return rows;
+  return rows.map((row) => {
+    const copy = { ...row };
+    for (const col of omit) {
+      delete copy[col];
+    }
+    return copy;
+  });
 }
 
 class SupabaseSyncer {
   private lastIds = new Map<string, Set<string>>();
   private lastHashes = new Map<string, Map<string, string>>();
+  private missingColumnsByTable = new Map<string, Set<string>>();
+  private loggedSchemaHints = new Set<string>();
   private syncing = false;
   private dirty = false;
   private pendingDb: PlatformDatabase | null = null;
   public lastError = '';
   public lastTableErrors: Record<string, string> = {};
+
+  private logSchemaHintOnce(key: string, message: string): void {
+    if (this.loggedSchemaHints.has(key)) return;
+    this.loggedSchemaHints.add(key);
+    console.info(message);
+  }
 
   private hashRow(table: string, row: Record<string, any>): string {
     if (table === 'platform_settings') {
@@ -1179,16 +1309,6 @@ class SupabaseSyncer {
     return JSON.stringify(row);
   }
 
-  private extractMissingColumn(errorMessage: string): string | null {
-    // PostgREST format: Could not find the 'foo_bar' column of 'table_name' in the schema cache
-    const pgrst = /Could not find the '([a-zA-Z0-9_]+)' column/i.exec(errorMessage);
-    if (pgrst) return pgrst[1];
-    // Postgres format: column "foo_bar" of relation "table_name" does not exist
-    const pg = /column "([a-zA-Z0-9_]+)" of relation/i.exec(errorMessage);
-    if (pg) return pg[1];
-    return null;
-  }
-
   private async upsertWithMissingColumnRetry(
     client: SupabaseClient,
     table: string,
@@ -1196,26 +1316,38 @@ class SupabaseSyncer {
     onConflict: string,
   ): Promise<void> {
     const protectedCols = new Set(['id']);
-    let working = rows;
-    for (let attempt = 0; attempt < 12; attempt++) {
+    const knownMissing = this.missingColumnsByTable.get(table);
+    let working = knownMissing && knownMissing.size > 0
+      ? stripMissingColumnsFromRows(rows, knownMissing)
+      : rows;
+
+    for (let attempt = 0; attempt < 24; attempt++) {
       const { error } = await client.from(table).upsert(working, { onConflict });
       if (!error) return;
 
-      const missingCol = this.extractMissingColumn(error.message);
+      const missingCol = extractMissingColumnName(error.message);
       if (missingCol && !protectedCols.has(missingCol)) {
-        console.warn(`[Supabase] Column "${table}.${missingCol}" missing in DB — retrying without it. Run database/supabase-schema.sql in Supabase SQL Editor to store it directly.`);
-        working = working.map((r) => {
-          const copy = { ...r };
-          delete copy[missingCol];
-          return copy;
-        });
+        let tableSet = this.missingColumnsByTable.get(table);
+        if (!tableSet) {
+          tableSet = new Set<string>();
+          this.missingColumnsByTable.set(table, tableSet);
+        }
+        tableSet.add(missingCol);
+        this.logSchemaHintOnce(
+          `col:${table}.${missingCol}`,
+          `[Supabase] Column "${table}.${missingCol}" is not yet in DB schema — storing via fallback metadata until database/supabase-schema.sql is run.`,
+        );
+        working = stripMissingColumnsFromRows(working, [missingCol]);
         continue;
       }
 
       // If table uses legacy status/recipient_scope check constraint on announcements
       if (table === 'announcements' && /status_check|recipient_scope_check/i.test(error.message)) {
         if (/recipient_scope_check/i.test(error.message)) {
-          console.warn('[Supabase] Older announcements_recipient_scope_check constraint detected — storing course_group fallback in recipient_scope column (target_type & metadata still preserve course_group). Run the latest SQL migration in Supabase SQL Editor.');
+          this.logSchemaHintOnce(
+            'constraint:announcements_recipient_scope',
+            '[Supabase] Older announcements_recipient_scope_check constraint detected — storing course_group fallback in recipient_scope column.',
+          );
         }
         const legacyRows = working.map((r) => ({
           ...r,
@@ -1229,7 +1361,10 @@ class SupabaseSyncer {
 
       // If older Supabase schema still restricts payment_method to ('upi','qr'), null it out rather than dropping the whole order
       if (table === 'payment_orders' && /payment_method_check/i.test(error.message)) {
-        console.warn('[Supabase] Older payment_orders_payment_method_check constraint detected — storing payment_method as NULL. Run database/supabase-schema.sql in Supabase SQL Editor to enable razorpay/card/netbanking/wallet values.');
+        this.logSchemaHintOnce(
+          'constraint:payment_orders_payment_method',
+          '[Supabase] Older payment_orders_payment_method_check constraint detected — storing unsupported payment_method values as NULL.',
+        );
         working = working.map((r) => ({
           ...r,
           payment_method: r.payment_method === 'upi' || r.payment_method === 'qr' ? r.payment_method : null,
@@ -1313,7 +1448,246 @@ class SupabaseSyncer {
     this.syncing = false;
   }
 
-  private buildTableRows(db: PlatformDatabase): Record<string, Record<string, any>[]> {
+    private buildTableRows(db: PlatformDatabase): Record<string, Record<string, any>[]> {
+    return buildPlatformTableRows(db);
+  }
+
+  private conflictKeyFor(table: string): string {
+    return conflictKeyForTable(table);
+  }
+
+  private async pushDiff(db: PlatformDatabase): Promise<Record<string, string>> {
+    const client = getClient();
+    if (!client) return {};
+    const allTables = this.buildTableRows(db);
+    const tableErrors: Record<string, string> = {};
+
+    const upsertOrder = PLATFORM_UPSERT_ORDER;
+
+    // Capture deletions before overwriting lastIds, then execute child-first
+    const removedByTable = new Map<string, string[]>();
+    for (const table of upsertOrder) {
+      const prevIds = this.lastIds.get(table) || new Set<string>();
+      const currentIds = new Set((allTables[table] || []).map((r) => String(r.id)));
+      const removed: string[] = [];
+      for (const oldId of prevIds) {
+        if (!currentIds.has(oldId)) removed.push(oldId);
+      }
+      if (removed.length > 0) removedByTable.set(table, removed);
+    }
+
+    // Delete removed rows child-first BEFORE upserting so unique-key updates (e.g. question_order) don't collide.
+    // Isolated per table so one failing delete never blocks the rest of the sync.
+    for (const table of [...upsertOrder].reverse()) {
+      const removed = removedByTable.get(table);
+      if (removed && removed.length > 0) {
+        const validIds = removed.filter((id) => table === 'platform_settings' || isUuid(id));
+        if (validIds.length > 0) {
+          try {
+            const { error } = await client.from(table).delete().in('id', validIds);
+            if (error) {
+              tableErrors[table] = `Delete failed: ${error.message}`;
+              console.error(`[Supabase delete failed] ${table}:`, error.message);
+              continue;
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors[table] = `Delete failed: ${msg}`;
+            console.error(`[Supabase delete failed] ${table}:`, msg);
+            continue;
+          }
+        }
+        const current = this.lastIds.get(table);
+        if (current) {
+          for (const id of removed) current.delete(id);
+        }
+        removedByTable.delete(table);
+      }
+    }
+
+    // Upsert every table independently so a single table error NEVER aborts other tables.
+    for (const table of upsertOrder) {
+      const rows = allTables[table] || [];
+      const prevHashes = this.lastHashes.get(table) || new Map<string, string>();
+      const changed: Record<string, any>[] = [];
+      const nextIds = new Set<string>();
+      const nextHashes = new Map<string, string>();
+
+      for (const r of rows) {
+        const id = String(r.id);
+        const hash = this.hashRow(table, r);
+        nextIds.add(id);
+        nextHashes.set(id, hash);
+        if (prevHashes.get(id) !== hash) {
+          changed.push(r);
+        }
+      }
+
+      let tableSucceeded = true;
+      if (changed.length > 0) {
+        try {
+          await this.upsertWithMissingColumnRetry(client, table, changed, this.conflictKeyFor(table));
+        } catch (err) {
+          tableSucceeded = false;
+          const msg = err instanceof Error ? err.message : String(err);
+          tableErrors[table] = msg;
+          console.error(`[Supabase upsert failed] ${table}:`, msg);
+        }
+
+        // Keep child options in sync whenever a question changes
+        if (tableSucceeded && table === 'questions') {
+          try {
+            for (const qRow of changed) {
+              const qId = String(qRow.id);
+              const qObj = db.questions.find((q) => q.id === qId);
+              if (!qObj) continue;
+              const { error: optErr } = await client.from('question_options').upsert(
+                qObj.options.map((text, idx) => ({
+                  question_id: qId,
+                  option_index: idx,
+                  option_text: text,
+                  is_correct: idx === qObj.correctOptionIndex,
+                })),
+                { onConflict: 'question_id,option_index' },
+              );
+              if (optErr) throw new Error(`Upsert question_options: ${optErr.message}`);
+              const latestV = qObj.versions[qObj.versions.length - 1];
+              if (latestV) {
+                const { error: delVErr } = await client.from('question_versions').delete().eq('question_id', qId).eq('version', latestV.version);
+                if (delVErr) throw new Error(`Delete question_versions: ${delVErr.message}`);
+                const { error: insVErr } = await client.from('question_versions').insert({
+                  question_id: qId,
+                  version: latestV.version,
+                  question_text: latestV.questionText,
+                  options_json: latestV.options,
+                  correct_option_index: latestV.correctOptionIndex,
+                  explanation: latestV.explanation,
+                  edited_by: isUuid(latestV.editedBy) ? latestV.editedBy : null,
+                  created_at: latestV.editedAt,
+                });
+                if (insVErr) throw new Error(`Insert question_versions: ${insVErr.message}`);
+              }
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors.question_options = msg;
+            console.error('[Supabase child sync failed] questions:', msg);
+          }
+        }
+
+        // Keep payment verification logs synced
+        if (tableSucceeded && table === 'payment_orders') {
+          try {
+            for (const oRow of changed) {
+              const oObj = db.payments.find((p) => p.id === oRow.id);
+              if (!oObj) continue;
+              const { error: delLogErr } = await client.from('payment_verification_logs').delete().eq('payment_order_id', oObj.id);
+              if (delLogErr) throw new Error(`Delete payment_verification_logs: ${delLogErr.message}`);
+              if (oObj.logs.length > 0) {
+                const { error: insLogErr } = await client.from('payment_verification_logs').insert(
+                  oObj.logs.map((l) => ({
+                    payment_order_id: oObj.id,
+                    action: l.action,
+                    actor: l.actor,
+                    details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
+                    created_at: l.at,
+                  })),
+                );
+                if (insLogErr) throw new Error(`Insert payment_verification_logs: ${insLogErr.message}`);
+              }
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            tableErrors.payment_verification_logs = msg;
+            console.error('[Supabase child sync failed] payment_verification_logs:', msg);
+          }
+        }
+      }
+
+      // Sync answers even when parent row hash itself didn't change
+      if (table === 'practice_attempts') {
+        try {
+          const ansRows = allTables.practice_answers || [];
+          const prevAnsHashes = this.lastHashes.get('practice_answers') || new Map<string, string>();
+          const nextAnsHashes = new Map<string, string>();
+          const changedAns: Record<string, any>[] = [];
+          for (const r of ansRows) {
+            const key = String(r.id);
+            const h = JSON.stringify(r);
+            nextAnsHashes.set(key, h);
+            if (prevAnsHashes.get(key) !== h) {
+              changedAns.push({
+                attempt_id: r.attempt_id,
+                question_id: r.question_id,
+                selected_index: r.selected_index,
+                is_marked_for_review: r.is_marked_for_review,
+                updated_at: r.updated_at,
+              });
+            }
+          }
+          if (changedAns.length > 0) {
+            const { error: paErr } = await client.from('practice_answers').upsert(changedAns, { onConflict: 'attempt_id,question_id' });
+            if (paErr) throw new Error(`Upsert practice_answers: ${paErr.message}`);
+          }
+          this.lastHashes.set('practice_answers', nextAnsHashes);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          tableErrors.practice_answers = msg;
+          console.error('[Supabase upsert failed] practice_answers:', msg);
+        }
+      }
+
+      // Only advance tracked hashes/IDs when this table succeeded so failed rows retry next save
+      if (tableSucceeded) {
+        this.lastHashes.set(table, nextHashes);
+        this.lastIds.set(table, new Set(nextIds));
+      }
+    }
+
+    // Persist idempotent webhook event IDs independently
+    if (db.processedWebhookEvents.length > 0) {
+      try {
+        const { error: whErr } = await client.from('payment_webhook_events').upsert(
+          db.processedWebhookEvents.map((eventId) => ({
+            provider_event_id: eventId,
+            signature_valid: true,
+            payload: {},
+          })),
+          { onConflict: 'provider_event_id', ignoreDuplicates: true },
+        );
+        if (whErr) {
+          tableErrors.payment_webhook_events = `Upsert payment_webhook_events: ${whErr.message}`;
+          console.error('[Supabase upsert failed] payment_webhook_events:', whErr.message);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        tableErrors.payment_webhook_events = msg;
+        console.error('[Supabase upsert failed] payment_webhook_events:', msg);
+      }
+    }
+
+    return tableErrors;
+  }
+}
+
+export function conflictKeyForTable(table: string): string {
+  switch (table) {
+    case 'course_enrollments':
+      return 'student_id,course_id';
+    case 'community_memberships':
+      return 'community_id,student_id';
+    case 'live_class_attendance':
+      return 'live_class_id,student_id';
+    case 'live_class_mutes':
+      return 'live_class_id,student_id';
+    case 'live_class_poll_responses':
+      return 'poll_id,student_id';
+    default:
+      return 'id';
+  }
+}
+
+export function buildPlatformTableRows(db: PlatformDatabase): Record<string, Record<string, any>[]> {
     const admins = db.admin
       ? [
           {
@@ -1500,103 +1874,6 @@ class SupabaseSyncer {
       }
     }
 
-    const examinations = db.examinations.map((e) => ({
-      id: e.id,
-      title: e.title,
-      description: e.description,
-      instructions: e.instructions,
-      course_id: e.courseId,
-      subject_id: isUuid(e.subjectId) ? e.subjectId : null,
-      chapter_id: isUuid(e.chapterId) ? e.chapterId : null,
-      selected_set_ids: e.selectedSetIds,
-      selected_question_ids: e.selectedQuestionIds,
-      random_count: e.randomCount,
-      duration_minutes: e.durationMinutes,
-      time_per_question_seconds: e.timePerQuestionSeconds ?? 30,
-      snapshot_question_count: e.snapshotQuestions.length > 0 ? e.snapshotQuestions.length : (e.questionCount ?? 0),
-      marks_per_correct: e.marksPerCorrect,
-      negative_marking: e.negativeMarking,
-      scheduled_start_at: e.scheduledStartAt,
-      scheduled_end_at: e.scheduledEndAt,
-      max_attempts: e.maxAttempts,
-      eligibility_type: e.eligibilityType,
-      status: e.status,
-      leaderboard_enabled: e.leaderboardEnabled,
-      provisional_leaderboard: e.provisionalLeaderboard,
-      hide_student_names: e.hideStudentNames,
-      result_release_policy: e.resultReleasePolicy,
-      tie_breaker: e.tieBreaker,
-      reminder_minutes: e.reminderMinutes,
-      is_snapshot_locked: e.snapshotLocked,
-      created_at: e.createdAt,
-    }));
-
-    const examination_question_snapshots: Record<string, any>[] = [];
-    for (const e of db.examinations) {
-      for (const s of e.snapshotQuestions) {
-        examination_question_snapshots.push({
-          id: s.id,
-          examination_id: e.id,
-          source_question_id: isUuid(s.sourceQuestionId) ? s.sourceQuestionId : null,
-          question_order: s.order,
-          question_text: s.questionText,
-          options_json: s.options,
-          correct_option_index: s.correctOptionIndex,
-          explanation: s.explanation,
-          topic_tag: s.topicTag,
-          difficulty: s.difficulty,
-        });
-      }
-    }
-
-    const examination_sessions = db.examSessions.map((s) => ({
-      id: s.id,
-      examination_id: s.examinationId,
-      student_id: s.studentId,
-      state: s.state,
-      joined_waiting_at: s.joinedWaitingAt || null,
-      started_at: s.startedAt || null,
-      deadline_at: s.deadlineAt,
-      submitted_at: s.submittedAt || null,
-      last_seen_at: s.lastSeenAt,
-    }));
-
-    const examination_answers: Record<string, any>[] = [];
-    const examination_results: Record<string, any>[] = [];
-    for (const s of db.examSessions) {
-      for (const a of Object.values(s.answers)) {
-        examination_answers.push({
-          id: `${s.id}:${a.snapshotQuestionId}`,
-          session_id: s.id,
-          snapshot_question_id: a.snapshotQuestionId,
-          selected_index: a.selectedIndex,
-          status: a.status,
-          idempotency_key: a.idempotencyKey || null,
-          updated_at: a.updatedAt,
-        });
-      }
-      if (s.result) {
-        examination_results.push({
-          id: s.id,
-          examination_id: s.examinationId,
-          session_id: s.id,
-          student_id: s.studentId,
-          correct: s.result.correct,
-          incorrect: s.result.incorrect,
-          unattempted: s.result.unattempted,
-          marks_obtained: s.result.marksObtained,
-          negative_marks: s.result.negativeMarks,
-          final_score: s.result.finalScore,
-          max_marks: s.result.maxMarks,
-          percentage: s.result.percentage,
-          accuracy: s.result.accuracy,
-          time_taken_seconds: s.result.timeTakenSeconds,
-          rank: s.rank ?? null,
-          topic_breakdown_json: s.result.topicBreakdown,
-        });
-      }
-    }
-
     const coupons = (db.coupons || []).map((c) => ({
       id: c.id,
       code: String(c.code || '').trim().toUpperCase(),
@@ -1769,49 +2046,6 @@ class SupabaseSyncer {
       bot_is_admin: c.botIsAdmin,
       auto_remove_on_expiry: c.autoRemoveOnExpiry,
       created_at: c.createdAt,
-    }));
-
-    const live_exam_sessions = (db.liveExamSessions || []).map((ls) => ({
-      id: ls.id,
-      examination_id: ls.examinationId,
-      course_id: ls.courseId,
-      telegram_group_id: ls.telegramGroupId,
-      group_name: ls.groupName || '',
-      session_number: ls.sessionNumber,
-      status: ls.status,
-      started_by: ls.startedBy || 'Admin',
-      started_at: ls.startedAt,
-      ended_at: ls.endedAt || null,
-    }));
-
-    const telegram_quiz_polls = (db.telegramQuizPolls || []).map((p) => ({
-      id: p.id,
-      examination_id: p.examinationId,
-      live_exam_session_id: isUuid(p.liveExamSessionId) ? p.liveExamSessionId : null,
-      question_id: p.questionId,
-      question_order: p.questionOrder,
-      telegram_group_id: p.telegramGroupId,
-      telegram_poll_id: p.telegramPollId,
-      telegram_message_id: p.telegramMessageId ?? null,
-      question_text: p.questionText,
-      options_json: p.options,
-      correct_option_index: p.correctOptionIndex,
-      explanation: p.explanation || '',
-      open_period_seconds: p.openPeriodSeconds,
-      sent_at: p.sentAt,
-      closes_at: p.closesAt || null,
-    }));
-
-    const telegram_quiz_answers = (db.telegramQuizAnswers || []).map((a) => ({
-      id: a.id,
-      examination_id: a.examinationId,
-      live_exam_session_id: isUuid(a.liveExamSessionId) ? a.liveExamSessionId : null,
-      telegram_poll_id: a.telegramPollId,
-      student_id: a.studentId,
-      telegram_user_id: a.telegramUserId,
-      selected_option_index: a.selectedOptionIndex,
-      is_correct: a.isCorrect,
-      answered_at: a.answeredAt,
     }));
 
     const telegram_invite_links = db.inviteLinks.map((i) => ({
@@ -2042,6 +2276,7 @@ class SupabaseSyncer {
               db.communities.map((c) => [
                 c.id,
                 {
+                  inviteUrl: c.inviteUrl || undefined,
                   description: c.description || '',
                   photoUrl: c.photoUrl && c.photoUrl.length <= 200_000 ? c.photoUrl : undefined,
                   welcomeMessage: c.welcomeMessage || '',
@@ -2057,15 +2292,6 @@ class SupabaseSyncer {
               ]),
             ),
             detectedTelegramGroups: (db.detectedTelegramGroups || []).slice(0, 30),
-            examMeta: Object.fromEntries(
-              db.examinations.map((e) => [
-                e.id,
-                {
-                  timePerQuestionSeconds: e.timePerQuestionSeconds ?? 30,
-                  questionCount: e.snapshotQuestions.length > 0 ? e.snapshotQuestions.length : (e.questionCount ?? 0),
-                },
-              ]),
-            ),
           },
         },
         updated_at: new Date().toISOString(),
@@ -2086,14 +2312,6 @@ class SupabaseSyncer {
       practice_attempts,
       practice_answers,
       practice_results,
-      examinations,
-      examination_question_snapshots,
-      examination_sessions,
-      examination_answers,
-      examination_results,
-      live_exam_sessions,
-      telegram_quiz_polls,
-      telegram_quiz_answers,
       coupons,
       payment_orders,
       upi_bank_statements,
@@ -2156,6 +2374,8 @@ class SupabaseSyncer {
         title: m.title,
         description: m.description || '',
         material_type: m.materialType,
+        source_type: m.sourceType || (m.s3Key ? 'aws_s3' : m.attachmentId ? 'upload' : m.externalUrl ? 'external_link' : 'upload'),
+        s3_key: m.s3Key || null,
         attachment_id: isUuid(m.attachmentId) ? m.attachmentId : null,
         external_url: m.externalUrl || null,
         original_filename: m.originalFilename || null,
@@ -2165,310 +2385,177 @@ class SupabaseSyncer {
         uploaded_by_id: m.uploadedById,
         uploaded_by_name: m.uploadedByName || '',
         created_at: m.createdAt,
+        updated_at: m.updatedAt || m.createdAt,
       })),
-    };
-  }
-
-  private conflictKeyFor(table: string): string {
-    switch (table) {
-      case 'course_enrollments':
-        return 'student_id,course_id';
-      case 'live_exam_sessions':
-        return 'examination_id,session_number';
-      case 'telegram_quiz_polls':
-        return 'telegram_poll_id';
-      case 'telegram_quiz_answers':
-        return 'telegram_poll_id,student_id';
-      case 'community_memberships':
-        return 'community_id,student_id';
-      default:
-        return 'id';
-    }
-  }
-
-  private async pushDiff(db: PlatformDatabase): Promise<Record<string, string>> {
-    const client = getClient();
-    if (!client) return {};
-    const allTables = this.buildTableRows(db);
-    const tableErrors: Record<string, string> = {};
-
-    // Parent-first order for upserts; reverse for deletes.
-    // platform_settings is LAST so a settings schema issue never blocks core data tables.
-    const upsertOrder = [
-      'admins',
-      'categories',
-      'subcategories',
-      'teachers',
-      'students',
-      'courses',
-      'subjects',
-      'chapters',
-      'study_materials',
-      'mcq_sets',
-      'questions',
-      'examinations',
-      'examination_question_snapshots',
-      'live_exam_sessions',
-      'telegram_quiz_polls',
-      'telegram_quiz_answers',
-      'coupons',
-      'payment_orders',
-      'upi_bank_statements',
-      'upi_bank_transactions',
-      'course_enrollments',
-      'practice_attempts',
-      'practice_results',
-      'examination_sessions',
-      'examination_results',
-      'telegram_communities',
-      'telegram_invite_links',
-      'community_memberships',
-      'announcements',
-      'support_tickets',
-      'support_messages',
-      'notifications',
-      'admin_audit_logs',
-      'platform_settings',
-    ];
-
-    // Capture deletions before overwriting lastIds, then execute child-first
-    const removedByTable = new Map<string, string[]>();
-    for (const table of upsertOrder) {
-      const prevIds = this.lastIds.get(table) || new Set<string>();
-      const currentIds = new Set((allTables[table] || []).map((r) => String(r.id)));
-      const removed: string[] = [];
-      for (const oldId of prevIds) {
-        if (!currentIds.has(oldId)) removed.push(oldId);
-      }
-      if (removed.length > 0) removedByTable.set(table, removed);
-    }
-
-    // Delete removed rows child-first BEFORE upserting so unique-key updates (e.g. question_order) don't collide.
-    // Isolated per table so one failing delete never blocks the rest of the sync.
-    for (const table of [...upsertOrder].reverse()) {
-      const removed = removedByTable.get(table);
-      if (removed && removed.length > 0) {
-        const validIds = removed.filter((id) => table === 'platform_settings' || isUuid(id));
-        if (validIds.length > 0) {
-          try {
-            const { error } = await client.from(table).delete().in('id', validIds);
-            if (error) {
-              tableErrors[table] = `Delete failed: ${error.message}`;
-              console.error(`[Supabase delete failed] ${table}:`, error.message);
-              continue;
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            tableErrors[table] = `Delete failed: ${msg}`;
-            console.error(`[Supabase delete failed] ${table}:`, msg);
-            continue;
-          }
-        }
-        const current = this.lastIds.get(table);
-        if (current) {
-          for (const id of removed) current.delete(id);
-        }
-        removedByTable.delete(table);
-      }
-    }
-
-    // Upsert every table independently so a single table error NEVER aborts other tables.
-    for (const table of upsertOrder) {
-      const rows = allTables[table] || [];
-      const prevHashes = this.lastHashes.get(table) || new Map<string, string>();
-      const changed: Record<string, any>[] = [];
-      const nextIds = new Set<string>();
-      const nextHashes = new Map<string, string>();
-
-      for (const r of rows) {
-        const id = String(r.id);
-        const hash = this.hashRow(table, r);
-        nextIds.add(id);
-        nextHashes.set(id, hash);
-        if (prevHashes.get(id) !== hash) {
-          changed.push(r);
-        }
-      }
-
-      let tableSucceeded = true;
-      if (changed.length > 0) {
-        try {
-          await this.upsertWithMissingColumnRetry(client, table, changed, this.conflictKeyFor(table));
-        } catch (err) {
-          tableSucceeded = false;
-          const msg = err instanceof Error ? err.message : String(err);
-          tableErrors[table] = msg;
-          console.error(`[Supabase upsert failed] ${table}:`, msg);
-        }
-
-        // Keep child options in sync whenever a question changes
-        if (tableSucceeded && table === 'questions') {
-          try {
-            for (const qRow of changed) {
-              const qId = String(qRow.id);
-              const qObj = db.questions.find((q) => q.id === qId);
-              if (!qObj) continue;
-              const { error: optErr } = await client.from('question_options').upsert(
-                qObj.options.map((text, idx) => ({
-                  question_id: qId,
-                  option_index: idx,
-                  option_text: text,
-                  is_correct: idx === qObj.correctOptionIndex,
-                })),
-                { onConflict: 'question_id,option_index' },
-              );
-              if (optErr) throw new Error(`Upsert question_options: ${optErr.message}`);
-              const latestV = qObj.versions[qObj.versions.length - 1];
-              if (latestV) {
-                const { error: delVErr } = await client.from('question_versions').delete().eq('question_id', qId).eq('version', latestV.version);
-                if (delVErr) throw new Error(`Delete question_versions: ${delVErr.message}`);
-                const { error: insVErr } = await client.from('question_versions').insert({
-                  question_id: qId,
-                  version: latestV.version,
-                  question_text: latestV.questionText,
-                  options_json: latestV.options,
-                  correct_option_index: latestV.correctOptionIndex,
-                  explanation: latestV.explanation,
-                  edited_by: isUuid(latestV.editedBy) ? latestV.editedBy : null,
-                  created_at: latestV.editedAt,
-                });
-                if (insVErr) throw new Error(`Insert question_versions: ${insVErr.message}`);
-              }
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            tableErrors.question_options = msg;
-            console.error('[Supabase child sync failed] questions:', msg);
-          }
-        }
-
-        // Keep payment verification logs synced
-        if (tableSucceeded && table === 'payment_orders') {
-          try {
-            for (const oRow of changed) {
-              const oObj = db.payments.find((p) => p.id === oRow.id);
-              if (!oObj) continue;
-              const { error: delLogErr } = await client.from('payment_verification_logs').delete().eq('payment_order_id', oObj.id);
-              if (delLogErr) throw new Error(`Delete payment_verification_logs: ${delLogErr.message}`);
-              if (oObj.logs.length > 0) {
-                const { error: insLogErr } = await client.from('payment_verification_logs').insert(
-                  oObj.logs.map((l) => ({
-                    payment_order_id: oObj.id,
-                    action: l.action,
-                    actor: l.actor,
-                    details: { note: l.note, reason: l.reason || null, metadata: l.metadata || null },
-                    created_at: l.at,
-                  })),
-                );
-                if (insLogErr) throw new Error(`Insert payment_verification_logs: ${insLogErr.message}`);
-              }
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            tableErrors.payment_verification_logs = msg;
-            console.error('[Supabase child sync failed] payment_verification_logs:', msg);
-          }
-        }
-      }
-
-      // Sync answers even when parent row hash itself didn't change
-      if (table === 'practice_attempts') {
-        try {
-          const ansRows = allTables.practice_answers || [];
-          const prevAnsHashes = this.lastHashes.get('practice_answers') || new Map<string, string>();
-          const nextAnsHashes = new Map<string, string>();
-          const changedAns: Record<string, any>[] = [];
-          for (const r of ansRows) {
-            const key = String(r.id);
-            const h = JSON.stringify(r);
-            nextAnsHashes.set(key, h);
-            if (prevAnsHashes.get(key) !== h) {
-              changedAns.push({
-                attempt_id: r.attempt_id,
-                question_id: r.question_id,
-                selected_index: r.selected_index,
-                is_marked_for_review: r.is_marked_for_review,
-                updated_at: r.updated_at,
-              });
-            }
-          }
-          if (changedAns.length > 0) {
-            const { error: paErr } = await client.from('practice_answers').upsert(changedAns, { onConflict: 'attempt_id,question_id' });
-            if (paErr) throw new Error(`Upsert practice_answers: ${paErr.message}`);
-          }
-          this.lastHashes.set('practice_answers', nextAnsHashes);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          tableErrors.practice_answers = msg;
-          console.error('[Supabase upsert failed] practice_answers:', msg);
-        }
-      }
-
-      if (table === 'examination_sessions') {
-        try {
-          const ansRows = allTables.examination_answers || [];
-          const prevAnsHashes = this.lastHashes.get('examination_answers') || new Map<string, string>();
-          const nextAnsHashes = new Map<string, string>();
-          const changedAns: Record<string, any>[] = [];
-          for (const r of ansRows) {
-            const key = String(r.id);
-            const h = JSON.stringify(r);
-            nextAnsHashes.set(key, h);
-            if (prevAnsHashes.get(key) !== h) {
-              changedAns.push({
-                session_id: r.session_id,
-                snapshot_question_id: r.snapshot_question_id,
-                selected_index: r.selected_index,
-                status: r.status,
-                idempotency_key: r.idempotency_key,
-                updated_at: r.updated_at,
-              });
-            }
-          }
-          if (changedAns.length > 0) {
-            const { error: eaErr } = await client.from('examination_answers').upsert(changedAns, { onConflict: 'session_id,snapshot_question_id' });
-            if (eaErr) throw new Error(`Upsert examination_answers: ${eaErr.message}`);
-          }
-          this.lastHashes.set('examination_answers', nextAnsHashes);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          tableErrors.examination_answers = msg;
-          console.error('[Supabase upsert failed] examination_answers:', msg);
-        }
-      }
-
-      // Only advance tracked hashes/IDs when this table succeeded so failed rows retry next save
-      if (tableSucceeded) {
-        this.lastHashes.set(table, nextHashes);
-        this.lastIds.set(table, new Set(nextIds));
-      }
-    }
-
-    // Persist idempotent webhook event IDs independently
-    if (db.processedWebhookEvents.length > 0) {
-      try {
-        const { error: whErr } = await client.from('payment_webhook_events').upsert(
-          db.processedWebhookEvents.map((eventId) => ({
-            provider_event_id: eventId,
-            signature_valid: true,
-            payload: {},
-          })),
-          { onConflict: 'provider_event_id', ignoreDuplicates: true },
-        );
-        if (whErr) {
-          tableErrors.payment_webhook_events = `Upsert payment_webhook_events: ${whErr.message}`;
-          console.error('[Supabase upsert failed] payment_webhook_events:', whErr.message);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        tableErrors.payment_webhook_events = msg;
-        console.error('[Supabase upsert failed] payment_webhook_events:', msg);
-      }
-    }
-
-    return tableErrors;
-  }
+      live_classes: (db.liveClasses || []).map((c) => ({
+        id: c.id,
+        course_id: c.courseId,
+        subject_id: c.subjectId,
+        chapter_id: c.chapterId,
+        title: c.title,
+        description: c.description || '',
+        thumbnail_url: c.thumbnailUrl || '',
+        scheduled_date: c.scheduledDate,
+        scheduled_time: c.scheduledTime,
+        scheduled_at: c.scheduledAt,
+        publish_status: c.publishStatus,
+        live_status: c.liveStatus,
+        stream_provider: 'aws_ivs',
+        aws_ivs_channel_arn: c.awsIvsChannelArn || null,
+        aws_ivs_ingest_endpoint: c.awsIvsIngestEndpoint || null,
+        aws_ivs_stream_key: c.awsIvsStreamKey || null,
+        aws_ivs_playback_url: c.awsIvsPlaybackUrl || null,
+        created_by_role: c.createdByRole,
+        created_by_id: c.createdById,
+        created_by_name: c.createdByName || '',
+        teacher_id: isUuid(c.teacherId) ? c.teacherId : null,
+        allow_other_teachers_start: Boolean(c.allowOtherTeachersStart),
+        started_at: c.startedAt || null,
+        ended_at: c.endedAt || null,
+        started_by_role: c.startedByRole || null,
+        started_by_id: c.startedById || null,
+        ended_by_role: c.endedByRole || null,
+        ended_by_id: c.endedById || null,
+        created_at: c.createdAt,
+        updated_at: c.updatedAt || c.createdAt,
+      })),
+      live_class_attendance: (db.liveClassAttendance || []).map((a) => ({
+        id: a.id,
+        live_class_id: a.liveClassId,
+        student_id: a.studentId,
+        status: a.status,
+        is_currently_live: Boolean(a.isCurrentlyLive),
+        first_joined_at: a.firstJoinedAt,
+        last_joined_at: a.lastJoinedAt,
+        last_left_at: a.lastLeftAt || null,
+        last_heartbeat_at: a.lastHeartbeatAt || null,
+        reconnect_count: a.reconnectCount || 0,
+        total_duration_seconds: a.totalDurationSeconds || 0,
+        connection_events_json: Array.isArray(a.connectionEvents) ? a.connectionEvents.slice(-50) : [],
+        updated_at: a.updatedAt || a.lastJoinedAt,
+      })),
+      live_class_chat_messages: (db.liveClassChatMessages || []).map((m) => ({
+        id: m.id,
+        live_class_id: m.liveClassId,
+        client_message_id: m.clientMessageId || null,
+        sender_role: m.senderRole,
+        sender_id: m.senderId,
+        sender_name: m.senderName || '',
+        sender_avatar_url: m.senderAvatarUrl || '',
+        message_text: m.messageText || '',
+        is_pinned: Boolean(m.isPinned),
+        is_deleted: Boolean(m.isDeleted),
+        deleted_by_role: m.deletedByRole || null,
+        deleted_by_name: m.deletedByName || null,
+        deleted_at: m.deletedAt || null,
+        created_at: m.createdAt,
+      })),
+      live_class_mutes: (db.liveClassMutes || []).map((m) => ({
+        id: m.id,
+        live_class_id: m.liveClassId,
+        student_id: m.studentId,
+        muted_by_role: m.mutedByRole,
+        muted_by_name: m.mutedByName || '',
+        reason: m.reason || '',
+        created_at: m.createdAt,
+      })),
+      live_class_polls: (db.liveClassPolls || []).map((p) => ({
+        id: p.id,
+        live_class_id: p.liveClassId,
+        question_text: p.questionText,
+        option_a: p.optionA,
+        option_b: p.optionB,
+        option_c: p.optionC,
+        option_d: p.optionD,
+        correct_option_index: p.correctOptionIndex,
+        positive_marks: p.positiveMarks,
+        negative_marks: p.negativeMarks,
+        timer_seconds: p.timerSeconds,
+        status: p.status,
+        published_at: p.publishedAt || null,
+        closes_at: p.closesAt || null,
+        closed_at: p.closedAt || null,
+        voided_at: p.voidedAt || null,
+        void_reason: p.voidReason || null,
+        created_by_role: p.createdByRole,
+        created_by_id: p.createdById,
+        created_by_name: p.createdByName || '',
+        created_at: p.createdAt,
+        updated_at: p.updatedAt || p.createdAt,
+      })),
+      live_class_poll_responses: (db.liveClassPollResponses || []).map((r) => ({
+        id: r.id,
+        poll_id: r.pollId,
+        live_class_id: r.liveClassId,
+        student_id: r.studentId,
+        selected_option_index: r.selectedOptionIndex,
+        is_correct: Boolean(r.isCorrect),
+        marks_awarded: r.marksAwarded,
+        response_time_ms: r.responseTimeMs,
+        submitted_at: r.submittedAt,
+      })),
+      recorded_videos: (db.recordedVideos || []).map((v) => ({
+        id: v.id,
+        live_class_id: v.liveClassId || null,
+        course_id: v.courseId,
+        subject_id: v.subjectId,
+        chapter_id: v.chapterId,
+        title: v.title,
+        thumbnail_url: v.thumbnailUrl || '',
+        video_provider: v.videoProvider,
+        video_url: v.videoUrl || null,
+        s3_key: v.s3Key || null,
+        ivs_recording_prefix: v.ivsRecordingPrefix || null,
+        class_started_at: v.classStartedAt || v.createdAt,
+        class_ended_at: v.classEndedAt || null,
+        is_published: v.isPublished !== false,
+        is_primary: v.isPrimary !== false,
+        allow_duplicate_override: Boolean(v.allowDuplicateOverride),
+        created_by_role: v.createdByRole,
+        created_by_id: v.createdById,
+        created_by_name: v.createdByName || '',
+        created_at: v.createdAt,
+        updated_at: v.updatedAt || v.createdAt,
+      })),
+  };
 }
+
+export const PLATFORM_UPSERT_ORDER = [
+  'admins',
+  'categories',
+  'subcategories',
+  'teachers',
+  'students',
+  'courses',
+  'subjects',
+  'chapters',
+  'study_materials',
+  'live_classes',
+  'live_class_attendance',
+  'live_class_chat_messages',
+  'live_class_mutes',
+  'live_class_polls',
+  'live_class_poll_responses',
+  'recorded_videos',
+  'mcq_sets',
+  'questions',
+  'coupons',
+  'payment_orders',
+  'upi_bank_statements',
+  'upi_bank_transactions',
+  'course_enrollments',
+  'practice_attempts',
+  'practice_results',
+  'telegram_communities',
+  'telegram_invite_links',
+  'community_memberships',
+  'announcements',
+  'support_tickets',
+  'support_messages',
+  'notifications',
+  'admin_audit_logs',
+  'platform_settings',
+] as const;
 
 export const supabaseSyncer = new SupabaseSyncer();
 
@@ -2479,7 +2566,7 @@ export async function deleteRowFromSupabase(table: string, id: string): Promise<
   await client.from(table).delete().eq('id', id);
 }
 
-const DIAGNOSTIC_TABLES = [
+export const DIAGNOSTIC_TABLES = [
   'admins',
   'students',
   'courses',
@@ -2488,13 +2575,6 @@ const DIAGNOSTIC_TABLES = [
   'chapters',
   'mcq_sets',
   'questions',
-  'examinations',
-  'examination_question_snapshots',
-  'examination_sessions',
-  'examination_results',
-  'live_exam_sessions',
-  'telegram_quiz_polls',
-  'telegram_quiz_answers',
   'coupons',
   'payment_orders',
   'payment_verification_logs',
@@ -2508,6 +2588,13 @@ const DIAGNOSTIC_TABLES = [
   'subcategories',
   'teachers',
   'study_materials',
+  'live_classes',
+  'live_class_attendance',
+  'live_class_chat_messages',
+  'live_class_mutes',
+  'live_class_polls',
+  'live_class_poll_responses',
+  'recorded_videos',
 ] as const;
 
 export async function fetchSupabaseTableCounts(): Promise<{

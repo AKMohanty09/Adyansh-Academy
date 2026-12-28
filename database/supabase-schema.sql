@@ -1,7 +1,7 @@
 -- ExamSphere Complete Normalized PostgreSQL / Supabase Schema
 -- Hierarchy: COURSE -> SUBJECT (with icon) -> CHAPTER (numbered) -> MCQ SET -> QUESTIONS
--- Includes: Official 1st-attempt tracking, expiry score purge, Telegram group live quiz polls & answers,
---           payments, communities, support, notifications, settings, audit logs, RLS & service_role GRANTs.
+-- Includes: Official 1st-attempt tracking, expiry score purge, payments, communities,
+--           support, notifications, settings, audit logs, RLS & service_role GRANTs.
 -- Safe to run on both a brand-new database and an existing ExamSphere database.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -209,174 +209,6 @@ CREATE TABLE IF NOT EXISTS practice_results (
 );
 
 ALTER TABLE practice_results ADD COLUMN IF NOT EXISTS topic_breakdown_json JSONB NOT NULL DEFAULT '[]'::jsonb;
-
--- 4. Live Quizzes (Executed inside Course Telegram Groups) & Immutable Snapshots
-CREATE TABLE IF NOT EXISTS examinations (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  instructions TEXT NOT NULL DEFAULT '',
-  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  subject_id UUID REFERENCES subjects(id),
-  chapter_id UUID REFERENCES chapters(id),
-  selected_set_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
-  selected_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
-  random_count INTEGER NOT NULL DEFAULT 0,
-  duration_minutes INTEGER NOT NULL,
-  time_per_question_seconds INTEGER NOT NULL DEFAULT 30,
-  snapshot_question_count INTEGER NOT NULL DEFAULT 0,
-  marks_per_correct NUMERIC(6, 2) NOT NULL DEFAULT 2,
-  negative_marking NUMERIC(6, 2) NOT NULL DEFAULT 0.66,
-  scheduled_start_at TIMESTAMPTZ NOT NULL,
-  scheduled_end_at TIMESTAMPTZ NOT NULL,
-  max_attempts INTEGER NOT NULL DEFAULT 1,
-  eligibility_type TEXT NOT NULL DEFAULT 'enrolled_only' CHECK (eligibility_type IN ('enrolled_only', 'all_students')),
-  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN (
-    'draft', 'scheduled', 'registration_open', 'waiting_room',
-    'live', 'completed', 'results_pending', 'results_published', 'cancelled'
-  )),
-  leaderboard_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  provisional_leaderboard BOOLEAN NOT NULL DEFAULT FALSE,
-  hide_student_names BOOLEAN NOT NULL DEFAULT FALSE,
-  result_release_policy TEXT NOT NULL DEFAULT 'immediate' CHECK (result_release_policy IN ('immediate', 'after_close', 'manual')),
-  tie_breaker TEXT NOT NULL DEFAULT 'time_taken' CHECK (tie_breaker IN ('time_taken', 'correct_count')),
-  reminder_minutes INTEGER[] NOT NULL DEFAULT ARRAY[1440, 60, 15, 0],
-  is_snapshot_locked BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-ALTER TABLE examinations ADD COLUMN IF NOT EXISTS selected_set_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE examinations ADD COLUMN IF NOT EXISTS selected_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE examinations ADD COLUMN IF NOT EXISTS random_count INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE examinations ADD COLUMN IF NOT EXISTS time_per_question_seconds INTEGER NOT NULL DEFAULT 30;
-ALTER TABLE examinations ADD COLUMN IF NOT EXISTS snapshot_question_count INTEGER NOT NULL DEFAULT 0;
-
-CREATE TABLE IF NOT EXISTS examination_question_snapshots (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  source_question_id UUID,
-  question_order INTEGER NOT NULL,
-  question_text TEXT NOT NULL,
-  options_json JSONB NOT NULL,
-  correct_option_index SMALLINT NOT NULL,
-  explanation TEXT NOT NULL,
-  topic_tag TEXT NOT NULL,
-  difficulty TEXT NOT NULL,
-  UNIQUE(examination_id, question_order)
-);
-
-CREATE TABLE IF NOT EXISTS examination_sessions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  state TEXT NOT NULL CHECK (state IN ('waiting_room', 'active', 'submitted', 'expired')),
-  joined_waiting_at TIMESTAMPTZ,
-  started_at TIMESTAMPTZ,
-  deadline_at TIMESTAMPTZ NOT NULL,
-  submitted_at TIMESTAMPTZ,
-  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(examination_id, student_id)
-);
-
-CREATE TABLE IF NOT EXISTS examination_answers (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  session_id UUID NOT NULL REFERENCES examination_sessions(id) ON DELETE CASCADE,
-  snapshot_question_id UUID NOT NULL REFERENCES examination_question_snapshots(id) ON DELETE CASCADE,
-  selected_index SMALLINT,
-  status TEXT NOT NULL CHECK (status IN (
-    'not_visited', 'not_answered', 'answered', 'marked_for_review', 'answered_and_marked'
-  )),
-  idempotency_key TEXT,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(session_id, snapshot_question_id)
-);
-
-CREATE TABLE IF NOT EXISTS examination_results (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  session_id UUID NOT NULL UNIQUE REFERENCES examination_sessions(id) ON DELETE CASCADE,
-  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  correct INTEGER NOT NULL,
-  incorrect INTEGER NOT NULL,
-  unattempted INTEGER NOT NULL,
-  marks_obtained NUMERIC(8, 2) NOT NULL,
-  negative_marks NUMERIC(8, 2) NOT NULL,
-  final_score NUMERIC(8, 2) NOT NULL,
-  max_marks NUMERIC(8, 2) NOT NULL,
-  percentage NUMERIC(5, 2) NOT NULL,
-  accuracy NUMERIC(5, 2) NOT NULL,
-  time_taken_seconds INTEGER NOT NULL,
-  rank INTEGER,
-  topic_breakdown_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Telegram Group Live Exam Sessions (strict per-run isolation)
-CREATE TABLE IF NOT EXISTS live_exam_sessions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  telegram_group_id TEXT NOT NULL,
-  group_name TEXT NOT NULL DEFAULT '',
-  session_number INTEGER NOT NULL DEFAULT 1,
-  status TEXT NOT NULL DEFAULT 'live' CHECK (status IN ('live', 'paused', 'completed', 'cancelled')),
-  started_by TEXT NOT NULL DEFAULT 'Admin',
-  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  ended_at TIMESTAMPTZ,
-  UNIQUE(examination_id, session_number)
-);
-
-CREATE INDEX IF NOT EXISTS idx_live_exam_sessions_exam ON live_exam_sessions(examination_id, session_number DESC);
-CREATE INDEX IF NOT EXISTS idx_live_exam_sessions_group ON live_exam_sessions(telegram_group_id, status);
-
--- Telegram Group Live Quiz Polls & Student Answers
-CREATE TABLE IF NOT EXISTS telegram_quiz_polls (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  live_exam_session_id UUID REFERENCES live_exam_sessions(id) ON DELETE CASCADE,
-  question_id TEXT NOT NULL,
-  question_order INTEGER NOT NULL,
-  telegram_group_id TEXT NOT NULL,
-  telegram_poll_id TEXT NOT NULL UNIQUE,
-  telegram_message_id BIGINT,
-  question_text TEXT NOT NULL,
-  options_json JSONB NOT NULL,
-  correct_option_index SMALLINT NOT NULL,
-  explanation TEXT NOT NULL DEFAULT '',
-  open_period_seconds INTEGER NOT NULL DEFAULT 30,
-  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  closes_at TIMESTAMPTZ
-);
-
-ALTER TABLE telegram_quiz_polls ADD COLUMN IF NOT EXISTS live_exam_session_id UUID REFERENCES live_exam_sessions(id) ON DELETE CASCADE;
-
-CREATE INDEX IF NOT EXISTS idx_quiz_polls_exam ON telegram_quiz_polls(examination_id, question_order);
-CREATE INDEX IF NOT EXISTS idx_quiz_polls_session ON telegram_quiz_polls(live_exam_session_id, question_order);
-CREATE INDEX IF NOT EXISTS idx_quiz_polls_tg_poll_id ON telegram_quiz_polls(telegram_poll_id);
-
-CREATE TABLE IF NOT EXISTS telegram_quiz_answers (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  examination_id UUID NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  live_exam_session_id UUID REFERENCES live_exam_sessions(id) ON DELETE CASCADE,
-  telegram_poll_id TEXT NOT NULL,
-  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  telegram_user_id BIGINT NOT NULL,
-  selected_option_index SMALLINT NOT NULL,
-  is_correct BOOLEAN NOT NULL DEFAULT FALSE,
-  answered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(telegram_poll_id, student_id)
-);
-
-ALTER TABLE telegram_quiz_answers ADD COLUMN IF NOT EXISTS live_exam_session_id UUID REFERENCES live_exam_sessions(id) ON DELETE CASCADE;
-
-CREATE INDEX IF NOT EXISTS idx_quiz_answers_exam ON telegram_quiz_answers(examination_id, student_id);
-CREATE INDEX IF NOT EXISTS idx_quiz_answers_session ON telegram_quiz_answers(live_exam_session_id, student_id);
-
--- Clean up any orphaned poll answers whose poll no longer exists
-DELETE FROM telegram_quiz_answers a
-WHERE NOT EXISTS (
-  SELECT 1 FROM telegram_quiz_polls p WHERE p.telegram_poll_id = a.telegram_poll_id
-);
 
 -- 5. Payments (UPI Verification, Bank Statements & Refunds)
 CREATE TABLE IF NOT EXISTS payment_orders (
@@ -693,14 +525,6 @@ ALTER TABLE question_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE practice_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE practice_answers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE practice_results ENABLE ROW LEVEL SECURITY;
-ALTER TABLE examinations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE examination_question_snapshots ENABLE ROW LEVEL SECURITY;
-ALTER TABLE examination_sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE examination_answers ENABLE ROW LEVEL SECURITY;
-ALTER TABLE examination_results ENABLE ROW LEVEL SECURITY;
-ALTER TABLE live_exam_sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE telegram_quiz_polls ENABLE ROW LEVEL SECURITY;
-ALTER TABLE telegram_quiz_answers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payment_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE upi_bank_statements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE upi_bank_transactions ENABLE ROW LEVEL SECURITY;
@@ -725,16 +549,6 @@ BEGIN
   ALTER TABLE notifications
     ADD CONSTRAINT notifications_channel_check
     CHECK (channel IN ('telegram_bot', 'group', 'in_app', 'mini_app', 'both'));
-
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'examinations_status_check') THEN
-    ALTER TABLE examinations DROP CONSTRAINT examinations_status_check;
-  END IF;
-  ALTER TABLE examinations
-    ADD CONSTRAINT examinations_status_check
-    CHECK (status IN (
-      'draft', 'scheduled', 'registration_open', 'waiting_room',
-      'live', 'completed', 'results_pending', 'results_published', 'cancelled'
-    ));
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payment_orders_status_check') THEN
     ALTER TABLE payment_orders DROP CONSTRAINT payment_orders_status_check;
@@ -897,7 +711,7 @@ GRANT ALL PRIVILEGES ON TABLE media_assets TO service_role;
 
 -- ============================================================
 -- CATEGORY MANAGEMENT, TEACHER MANAGEMENT, TEACHER DASHBOARD,
--- GLOBAL LIVE MCQ LOCK & INTERNAL REALTIME MESSAGING MIGRATION
+-- & INTERNAL REALTIME MESSAGING MIGRATION
 -- Safe, incremental, idempotent. Preserves all existing data.
 -- ============================================================
 
@@ -1009,95 +823,6 @@ CREATE TABLE IF NOT EXISTS study_materials (
 CREATE INDEX IF NOT EXISTS idx_study_materials_chapter ON study_materials (chapter_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_study_materials_course ON study_materials (course_id);
 
--- 6. Global Single Active Live MCQ Lock (atomic concurrency enforcement across Admin & Teachers)
-CREATE TABLE IF NOT EXISTS live_quiz_global_lock (
-  id TEXT PRIMARY KEY CHECK (id = 'global'),
-  is_locked BOOLEAN NOT NULL DEFAULT FALSE,
-  active_exam_id TEXT,
-  active_exam_title TEXT,
-  active_session_id TEXT,
-  course_id TEXT,
-  course_name TEXT,
-  owner_role TEXT CHECK (owner_role IS NULL OR owner_role IN ('admin', 'teacher')),
-  owner_id TEXT,
-  owner_name TEXT,
-  locked_at TIMESTAMPTZ,
-  heartbeat_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-INSERT INTO live_quiz_global_lock (id, is_locked)
-VALUES ('global', FALSE)
-ON CONFLICT (id) DO NOTHING;
-
-CREATE OR REPLACE FUNCTION acquire_live_quiz_lock(
-  p_exam_id TEXT,
-  p_exam_title TEXT,
-  p_session_id TEXT,
-  p_course_id TEXT,
-  p_course_name TEXT,
-  p_owner_role TEXT,
-  p_owner_id TEXT,
-  p_owner_name TEXT
-) RETURNS BOOLEAN
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_updated INT := 0;
-BEGIN
-  UPDATE live_quiz_global_lock
-  SET is_locked = TRUE,
-      active_exam_id = p_exam_id,
-      active_exam_title = p_exam_title,
-      active_session_id = p_session_id,
-      course_id = p_course_id,
-      course_name = p_course_name,
-      owner_role = p_owner_role,
-      owner_id = p_owner_id,
-      owner_name = p_owner_name,
-      locked_at = NOW(),
-      heartbeat_at = NOW(),
-      updated_at = NOW()
-  WHERE id = 'global'
-    AND (is_locked = FALSE OR active_session_id = p_session_id);
-
-  GET DIAGNOSTICS v_updated = ROW_COUNT;
-  RETURN v_updated > 0;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION release_live_quiz_lock(
-  p_session_id TEXT DEFAULT NULL,
-  p_force BOOLEAN DEFAULT FALSE
-) RETURNS BOOLEAN
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_updated INT := 0;
-BEGIN
-  UPDATE live_quiz_global_lock
-  SET is_locked = FALSE,
-      active_exam_id = NULL,
-      active_exam_title = NULL,
-      active_session_id = NULL,
-      course_id = NULL,
-      course_name = NULL,
-      owner_role = NULL,
-      owner_id = NULL,
-      owner_name = NULL,
-      locked_at = NULL,
-      heartbeat_at = NULL,
-      updated_at = NOW()
-  WHERE id = 'global'
-    AND (p_force = TRUE OR (p_session_id IS NOT NULL AND active_session_id = p_session_id));
-
-  GET DIAGNOSTICS v_updated = ROW_COUNT;
-  RETURN v_updated > 0;
-END;
-$$;
-
 -- 7. Internal Real-Time Messaging (Admin <-> Teacher <-> Teacher)
 CREATE TABLE IF NOT EXISTS chat_conversations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1158,13 +883,10 @@ ALTER TABLE subcategories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teachers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE private_attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE study_materials ENABLE ROW LEVEL SECURITY;
-ALTER TABLE live_quiz_global_lock ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 
-GRANT ALL PRIVILEGES ON TABLE categories, subcategories, teachers, private_attachments, study_materials, live_quiz_global_lock, chat_conversations, chat_messages TO service_role;
-GRANT EXECUTE ON FUNCTION acquire_live_quiz_lock(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO service_role;
-GRANT EXECUTE ON FUNCTION release_live_quiz_lock(TEXT, BOOLEAN) TO service_role;
+GRANT ALL PRIVILEGES ON TABLE categories, subcategories, teachers, private_attachments, study_materials, chat_conversations, chat_messages TO service_role;
 
 -- 10. Popular Exams toggle, Course target/FAQs, and Teacher unique theme-aware colors
 ALTER TABLE categories

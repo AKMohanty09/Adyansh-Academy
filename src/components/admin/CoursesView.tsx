@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import {
   Bell,
   BookOpen,
+  Check,
   ChevronRight,
   Copy,
   FolderOpen,
@@ -10,6 +11,7 @@ import {
   ListChecks,
   Pencil,
   Plus,
+  Search,
   Send,
   Trash2,
   Trophy,
@@ -95,6 +97,7 @@ export function CoursesView({
   // Course Create / Edit Dedicated Page
   const [coursePageMode, setCoursePageMode] = useState<'create' | 'edit' | null>(null);
   const [savingCourse, setSavingCourse] = useState(false);
+  const [teacherSearch, setTeacherSearch] = useState('');
   const [courseForm, setCourseForm] = useState({
     id: '',
     name: '',
@@ -382,10 +385,15 @@ export function CoursesView({
       protectContent: false,
       autoRemoveOnExpiry: true,
     });
+    setTeacherSearch('');
     setCoursePageMode('create');
   };
 
   const openEditCourse = (c: Course) => {
+    const knownTeacherIds = new Set((data?.teachers || []).map((t) => t.id));
+    const cleanedTeacherIds = normalizeCourseTeacherIds(c.teacherIds, c.assignedTeacherId).filter(
+      (id) => knownTeacherIds.size === 0 || knownTeacherIds.has(id),
+    );
     setCourseForm({
       id: c.id,
       name: c.name,
@@ -404,8 +412,8 @@ export function CoursesView({
       status: c.status,
       categoryId: c.categoryId || '',
       subcategoryId: c.subcategoryId || '',
-      assignedTeacherId: c.assignedTeacherId || '',
-      teacherIds: normalizeCourseTeacherIds(c.teacherIds, c.assignedTeacherId),
+      assignedTeacherId: cleanedTeacherIds[0] || '',
+      teacherIds: cleanedTeacherIds,
       enableGroupSetup: false,
       groupName: '',
       groupDescription: '',
@@ -416,6 +424,7 @@ export function CoursesView({
       protectContent: false,
       autoRemoveOnExpiry: true,
     });
+    setTeacherSearch('');
     setCoursePageMode('edit');
   };
 
@@ -464,8 +473,8 @@ export function CoursesView({
         status: courseForm.status,
         categoryId: courseForm.categoryId || null,
         subcategoryId: courseForm.categoryId ? courseForm.subcategoryId || null : null,
-        assignedTeacherId: courseForm.teacherIds[0] || courseForm.assignedTeacherId || null,
-        teacherIds: courseForm.teacherIds,
+        assignedTeacherId: courseForm.teacherIds[0] || null,
+        teacherIds: Array.from(new Set(courseForm.teacherIds.filter(Boolean))),
         courseIsFor: courseForm.courseIsFor.trim().toUpperCase() || null,
         faqs: courseForm.faqs
           .map((item, idx) => ({
@@ -819,7 +828,7 @@ export function CoursesView({
                     onClick={openCourseSubjects}
                     className="text-left flex-1 flex flex-col cursor-pointer group"
                   >
-                    <div className="aspect-[16/10] bg-slate-100 dark:bg-surface-high overflow-hidden w-full border-b border-slate-100 dark:border-outline-variant">
+                    <div className="aspect-[2/1] bg-slate-100 dark:bg-surface-high overflow-hidden w-full border-b border-slate-100 dark:border-outline-variant">
                       {course.thumbnailUrl ? (
                         <img
                           src={course.thumbnailUrl}
@@ -859,8 +868,17 @@ export function CoursesView({
                         {(() => {
                           const cat = (data.categories || []).find((c) => c.id === course.categoryId);
                           const sub = (data.subcategories || []).find((sc) => sc.id === course.subcategoryId);
-                          const tch = (data.teachers || []).find((t) => t.id === course.assignedTeacherId);
-                          if (!cat && !tch) return null;
+                          const assignedIds = normalizeCourseTeacherIds(course.teacherIds, course.assignedTeacherId);
+                          const assignedTeachers = assignedIds
+                            .map((id) => (data.teachers || []).find((t) => t.id === id))
+                            .filter((t): t is TeacherPublicInfo => Boolean(t));
+                          if (!cat && assignedTeachers.length === 0) return null;
+                          const teacherLabel =
+                            assignedTeachers.length === 1
+                              ? assignedTeachers[0].fullName
+                              : assignedTeachers.length === 2
+                                ? `${assignedTeachers[0].fullName}, ${assignedTeachers[1].fullName}`
+                                : `${assignedTeachers[0]?.fullName || ''}, ${assignedTeachers[1]?.fullName || ''} +${assignedTeachers.length - 2}`;
                           return (
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-outline">
                               {cat && (
@@ -879,9 +897,12 @@ export function CoursesView({
                                   </span>
                                 </span>
                               )}
-                              {tch && (
+                              {assignedTeachers.length > 0 && (
                                 <span className="truncate">
-                                  Teacher: <strong className="font-semibold text-slate-700 dark:text-on-surface-variant">{tch.fullName}</strong>
+                                  {assignedTeachers.length === 1 ? 'Teacher' : 'Teachers'}:{' '}
+                                  <strong className="font-semibold text-slate-700 dark:text-on-surface-variant">
+                                    {teacherLabel}
+                                  </strong>
                                 </span>
                               )}
                             </div>
@@ -1297,7 +1318,7 @@ export function CoursesView({
                 <h2 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
                   Course Thumbnail
                 </h2>
-                <div className="aspect-[16/10] w-full rounded-[12px] bg-slate-100 dark:bg-surface-high border border-slate-200 dark:border-outline-variant overflow-hidden">
+                <div className="aspect-[2/1] w-full rounded-[12px] bg-slate-100 dark:bg-surface-high border border-slate-200 dark:border-outline-variant overflow-hidden">
                   {courseForm.thumbnailUrl ? (
                     <img
                       src={courseForm.thumbnailUrl}
@@ -1470,108 +1491,223 @@ export function CoursesView({
                   />
                 </div>
 
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant">
-                      Assigned Teachers ({courseForm.teacherIds.length})
-                    </label>
-                    {courseForm.teacherIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCourseForm((f) => ({ ...f, teacherIds: [], assignedTeacherId: '' }))
-                        }
-                        className="text-[11px] font-semibold text-slate-500 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
-                      >
-                        Clear all
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-outline">
-                    Select one or more teachers for this course. The first selected teacher also receives Teacher Portal access.
-                  </p>
-                  {courseForm.teacherIds.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {courseForm.teacherIds.map((tid, idx) => {
-                        const tch = (data.teachers || []).find((t) => t.id === tid);
-                        if (!tch) return null;
-                        const colors = resolveTeacherColors(tch);
-                        return (
-                          <div
-                            key={tid}
-                            className="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest"
-                          >
-                            <div
-                              style={{
-                                ['--tint-light' as string]: colors.bgLight,
-                                ['--tint-dark' as string]: colors.bgDark,
-                                ['--tint-border-light' as string]: colors.borderLight,
-                                ['--tint-border-dark' as string]: colors.borderDark,
-                              }}
-                              className="theme-tint-surface w-7 h-7 rounded-[7px] overflow-hidden border shrink-0 flex items-center justify-center"
-                            >
-                              {tch.avatarUrl ? (
-                                <img
-                                  src={tch.avatarUrl}
-                                  alt={tch.fullName}
-                                  className="w-full h-full object-cover object-top"
-                                />
-                              ) : (
-                                <span className="text-[10px] font-bold text-slate-700 dark:text-white/90">
-                                  {tch.fullName.slice(0, 2).toUpperCase()}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-xs font-semibold text-slate-800 dark:text-on-surface max-w-[140px] truncate">
-                              {tch.fullName}
-                              {idx === 0 ? ' · Primary' : ''}
-                            </span>
+                {(() => {
+                  const allTeachers = data.teachers || [];
+                  const validSelectedIds = courseForm.teacherIds.filter((tid) =>
+                    allTeachers.some((t) => t.id === tid),
+                  );
+                  const activeTeachers = allTeachers.filter((t) => t.isActive);
+                  const query = teacherSearch.trim().toLowerCase();
+                  const selectableTeachers = allTeachers
+                    .filter((t) => t.isActive || validSelectedIds.includes(t.id))
+                    .filter((t) =>
+                      !query
+                        ? true
+                        : t.fullName.toLowerCase().includes(query) ||
+                          t.email.toLowerCase().includes(query),
+                    );
+                  const toggleTeacher = (tid: string) => {
+                    setCourseForm((f) => {
+                      const current = f.teacherIds.filter((id) =>
+                        allTeachers.some((t) => t.id === id),
+                      );
+                      const next = current.includes(tid)
+                        ? current.filter((id) => id !== tid)
+                        : [...current, tid];
+                      return { ...f, teacherIds: next, assignedTeacherId: next[0] || '' };
+                    });
+                  };
+                  const selectAllActive = () => {
+                    const next = Array.from(
+                      new Set([...validSelectedIds, ...activeTeachers.map((t) => t.id)]),
+                    );
+                    setCourseForm((f) => ({
+                      ...f,
+                      teacherIds: next,
+                      assignedTeacherId: next[0] || '',
+                    }));
+                  };
+
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-on-surface-variant">
+                          Assigned Teachers ({validSelectedIds.length})
+                        </label>
+                        <div className="flex items-center gap-3">
+                          {activeTeachers.length > 1 &&
+                            activeTeachers.some((t) => !validSelectedIds.includes(t.id)) && (
+                              <button
+                                type="button"
+                                onClick={selectAllActive}
+                                className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline cursor-pointer"
+                              >
+                                Select all
+                              </button>
+                            )}
+                          {validSelectedIds.length > 0 && (
                             <button
                               type="button"
-                              aria-label={`Remove ${tch.fullName}`}
                               onClick={() =>
-                                setCourseForm((f) => {
-                                  const next = f.teacherIds.filter((id) => id !== tid);
-                                  return { ...f, teacherIds: next, assignedTeacherId: next[0] || '' };
-                                })
+                                setCourseForm((f) => ({
+                                  ...f,
+                                  teacherIds: [],
+                                  assignedTeacherId: '',
+                                }))
                               }
-                              className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                              className="text-[11px] font-semibold text-slate-500 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              Clear all
                             </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-outline">
+                        Select one or more teachers. Every assigned teacher receives full Teacher Portal access to manage this course.
+                      </p>
+
+                      {validSelectedIds.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {validSelectedIds.map((tid) => {
+                            const tch = allTeachers.find((t) => t.id === tid);
+                            if (!tch) return null;
+                            const colors = resolveTeacherColors(tch);
+                            return (
+                              <div
+                                key={tid}
+                                className="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest"
+                              >
+                                <div
+                                  style={{
+                                    ['--tint-light' as string]: colors.bgLight,
+                                    ['--tint-dark' as string]: colors.bgDark,
+                                    ['--tint-border-light' as string]: colors.borderLight,
+                                    ['--tint-border-dark' as string]: colors.borderDark,
+                                  }}
+                                  className="theme-tint-surface w-7 h-7 rounded-[7px] overflow-hidden border shrink-0 flex items-center justify-center"
+                                >
+                                  {tch.avatarUrl ? (
+                                    <img
+                                      src={tch.avatarUrl}
+                                      alt={tch.fullName}
+                                      className="w-full h-full object-cover object-top"
+                                    />
+                                  ) : (
+                                    <span className="text-[10px] font-bold text-slate-700 dark:text-white/90">
+                                      {tch.fullName.slice(0, 2).toUpperCase()}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs font-semibold text-slate-800 dark:text-on-surface max-w-[150px] truncate">
+                                  {tch.fullName}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${tch.fullName}`}
+                                  onClick={() => toggleTeacher(tid)}
+                                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {allTeachers.length === 0 ? (
+                        <div className="p-3.5 rounded-[12px] border border-dashed border-slate-300 dark:border-outline-variant text-center text-xs text-slate-500 dark:text-outline">
+                          No teachers added yet. Create teacher accounts in the Teachers section first.
+                        </div>
+                      ) : (
+                        <div className="rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50/50 dark:bg-surface-lowest/60 overflow-hidden">
+                          {allTeachers.length > 4 && (
+                            <div className="p-2 border-b border-slate-200 dark:border-outline-variant relative">
+                              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-outline absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={teacherSearch}
+                                onChange={(e) => setTeacherSearch(e.target.value)}
+                                placeholder="Search teachers by name or email..."
+                                className={`${THEME_INPUT_CLS} h-8 pl-8 text-xs`}
+                              />
+                            </div>
+                          )}
+                          <div className="max-h-56 overflow-y-auto divide-y divide-slate-200/70 dark:divide-outline-variant/50">
+                            {selectableTeachers.length === 0 ? (
+                              <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-outline">
+                                No teachers match &ldquo;{teacherSearch.trim()}&rdquo;.
+                              </div>
+                            ) : (
+                              selectableTeachers.map((tch) => {
+                                const isSelected = validSelectedIds.includes(tch.id);
+                                const colors = resolveTeacherColors(tch);
+                                return (
+                                  <button
+                                    key={tch.id}
+                                    type="button"
+                                    onClick={() => toggleTeacher(tch.id)}
+                                    aria-pressed={isSelected}
+                                    className={`w-full px-3 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-[var(--brand-soft)]'
+                                        : 'hover:bg-slate-100/80 dark:hover:bg-surface-high/60'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
+                                        isSelected
+                                          ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-[var(--brand-on-primary)]'
+                                          : 'border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container'
+                                      }`}
+                                    >
+                                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </span>
+                                    <div
+                                      style={{
+                                        ['--tint-light' as string]: colors.bgLight,
+                                        ['--tint-dark' as string]: colors.bgDark,
+                                        ['--tint-border-light' as string]: colors.borderLight,
+                                        ['--tint-border-dark' as string]: colors.borderDark,
+                                      }}
+                                      className="theme-tint-surface w-8 h-8 rounded-[8px] overflow-hidden border shrink-0 flex items-center justify-center"
+                                    >
+                                      {tch.avatarUrl ? (
+                                        <img
+                                          src={tch.avatarUrl}
+                                          alt={tch.fullName}
+                                          className="w-full h-full object-cover object-top"
+                                        />
+                                      ) : (
+                                        <span className="text-[10px] font-bold text-slate-700 dark:text-white/90">
+                                          {tch.fullName.slice(0, 2).toUpperCase()}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-slate-900 dark:text-on-surface truncate">
+                                        {tch.fullName}
+                                        {!tch.isActive ? ' (Inactive)' : ''}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 dark:text-outline truncate">
+                                        {tch.email}
+                                      </p>
+                                    </div>
+                                    {isSelected && (
+                                      <span className="text-[10.5px] font-semibold text-[var(--brand-text)] shrink-0">
+                                        Assigned
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  <CustomSelect
-                    value=""
-                    onChange={(val) => {
-                      if (!val) return;
-                      setCourseForm((f) => {
-                        if (f.teacherIds.includes(val)) return f;
-                        const next = [...f.teacherIds, val];
-                        return { ...f, teacherIds: next, assignedTeacherId: next[0] || '' };
-                      });
-                    }}
-                    options={[
-                      {
-                        value: '',
-                        label:
-                          courseForm.teacherIds.length > 0
-                            ? 'Add another teacher...'
-                            : 'Select a teacher to assign...',
-                      },
-                      ...(data.teachers || [])
-                        .filter((t) => (t.isActive || courseForm.teacherIds.includes(t.id)) && !courseForm.teacherIds.includes(t.id))
-                        .map((t) => ({
-                          value: t.id,
-                          label: t.isActive ? `${t.fullName} (${t.email})` : `${t.fullName} (Inactive)`,
-                        })),
-                    ]}
-                    ariaLabel="Add teacher to course"
-                  />
-                </div>
+                  );
+                })()}
               </section>
 
               {/* Pricing Card */}

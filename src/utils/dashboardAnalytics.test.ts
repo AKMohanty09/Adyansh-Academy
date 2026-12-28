@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDashboardAnalytics } from './dashboardAnalytics.ts';
-import type { Course, Chapter, ExamSession, LiveExamination, McqSet, PaymentOrder, PracticeAttempt, Student, Subject, TelegramQuizAnswer } from '../shared/types.ts';
+import type { Course, Chapter, McqSet, PaymentOrder, PracticeAttempt, Student, Subject } from '../shared/types.ts';
 
 const NOW = new Date('2026-12-23T12:00:00Z').getTime();
 
@@ -9,7 +9,7 @@ function isoDaysAgo(days: number): string {
   return new Date(NOW - days * 86_400_000).toISOString();
 }
 
-test('buildDashboardAnalytics computes separate course-wise CBT and Live exam graphs plus time buckets', () => {
+test('buildDashboardAnalytics computes course-wise CBT exam graphs plus time buckets', () => {
   const courses: Course[] = [
     {
       id: 'c1',
@@ -168,92 +168,6 @@ test('buildDashboardAnalytics computes separate course-wise CBT and Live exam gr
     },
   ];
 
-  const examinations: LiveExamination[] = [
-    {
-      id: 'ex1',
-      title: 'Live Polity Marathon',
-      description: '',
-      instructions: '',
-      courseId: 'c1',
-      selectedSetIds: [],
-      selectedQuestionIds: [],
-      randomCount: 0,
-      durationMinutes: 30,
-      marksPerCorrect: 2,
-      negativeMarking: 0.66,
-      scheduledStartAt: isoDaysAgo(1),
-      scheduledEndAt: isoDaysAgo(1),
-      maxAttempts: 1,
-      eligibilityType: 'enrolled_only',
-      status: 'completed',
-      leaderboardEnabled: true,
-      provisionalLeaderboard: true,
-      hideStudentNames: false,
-      resultReleasePolicy: 'immediate',
-      tieBreaker: 'time_taken',
-      reminderMinutes: [],
-      snapshotLocked: true,
-      snapshotQuestions: [
-        { id: 'q1', sourceQuestionId: 'q1', order: 1, questionText: 'Q1', options: ['A', 'B', 'C', 'D'], correctOptionIndex: 0, explanation: '', topicTag: 'Polity', difficulty: 'easy' },
-        { id: 'q2', sourceQuestionId: 'q2', order: 2, questionText: 'Q2', options: ['A', 'B', 'C', 'D'], correctOptionIndex: 1, explanation: '', topicTag: 'Polity', difficulty: 'easy' },
-      ],
-      createdAt: isoDaysAgo(5),
-    },
-  ];
-
-  const examSessions: ExamSession[] = [
-    {
-      id: 'es1',
-      examinationId: 'ex1',
-      studentId: 'st1',
-      state: 'submitted',
-      joinedWaitingAt: isoDaysAgo(1),
-      deadlineAt: isoDaysAgo(1),
-      submittedAt: isoDaysAgo(1),
-      lastSeenAt: isoDaysAgo(1),
-      answers: {},
-      result: {
-        totalQuestions: 2,
-        attempted: 2,
-        correct: 2,
-        incorrect: 0,
-        unattempted: 0,
-        marksObtained: 4,
-        negativeMarks: 0,
-        finalScore: 4,
-        maxMarks: 4,
-        percentage: 100,
-        accuracy: 100,
-        timeTakenSeconds: 45,
-        topicBreakdown: [],
-      },
-    },
-  ];
-
-  // st2 answered via Telegram group polls without creating an ExamSession
-  const telegramQuizAnswers: TelegramQuizAnswer[] = [
-    {
-      id: 'qa1',
-      examinationId: 'ex1',
-      telegramPollId: 'p1',
-      studentId: 'st2',
-      telegramUserId: '2002',
-      selectedOptionIndex: 0,
-      isCorrect: true,
-      answeredAt: isoDaysAgo(1),
-    },
-    {
-      id: 'qa2',
-      examinationId: 'ex1',
-      telegramPollId: 'p2',
-      studentId: 'st2',
-      telegramUserId: '2002',
-      selectedOptionIndex: 0,
-      isCorrect: false,
-      answeredAt: isoDaysAgo(1),
-    },
-  ];
-
   const students: Student[] = [
     {
       id: 'st1',
@@ -287,14 +201,13 @@ test('buildDashboardAnalytics computes separate course-wise CBT and Live exam gr
   ];
 
   const out7 = buildDashboardAnalytics(
-    { courses, subjects, chapters, mcqSets, students, payments, practiceAttempts, examinations, examSessions, telegramQuizAnswers },
+    { courses, subjects, chapters, mcqSets, students, payments, practiceAttempts },
     7,
     NOW,
   );
 
   // Archived course excluded
   assert.equal(out7.courseWiseCbt.length, 2);
-  assert.equal(out7.courseWiseLive.length, 2);
 
   // CBT 7-day window: c1 has 2 attempts (avg 70%), c2 has 0 attempts in 7d window
   assert.equal(out7.courseWiseCbt[0].courseId, 'c1');
@@ -302,19 +215,15 @@ test('buildDashboardAnalytics computes separate course-wise CBT and Live exam gr
   assert.equal(out7.courseWiseCbt[0].avgScore, 70);
   assert.equal(out7.courseWiseCbt[1].attempts, 0);
 
-  // Live 7-day window: c1 has 2 participants (st1 100%, st2 50% -> avg 75%)
-  assert.equal(out7.courseWiseLive[0].attempts, 2);
-  assert.equal(out7.courseWiseLive[0].avgScore, 75);
-
-  // Total time-bucket attempts in 7-day window = 2 CBT + 2 Live = 4
+  // Total time-bucket attempts in 7-day window = 2 CBT
   const totalAttempts7d = out7.charts.reduce((sum, b) => sum + b.attempts, 0);
-  assert.equal(totalAttempts7d, 4);
+  assert.equal(totalAttempts7d, 2);
   const totalRevenue7d = out7.charts.reduce((sum, b) => sum + b.revenue, 0);
   assert.equal(totalRevenue7d, 499);
 
   // 30-day window includes pa_old for c2
   const out30 = buildDashboardAnalytics(
-    { courses, subjects, chapters, mcqSets, students, payments, practiceAttempts, examinations, examSessions, telegramQuizAnswers },
+    { courses, subjects, chapters, mcqSets, students, payments, practiceAttempts },
     30,
     NOW,
   );
@@ -379,9 +288,6 @@ test('buildDashboardAnalytics counts canonical VERIFIED UPI payments and returns
       students: [],
       payments,
       practiceAttempts: [],
-      examinations: [],
-      examSessions: [],
-      telegramQuizAnswers: [],
     },
     7,
     NOW,

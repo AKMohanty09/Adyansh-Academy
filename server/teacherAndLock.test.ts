@@ -8,6 +8,7 @@ import {
 } from './security.ts';
 import { sanitizeSvgIcon } from './svgSanitizer.ts';
 import {
+  sanitizeTeacherPublic,
   verifyTeacherOwnsCourse,
   verifyTeacherOwnsSubject,
   verifyTeacherOwnsChapter,
@@ -169,5 +170,92 @@ test('teacher ownership guards prevent cross-teacher access across hierarchy', (
     db.chapters = db.chapters.filter((c) => c.id !== chapterAId);
     db.subjects = db.subjects.filter((s) => s.id !== subjectAId);
     db.courses = db.courses.filter((c) => c.id !== courseAId && c.id !== courseBId);
+  }
+});
+
+test('multi-teacher course assignment grants full access to every assigned teacher and denies unassigned teachers', () => {
+  const db = store.read();
+  const suffix = `__multi_${Date.now()}`;
+  const courseId = `course_m${suffix}`;
+  const subjectId = `subj_m${suffix}`;
+  const chapterId = `chap_m${suffix}`;
+  const mcqSetId = `set_m${suffix}`;
+  const questionId = `q_m${suffix}`;
+
+  const teacherA = `teacher_ma${suffix}`;
+  const teacherB = `teacher_mb${suffix}`;
+  const teacherC = `teacher_mc${suffix}`;
+
+  db.courses.push({
+    id: courseId,
+    name: 'Multi-Teacher Course',
+    description: '',
+    status: 'published',
+    assignedTeacherId: teacherA,
+    teacherIds: [teacherA, teacherB],
+    priceInr: 0,
+    validityDays: 365,
+    createdAt: new Date().toISOString(),
+  } as never);
+  db.subjects.push({
+    id: subjectId,
+    courseId,
+    name: 'Subject M',
+    sortOrder: 1,
+    createdAt: new Date().toISOString(),
+  } as never);
+  db.chapters.push({
+    id: chapterId,
+    subjectId,
+    name: 'Chapter M',
+    isPublished: true,
+    sortOrder: 1,
+    createdAt: new Date().toISOString(),
+  } as never);
+  db.mcqSets.push({
+    id: mcqSetId,
+    chapterId,
+    name: 'Set M',
+    createdAt: new Date().toISOString(),
+  } as never);
+  db.questions.push({
+    id: questionId,
+    mcqSetId,
+    questionText: '1+1=?',
+    options: ['1', '2', '3', '4'],
+    correctIndex: 1,
+  } as never);
+
+  try {
+    for (const tid of [teacherA, teacherB]) {
+      assert.equal(verifyTeacherOwnsCourse(tid, courseId), true);
+      assert.equal(verifyTeacherOwnsSubject(tid, subjectId).ok, true);
+      assert.equal(verifyTeacherOwnsChapter(tid, chapterId).ok, true);
+      assert.equal(verifyTeacherOwnsMcqSet(tid, mcqSetId).ok, true);
+      assert.equal(verifyTeacherOwnsQuestion(tid, questionId).ok, true);
+      const pub = sanitizeTeacherPublic(
+        { id: tid, fullName: tid, email: `${tid}@example.com`, passwordHash: 'x', isActive: true } as never,
+        true,
+      );
+      assert.ok(pub.assignedCourseIds?.includes(courseId));
+      assert.equal(pub.assignedCourseCount, 1);
+    }
+
+    assert.equal(verifyTeacherOwnsCourse(teacherC, courseId), false);
+    assert.equal(verifyTeacherOwnsSubject(teacherC, subjectId).ok, false);
+    assert.equal(verifyTeacherOwnsChapter(teacherC, chapterId).ok, false);
+    assert.equal(verifyTeacherOwnsMcqSet(teacherC, mcqSetId).ok, false);
+    assert.equal(verifyTeacherOwnsQuestion(teacherC, questionId).ok, false);
+    const pubC = sanitizeTeacherPublic(
+      { id: teacherC, fullName: teacherC, email: `${teacherC}@example.com`, passwordHash: 'x', isActive: true } as never,
+      true,
+    );
+    assert.equal(pubC.assignedCourseCount, 0);
+  } finally {
+    db.questions = db.questions.filter((q) => q.id !== questionId);
+    db.mcqSets = db.mcqSets.filter((m) => m.id !== mcqSetId);
+    db.chapters = db.chapters.filter((c) => c.id !== chapterId);
+    db.subjects = db.subjects.filter((s) => s.id !== subjectId);
+    db.courses = db.courses.filter((c) => c.id !== courseId);
   }
 });

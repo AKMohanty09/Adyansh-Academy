@@ -613,7 +613,7 @@ export function TeacherCoursesView({
                 key={c.id}
                 className="group flex flex-col rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden hover:border-[var(--brand-border)] transition-colors"
               >
-                <div className="relative h-36 bg-slate-100 dark:bg-surface-high overflow-hidden">
+                <div className="relative aspect-[2/1] w-full bg-slate-100 dark:bg-surface-high overflow-hidden">
                   {c.thumbnailUrl ? (
                     <img
                       src={c.thumbnailUrl}

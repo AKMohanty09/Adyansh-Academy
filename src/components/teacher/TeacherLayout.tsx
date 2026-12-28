@@ -7,6 +7,7 @@ import {
   Megaphone,
   Menu,
   Moon,
+  Radio,
   Sun,
   UserCircle,
   X,
@@ -25,6 +26,7 @@ export const TEACHER_NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'courses', label: 'Assigned Courses', icon: BookOpen },
+  { id: 'live_classes', label: 'Live Classes', icon: Radio },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
   { id: 'profile', label: 'My Profile', icon: UserCircle },
 ];

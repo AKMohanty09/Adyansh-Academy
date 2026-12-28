@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
-  Home,
   BookOpen,
-  User,
   ArrowLeft,
   Sun,
   Moon,
@@ -27,6 +25,8 @@ import {
   CheckCircle2,
   Share2,
   Copy,
+  Radio,
+  Video,
 } from 'lucide-react';
 import { publicApi, setStudentToken, studentApi } from '../../lib/api';
 import { SubjectIconTile } from '../SubjectIcon';
@@ -43,6 +43,10 @@ import { StudentBottomNav } from './StudentBottomNav';
 import { CheckoutPage } from './CheckoutPage';
 import { PaymentStatusView } from './PaymentStatusView';
 import { GoalSelectionPage, type SelectedGoalInfo } from './GoalSelectionPage';
+import { LiveClassroomPage } from '../classroom/LiveClassroomPage';
+import { InAppPdfViewer } from '../classroom/InAppPdfViewer';
+import { InAppVideoPlayer } from '../classroom/InAppVideoPlayer';
+import { formatClassDateAndTime, formatRecordedVideoMeta } from '../../utils/liveClassroom';
 import { computeExpiryVisuals } from '../../utils/expiry';
 import {
   computeCourseDiscount,
@@ -112,8 +116,55 @@ interface HierarchyMcqSet extends McqSet {
   officialAttempt?: OfficialAttemptSummary | null;
 }
 
+interface HierarchyLiveClass {
+  id: string;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  scheduledAt: string;
+  liveStatus: 'scheduled' | 'live' | 'ended' | 'cancelled';
+  hostName: string;
+  startedAt?: string;
+  endedAt?: string;
+}
+
+interface HierarchyMaterial {
+  id: string;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  description?: string;
+  materialType: string;
+  sourceType?: string;
+  sizeBytes?: number;
+  createdAt: string;
+}
+
+interface HierarchyRecordedVideo {
+  id: string;
+  liveClassId?: string | null;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  thumbnailUrl: string;
+  videoProvider: string;
+  classStartedAt: string;
+  classEndedAt?: string;
+  isPrimary: boolean;
+}
+
 interface HierarchyChapter extends Chapter {
   mcqSets: HierarchyMcqSet[];
+  liveClasses?: HierarchyLiveClass[];
+  materials?: HierarchyMaterial[];
+  recordedVideos?: HierarchyRecordedVideo[];
 }
 
 interface HierarchySubject extends Subject {
@@ -187,6 +238,12 @@ export function StudentMiniApp({
     const parsed = parseAppRoute(pathname, search);
     return parsed.kind === 'miniapp' && parsed.route.view === 'leaderboard' ? parsed.route.setId : null;
   });
+  const [activeLiveClassId, setActiveLiveClassId] = useState<string | null>(() => {
+    const parsed = parseAppRoute(pathname, search);
+    return parsed.kind === 'miniapp' && parsed.route.view === 'live_classroom' ? parsed.route.classId : null;
+  });
+  const [viewerPdf, setViewerPdf] = useState<HierarchyMaterial | null>(null);
+  const [viewerVideo, setViewerVideo] = useState<HierarchyRecordedVideo | null>(null);
 
   const [dashboard, setDashboard] = useState<{
     avatarProxyUrl?: string;
@@ -242,6 +299,7 @@ export function StudentMiniApp({
     return parsed.kind === 'miniapp' && parsed.route.view === 'course_detail' ? parsed.route.courseId : null;
   });
   const [buyBusy, setBuyBusy] = useState(false);
+  const [isCourseOverlayOpen, setIsCourseOverlayOpen] = useState(false);
 
   // Sync internal view state whenever browser URL changes (back/forward/direct links)
   useEffect(() => {
@@ -255,6 +313,7 @@ export function StudentMiniApp({
       setActivePaymentOrderId(null);
       setActivePracticeSetId(null);
       setActiveLeaderboardSetId(null);
+      setActiveLiveClassId(null);
     } else if (r.view === 'courses') {
       setTab('courses');
       setSelectedStoreCourseId(null);
@@ -262,6 +321,7 @@ export function StudentMiniApp({
       setActivePaymentOrderId(null);
       setActivePracticeSetId(null);
       setActiveLeaderboardSetId(null);
+      setActiveLiveClassId(null);
     } else if (r.view === 'account') {
       setTab('profile');
       setSelectedStoreCourseId(null);
@@ -269,6 +329,7 @@ export function StudentMiniApp({
       setActivePaymentOrderId(null);
       setActivePracticeSetId(null);
       setActiveLeaderboardSetId(null);
+      setActiveLiveClassId(null);
     } else if (r.view === 'course_detail') {
       setTab('home');
       setSelectedStoreCourseId(r.courseId);
@@ -276,6 +337,7 @@ export function StudentMiniApp({
       setActivePaymentOrderId(null);
       setActivePracticeSetId(null);
       setActiveLeaderboardSetId(null);
+      setActiveLiveClassId(null);
     } else if (r.view === 'checkout') {
       setTab('home');
       setActiveCheckoutCourseId(r.courseId);
@@ -297,6 +359,13 @@ export function StudentMiniApp({
       setActiveCheckoutCourseId(null);
       setActivePaymentOrderId(null);
       setActivePracticeSetId(null);
+      setActiveLiveClassId(null);
+    } else if (r.view === 'live_classroom') {
+      setActiveLiveClassId(r.classId);
+      setActiveCheckoutCourseId(null);
+      setActivePaymentOrderId(null);
+      setActivePracticeSetId(null);
+      setActiveLeaderboardSetId(null);
     }
   }, [pathname, search]);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
@@ -522,73 +591,75 @@ export function StudentMiniApp({
     const botHandle = (brand.botUsername || '').replace(/^@/, '');
     const botUrl = botHandle ? `https://t.me/${botHandle}` : '';
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col">
-        <header className="h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <BrandLogo
-              name={brand.platformName}
-              logoUrl={brand.logoUrl}
-              logoUrlLight={brand.logoUrlLight}
-              logoUrlDark={brand.logoUrlDark}
-              size="md"
-            />
-            <span className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] truncate">{brand.platformName}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Toggle theme"
-            className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high shrink-0 transition-colors"
-          >
-            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-          </button>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center p-4">
-          <div className="w-full max-w-md p-6 sm:p-8 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-5 text-center animate-surface-enter">
-            <div className="mx-auto flex justify-center">
+      <div className="min-h-screen w-full bg-slate-100/80 dark:bg-surface-lowest">
+        <div className="student-mobile-viewport min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col sm:border-x sm:border-slate-200/80 dark:sm:border-outline-variant/60 sm:shadow-[0_0_80px_-20px_rgba(15,23,42,0.14)] dark:sm:shadow-[0_0_90px_-10px_rgba(0,0,0,0.8)]">
+          <header className="h-16 px-4 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
               <BrandLogo
                 name={brand.platformName}
                 logoUrl={brand.logoUrl}
                 logoUrlLight={brand.logoUrlLight}
                 logoUrlDark={brand.logoUrlDark}
-                size="lg"
+                size="md"
               />
+              <span className="font-display font-bold text-[15px] tracking-[-0.01em] truncate">{brand.platformName}</span>
             </div>
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-[var(--brand-text)] text-balance">
-                {brand.platformName}{brand.brandTagline ? ` · ${brand.brandTagline}` : ''}
-              </p>
-              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-on-surface">
-                {authState === 'checking'
-                  ? 'Verifying Telegram...'
-                  : authState === 'error'
-                    ? 'Verification Failed'
-                    : 'Open in Telegram'}
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-on-surface-variant text-balance">
-                {authState === 'checking'
-                  ? 'Signing you in automatically with your verified Telegram account.'
-                  : authState === 'error'
-                    ? authError
-                    : `Students sign in exclusively through Telegram. Launch ${brand.platformName} directly from the Telegram bot to access your courses, chapter MCQ sets, and purchase receipts.`}
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle theme"
+              className="h-10 w-10 inline-flex items-center justify-center rounded-[12px] border border-slate-200 dark:border-outline-variant hover:bg-slate-100 dark:hover:bg-surface-high shrink-0 transition-colors cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+          </header>
 
-            {botUrl && authState !== 'checking' && (
-              <a
-                href={botUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-11 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                <span className="truncate">Open @{botHandle}</span>
-                <ExternalLink className="w-4 h-4 shrink-0" />
-              </a>
-            )}
-          </div>
-        </main>
-        <GlobalFooter brand={brand} />
+          <main className="flex-1 flex items-center justify-center p-4">
+            <div className="w-full p-6 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-5 text-center animate-surface-enter shadow-xs">
+              <div className="mx-auto flex justify-center">
+                <BrandLogo
+                  name={brand.platformName}
+                  logoUrl={brand.logoUrl}
+                  logoUrlLight={brand.logoUrlLight}
+                  logoUrlDark={brand.logoUrlDark}
+                  size="lg"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[var(--brand-text)] text-balance">
+                  {brand.platformName}{brand.brandTagline ? ` · ${brand.brandTagline}` : ''}
+                </p>
+                <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-on-surface">
+                  {authState === 'checking'
+                    ? 'Verifying Telegram...'
+                    : authState === 'error'
+                      ? 'Verification Failed'
+                      : 'Open in Telegram'}
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-on-surface-variant text-balance leading-relaxed">
+                  {authState === 'checking'
+                    ? 'Signing you in automatically with your verified Telegram account.'
+                    : authState === 'error'
+                      ? authError
+                      : `Students sign in exclusively through Telegram. Launch ${brand.platformName} directly from the Telegram bot to access your courses, chapter MCQ sets, and purchase receipts.`}
+                </p>
+              </div>
+
+              {botUrl && authState !== 'checking' && (
+                <a
+                  href={botUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-11 px-4 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <span className="truncate">Open @{botHandle}</span>
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                </a>
+              )}
+            </div>
+          </main>
+          <GlobalFooter brand={brand} compact />
+        </div>
       </div>
     );
   }
@@ -666,18 +737,37 @@ export function StudentMiniApp({
     }
   };
 
+  const openLiveClass = (classId: string) => {
+    setViewerPdf(null);
+    setViewerVideo(null);
+    setActiveLiveClassId(classId);
+    navigateToPath(buildMiniAppPath({ view: 'live_classroom', classId }));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const exitLiveClass = () => {
+    setActiveLiveClassId(null);
+    navigateToPath(buildMiniAppPath({ view: 'courses' }));
+  };
+
   const resetCourseDrilldown = () => {
     setHierarchy(null);
     setSelectedSubjectId(null);
     setSelectedChapterId(null);
     setShowChapterNotice(false);
     setActiveLeaderboardSetId(null);
+    setActiveLiveClassId(null);
+    setViewerPdf(null);
+    setViewerVideo(null);
   };
 
   const switchTab = (nextTab: MiniTab) => {
     setActivePracticeSetId(null);
     setActivePracticeTitle('');
     setActiveLeaderboardSetId(null);
+    setActiveLiveClassId(null);
+    setViewerPdf(null);
+    setViewerVideo(null);
     setActiveCheckoutCourseId(null);
     setActivePaymentOrderId(null);
     setSelectedStoreCourseId(null);
@@ -692,12 +782,6 @@ export function StudentMiniApp({
     );
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
-
-  const navItems: Array<{ id: MiniTab; label: string; icon: typeof Home }> = [
-    { id: 'courses', label: 'My Courses', icon: BookOpen },
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'profile', label: 'My Account', icon: User },
-  ];
 
   // Dynamic header title & contextual Back navigation (ONLY when drilled down inside courses/practice)
   const headerSubject = hierarchy && selectedSubjectId
@@ -765,7 +849,20 @@ export function StudentMiniApp({
     }
   };
 
-  const isStoreDetailOpen = Boolean(tab === 'home' && selectedStoreCourse && !activeCheckoutCourseId && !activePaymentOrderId);
+  const isStoreDetailLoading = Boolean(
+    tab === 'home' &&
+      selectedStoreCourseId &&
+      !selectedStoreCourse &&
+      catalogLoading &&
+      !activeCheckoutCourseId &&
+      !activePaymentOrderId,
+  );
+  const isStoreDetailOpen = Boolean(
+    tab === 'home' &&
+      (selectedStoreCourse || isStoreDetailLoading) &&
+      !activeCheckoutCourseId &&
+      !activePaymentOrderId,
+  );
   const isChapterPopupVisible = Boolean(
     tab === 'courses' &&
       hierarchy &&
@@ -854,11 +951,23 @@ export function StudentMiniApp({
     );
   }
 
+  if (activeLiveClassId) {
+    return (
+      <LiveClassroomPage
+        classId={activeLiveClassId}
+        role="student"
+        refreshSignal={refreshSignal}
+        onBack={exitLiveClass}
+      />
+    );
+  }
+
   return (
-    <div className={`min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface ${activePaymentOrderId ? 'pb-0' : isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28 md:pb-8'}`}>
+    <div className="min-h-screen w-full bg-slate-100/80 dark:bg-surface-lowest">
+      <div className={`student-mobile-viewport min-h-screen overflow-x-clip bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface sm:border-x sm:border-slate-200/80 dark:sm:border-outline-variant/60 sm:shadow-[0_0_80px_-20px_rgba(15,23,42,0.14)] dark:sm:shadow-[0_0_90px_-10px_rgba(0,0,0,0.8)] ${activePaymentOrderId ? 'pb-0' : isStoreDetailOpen ? 'pb-28' : isChapterPopupVisible ? 'pb-28' : hideBottomNav ? 'pb-6' : 'pb-28'}`}>
       {!activeLeaderboardSetId && !activePaymentOrderId && !isStoreDetailOpen && (
-        <header className="sticky top-0 z-30 h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+        <header className="sticky top-0 z-30 h-16 px-3.5 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {handleBack ? (
               <button
                 type="button"
@@ -880,27 +989,13 @@ export function StudentMiniApp({
             {isStoreDetailOpen ? (
               <AutoMarqueeTitle
                 text={headerTitle}
-                className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] text-slate-900 dark:text-on-surface"
+                className="font-display font-bold text-[15px] tracking-[-0.01em] text-slate-900 dark:text-on-surface"
               />
             ) : (
-              <span className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] truncate">{headerTitle}</span>
+              <span className="font-display font-bold text-[15px] tracking-[-0.01em] truncate">{headerTitle}</span>
             )}
           </div>
-          {!activePracticeSetId && !isStoreDetailOpen && (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium shrink-0">
-              {navItems.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => switchTab(n.id)}
-                  className={`whitespace-nowrap transition-colors cursor-pointer ${tab === n.id ? 'text-[var(--brand-text)]' : 'text-slate-600 dark:text-on-surface-variant hover:text-slate-900 dark:hover:text-on-surface'}`}
-                >
-                  {n.label}
-                </button>
-              ))}
-            </nav>
-          )}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isStoreDetailOpen && selectedStoreCourse ? (
               <button
                 type="button"
@@ -920,7 +1015,7 @@ export function StudentMiniApp({
                     type="button"
                     onClick={() => void openGoalPage()}
                     aria-label={selectedGoal ? `Change exam goal from ${selectedGoal.subcategoryName}` : 'Select exam goal'}
-                    className="h-10 pl-1 pr-2 sm:pl-1 sm:pr-2.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-container hover:border-[var(--brand-primary)] inline-flex items-center gap-1.5 sm:gap-2 max-w-[144px] sm:max-w-[225px] transition-colors cursor-pointer"
+                    className="h-10 pl-1 pr-2 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-container hover:border-[var(--brand-primary)] inline-flex items-center gap-1.5 max-w-[164px] transition-colors cursor-pointer"
                   >
                     <span
                       style={{
@@ -963,7 +1058,7 @@ export function StudentMiniApp({
       )}
 
       {activeLeaderboardSetId ? (
-        <main className="max-w-3xl mx-auto p-0 sm:py-4 sm:px-4">
+        <main className="w-full p-0">
           <McqLeaderboardView
             mcqSetId={activeLeaderboardSetId}
             mode="student"
@@ -982,7 +1077,7 @@ export function StudentMiniApp({
           onExit={exitPracticeRoom}
         />
       ) : activePaymentOrderId ? (
-        <main className="min-h-screen w-full flex items-center justify-center px-4 py-6 sm:p-8">
+        <main className="min-h-screen w-full flex items-center justify-center px-4 py-6">
           <PaymentStatusView
             orderId={activePaymentOrderId}
             brand={brand}
@@ -1011,7 +1106,7 @@ export function StudentMiniApp({
           />
         </main>
       ) : activeCheckoutCourseId ? (
-        <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
+        <main className="w-full p-4">
           <CheckoutPage
             brand={brand}
             courseId={activeCheckoutCourseId}
@@ -1040,9 +1135,9 @@ export function StudentMiniApp({
         </main>
       ) : (
 
-      <main className={isStoreDetailOpen ? 'w-full p-0' : 'max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6'}>
+      <main className={isStoreDetailOpen ? 'w-full p-0' : 'w-full p-4 space-y-5'}>
         {/* HOME: COURSE STOREFRONT & COURSE DETAIL PAGE */}
-        {tab === 'home' && !selectedStoreCourse && (() => {
+        {tab === 'home' && !selectedStoreCourse && !isStoreDetailLoading && (() => {
           const buyableCourses = catalog.filter((c) => !c.hasAccess);
           const goalFiltered = selectedGoal
             ? buyableCourses.filter((c) => c.subcategoryId === selectedGoal.subcategoryId)
@@ -1134,7 +1229,7 @@ export function StudentMiniApp({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
+                <div className="grid grid-cols-1 gap-4 items-start">
                   {filteredCourses.map((c) => (
                     <StoreCourseCard
                       key={c.id}
@@ -1158,6 +1253,13 @@ export function StudentMiniApp({
         })()}
 
         {/* HOME: COURSE DETAIL PAGE (Bottom nav replaced by sticky Buy Now bar) */}
+        {tab === 'home' && isStoreDetailLoading && (
+          <AppPreloader
+            variant="course_details"
+            fullScreen={false}
+            message="Loading course details..."
+          />
+        )}
         {tab === 'home' && selectedStoreCourse && (
           <CourseDetailsPage
             course={selectedStoreCourse}
@@ -1169,6 +1271,7 @@ export function StudentMiniApp({
               setLinkCopied(false);
               setShareSheetOpen(true);
             }}
+            onOverlayOpenChange={setIsCourseOverlayOpen}
           />
         )}
 
@@ -1194,7 +1297,7 @@ export function StudentMiniApp({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 gap-3.5">
                   {enrolledCourses.map((c) => {
                     const expiry = computeExpiryVisuals({
                       grantedAt: c.grantedAt,
@@ -1217,9 +1320,9 @@ export function StudentMiniApp({
                             openCourse(c);
                           }
                         }}
-                        className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-slate-300 dark:hover:border-outline p-3 sm:p-3.5 flex items-center gap-3.5 sm:gap-4 transition-colors cursor-pointer"
+                        className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-slate-300 dark:hover:border-outline p-3 flex items-center gap-3 transition-colors cursor-pointer"
                       >
-                        <div className="w-32 sm:w-40 aspect-[16/9] rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-100 dark:bg-surface-high overflow-hidden shrink-0">
+                        <div className="w-[116px] aspect-[2/1] rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-100 dark:bg-surface-high overflow-hidden shrink-0">
                           {c.thumbnailUrl ? (
                             <img src={c.thumbnailUrl} alt={c.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                           ) : (
@@ -1336,7 +1439,7 @@ export function StudentMiniApp({
                       No subjects added to this course yet.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div className="grid grid-cols-1 gap-3">
                       {hierarchy.subjects.map((sub) => (
                         <button
                           key={sub.id}
@@ -1390,8 +1493,21 @@ export function StudentMiniApp({
                             </span>
                             <div className="min-w-0">
                               <p className="font-display text-sm font-semibold text-slate-900 dark:text-on-surface truncate">{ch.name}</p>
-                              <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums mt-0.5">
-                                {ch.mcqSets.length} MCQ {ch.mcqSets.length === 1 ? 'set' : 'sets'}
+                              <p className="text-xs font-medium text-slate-500 dark:text-outline tabular-nums mt-0.5 truncate">
+                                {[
+                                  (ch.liveClasses?.length || 0) > 0
+                                    ? `${ch.liveClasses!.length} live`
+                                    : null,
+                                  (ch.recordedVideos?.length || 0) > 0
+                                    ? `${ch.recordedVideos!.length} ${ch.recordedVideos!.length === 1 ? 'video' : 'videos'}`
+                                    : null,
+                                  (ch.materials?.length || 0) > 0
+                                    ? `${ch.materials!.length} ${ch.materials!.length === 1 ? 'PDF' : 'PDFs'}`
+                                    : null,
+                                  `${ch.mcqSets.length} MCQ ${ch.mcqSets.length === 1 ? 'set' : 'sets'}`,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                               </p>
                             </div>
                           </div>
@@ -1403,117 +1519,309 @@ export function StudentMiniApp({
                 </section>
               )}
 
-              {/* LEVEL 3: SLIM MCQ SET CARDS (header owns chapter title; official attempt notice is a floating popup) */}
+              {/* LEVEL 3: LIVE CLASSES, PDFs, RECORDED VIDEOS & SLIM MCQ SET CARDS */}
               {activeSubject && activeChapter && (
-                <section>
-                  {activeChapter.mcqSets.length === 0 ? (
-                    <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center text-xs text-slate-500 dark:text-outline">
-                      No MCQ sets published in this chapter yet.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {activeChapter.mcqSets.map((set) => {
-                        const off = set.officialAttempt;
-                        const hasAttempted = set.attemptsUsed > 0;
-                        return (
-                          <article
-                            key={set.id}
-                            className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-slate-300 dark:hover:border-outline flex flex-col gap-2.5 transition-colors"
-                          >
-                            {/* Title row with auto-scrolling marquee when overflowing */}
-                            <div className="flex items-center justify-between gap-2 min-w-0">
-                              <AutoMarqueeTitle
-                                text={set.title}
-                                className="font-display text-sm sm:text-[15px] font-bold text-slate-900 dark:text-on-surface leading-snug"
-                              />
-                              {hasAttempted && (
-                                <span
-                                  title={`${set.attemptsUsed} ${set.attemptsUsed === 1 ? 'attempt' : 'attempts'}`}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-[6px] bg-slate-100 dark:bg-surface-high text-slate-600 dark:text-on-surface-variant shrink-0 tabular-nums"
-                                >
-                                  <RotateCcw className="w-2.5 h-2.5" />
-                                  {set.attemptsUsed}x
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Optional single-line description */}
-                            {set.description && (
-                              <p className="text-[11px] text-slate-500 dark:text-outline truncate leading-tight -mt-1">
-                                {set.description}
-                              </p>
-                            )}
-
-                            {/* Slim icon metadata strip */}
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-medium tabular-nums text-slate-600 dark:text-on-surface-variant">
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-secondary shrink-0" />
-                                {set.questionCount} Qs
-                              </span>
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                <Clock className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                                {set.durationMinutes || 30}m
-                              </span>
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
-                                +{set.marksPerCorrect}/-{set.negativeMarking}
-                              </span>
-                            </div>
-
-                            {/* Compact official 1st attempt summary bar (shown only once attempted) */}
-                            {off && (
-                              <div className="px-2.5 py-1.5 rounded-[10px] bg-[var(--brand-soft)] border border-[var(--brand-border)] flex items-center justify-between gap-2 text-[11.5px] font-medium tabular-nums">
-                                <span className="inline-flex items-center gap-1.5 min-w-0 truncate text-slate-900 dark:text-on-surface font-semibold">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                                  <span className="truncate">
-                                    1st: {off.finalScore}/{off.maxMarks} ({off.accuracy}%)
-                                  </span>
-                                </span>
-                                {off.rank && (
-                                  <span className="inline-flex items-center gap-1 shrink-0 font-bold text-[var(--brand-text)]">
-                                    <Award className="w-3.5 h-3.5 shrink-0" />
-                                    #{off.rank}
-                                    <span className="font-normal text-slate-500 dark:text-outline">
-                                      /{set.totalParticipants || 1}
-                                    </span>
+                <div className="space-y-5">
+                  {/* Live Classes */}
+                  {(activeChapter.liveClasses?.length || 0) > 0 && (
+                    <section className="space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <Radio className="w-4 h-4 text-[var(--brand-text)]" />
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                          Live Classes
+                        </h3>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3">
+                        {activeChapter.liveClasses!.map((lc) => {
+                          const { dateLabel, timeLabel } = formatClassDateAndTime(lc.startedAt || lc.scheduledAt);
+                          const isLive = lc.liveStatus === 'live';
+                          const isEnded = lc.liveStatus === 'ended';
+                          return (
+                            <article
+                              key={lc.id}
+                              className="p-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex gap-3 items-start"
+                            >
+                              <div className="w-24 aspect-video rounded-[10px] overflow-hidden bg-slate-100 dark:bg-surface-high shrink-0 relative border border-slate-200/70 dark:border-outline-variant">
+                                {lc.thumbnailUrl ? (
+                                  <img src={lc.thumbnailUrl} alt={lc.title} className="w-full h-full object-cover" />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center text-slate-400 dark:text-outline">
+                                    <Radio className="w-5 h-5" />
+                                  </div>
+                                )}
+                                {isLive && (
+                                  <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-[5px] bg-red-600 text-white text-[9.5px] font-bold inline-flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                    LIVE
                                   </span>
                                 )}
                               </div>
-                            )}
-
-                            {/* Slim action buttons */}
-                            <div className="mt-auto flex items-center gap-2 pt-0.5">
-                              <button
-                                type="button"
-                                disabled={set.questionCount === 0}
-                                onClick={() => setActivePracticeSetId(set.id)}
-                                className="flex-1 h-9 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-45 text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                              >
-                                {hasAttempted ? (
-                                  <>
-                                    <RotateCcw className="w-3.5 h-3.5" /> Reattempt
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play className="w-3.5 h-3.5 fill-current" /> Start Test
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openLeaderboard(set.id)}
-                                className="h-9 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-slate-700 dark:text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                              >
-                                <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-primary" />
-                                <span>Leaderboard</span>
-                              </button>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
+                              <div className="min-w-0 flex-1 space-y-1.5">
+                                <p className="font-display text-[13.5px] font-bold text-slate-900 dark:text-on-surface leading-snug line-clamp-2">
+                                  {lc.title}
+                                </p>
+                                <p className="text-[11px] font-medium text-slate-500 dark:text-outline truncate">
+                                  By {lc.hostName}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-outline tabular-nums">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Calendar className="w-3 h-3" /> {dateLabel}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="w-3 h-3" /> {timeLabel}
+                                  </span>
+                                </div>
+                                <div className="pt-0.5 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openLiveClass(lc.id)}
+                                    className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                      isLive
+                                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                                        : isEnded
+                                          ? 'border border-slate-300 dark:border-outline-variant text-slate-700 dark:text-on-surface hover:bg-slate-50 dark:hover:bg-surface-high'
+                                          : 'bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)]'
+                                    }`}
+                                  >
+                                    <Radio className="w-3.5 h-3.5" />
+                                    {isLive ? 'Join Live Class' : isEnded ? 'View Class Summary' : 'Open Classroom'}
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
                   )}
-                </section>
+
+                  {/* Recorded Videos (Auto AWS S3 Live Recordings + Standalone Direct Lectures) */}
+                  {(activeChapter.recordedVideos?.length || 0) > 0 && (
+                    <section className="space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <Video className="w-4 h-4 text-[var(--brand-text)]" />
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                          Recorded Videos
+                        </h3>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3">
+                        {activeChapter.recordedVideos!.map((rv) => {
+                          const meta = formatRecordedVideoMeta(rv);
+                          return (
+                            <button
+                              key={rv.id}
+                              type="button"
+                              onClick={() => setViewerVideo(rv)}
+                              className="w-full p-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-[var(--brand-primary)] text-left flex gap-3 items-center transition-colors cursor-pointer"
+                            >
+                              <div className="w-24 aspect-video rounded-[10px] overflow-hidden bg-slate-900 shrink-0 relative border border-slate-200/70 dark:border-outline-variant">
+                                {rv.thumbnailUrl ? (
+                                  <img src={rv.thumbnailUrl} alt={rv.title} className="w-full h-full object-cover opacity-90" />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center text-white/60">
+                                    <Video className="w-5 h-5" />
+                                  </div>
+                                )}
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                                  <span className="w-7 h-7 rounded-full bg-[var(--brand-primary)] text-[var(--brand-on-primary)] flex items-center justify-center">
+                                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <p className="font-display text-[13.5px] font-bold text-slate-900 dark:text-on-surface leading-snug line-clamp-2">
+                                  {rv.title}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-outline tabular-nums">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Calendar className="w-3 h-3" /> {meta.dateLabel}
+                                  </span>
+                                  {meta.timeLabel && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="w-3 h-3" /> {meta.timeLabel}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Study PDFs (Private AWS S3 proxy viewer) */}
+                  {(activeChapter.materials?.length || 0) > 0 && (
+                    <section className="space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand-text)]" />
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                          Study PDFs
+                        </h3>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {activeChapter.materials!.map((mat) => (
+                          <div
+                            key={mat.id}
+                            className="p-3 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="w-10 h-10 rounded-[10px] bg-red-500/12 border border-red-500/25 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                                <FileText className="w-4.5 h-4.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-display text-[13px] font-semibold text-slate-900 dark:text-on-surface truncate">
+                                  {mat.title}
+                                </p>
+                                {mat.description && (
+                                  <p className="text-[11px] text-slate-500 dark:text-outline truncate">
+                                    {mat.description}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setViewerPdf(mat)}
+                              className="h-8 px-3 rounded-[9px] bg-[var(--brand-soft)] border border-[var(--brand-border)] text-[var(--brand-text)] text-xs font-semibold shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
+                            >
+                              Open PDF
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* MCQ Practice Sets */}
+                  <section className="space-y-2.5">
+                    {((activeChapter.liveClasses?.length || 0) > 0 ||
+                      (activeChapter.recordedVideos?.length || 0) > 0 ||
+                      (activeChapter.materials?.length || 0) > 0) && (
+                      <div className="flex items-center gap-2">
+                        <Target className="w-4 h-4 text-[var(--brand-text)]" />
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-on-surface">
+                          MCQ Sets
+                        </h3>
+                      </div>
+                    )}
+                    {activeChapter.mcqSets.length === 0 ? (
+                      (activeChapter.liveClasses?.length || 0) === 0 &&
+                      (activeChapter.recordedVideos?.length || 0) === 0 &&
+                      (activeChapter.materials?.length || 0) === 0 ? (
+                        <div className="p-8 rounded-[16px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center text-xs text-slate-500 dark:text-outline">
+                          No content published in this chapter yet.
+                        </div>
+                      ) : (
+                        <div className="p-5 rounded-[14px] border border-dashed border-slate-300 dark:border-outline-variant bg-white dark:bg-surface-container text-center text-xs text-slate-500 dark:text-outline">
+                          No MCQ sets published in this chapter yet.
+                        </div>
+                      )
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3">
+                        {activeChapter.mcqSets.map((set) => {
+                          const off = set.officialAttempt;
+                          const hasAttempted = set.attemptsUsed > 0;
+                          return (
+                            <article
+                              key={set.id}
+                              className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-slate-300 dark:hover:border-outline flex flex-col gap-2.5 transition-colors"
+                            >
+                              {/* Title row with auto-scrolling marquee when overflowing */}
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <AutoMarqueeTitle
+                                  text={set.title}
+                                  className="font-display text-sm sm:text-[15px] font-bold text-slate-900 dark:text-on-surface leading-snug"
+                                />
+                                {hasAttempted && (
+                                  <span
+                                    title={`${set.attemptsUsed} ${set.attemptsUsed === 1 ? 'attempt' : 'attempts'}`}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-[6px] bg-slate-100 dark:bg-surface-high text-slate-600 dark:text-on-surface-variant shrink-0 tabular-nums"
+                                  >
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                    {set.attemptsUsed}x
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Optional single-line description */}
+                              {set.description && (
+                                <p className="text-[11px] text-slate-500 dark:text-outline truncate leading-tight -mt-1">
+                                  {set.description}
+                                </p>
+                              )}
+
+                              {/* Slim icon metadata strip */}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-medium tabular-nums text-slate-600 dark:text-on-surface-variant">
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-secondary shrink-0" />
+                                  {set.questionCount} Qs
+                                </span>
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <Clock className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                                  {set.durationMinutes || 30}m
+                                </span>
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-success shrink-0" />
+                                  +{set.marksPerCorrect}/-{set.negativeMarking}
+                                </span>
+                              </div>
+
+                              {/* Compact official 1st attempt summary bar (shown only once attempted) */}
+                              {off && (
+                                <div className="px-2.5 py-1.5 rounded-[10px] bg-[var(--brand-soft)] border border-[var(--brand-border)] flex items-center justify-between gap-2 text-[11.5px] font-medium tabular-nums">
+                                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate text-slate-900 dark:text-on-surface font-semibold">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                                    <span className="truncate">
+                                      1st: {off.finalScore}/{off.maxMarks} ({off.accuracy}%)
+                                    </span>
+                                  </span>
+                                  {off.rank && (
+                                    <span className="inline-flex items-center gap-1 shrink-0 font-bold text-[var(--brand-text)]">
+                                      <Award className="w-3.5 h-3.5 shrink-0" />
+                                      #{off.rank}
+                                      <span className="font-normal text-slate-500 dark:text-outline">
+                                        /{set.totalParticipants || 1}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Slim action buttons */}
+                              <div className="mt-auto flex items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={set.questionCount === 0}
+                                  onClick={() => setActivePracticeSetId(set.id)}
+                                  className="flex-1 h-9 px-3 rounded-[10px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-45 text-[var(--brand-on-primary)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  {hasAttempted ? (
+                                    <>
+                                      <RotateCcw className="w-3.5 h-3.5" /> Reattempt
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="w-3.5 h-3.5 fill-current" /> Start Test
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLeaderboard(set.id)}
+                                  className="h-9 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-slate-700 dark:text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                                >
+                                  <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-primary" />
+                                  <span>Leaderboard</span>
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                </div>
               )}
             </div>
           );
@@ -1526,9 +1834,9 @@ export function StudentMiniApp({
           ) : (
           <div className="space-y-6 animate-surface-enter">
             {/* Account Details */}
-            <section className="p-5 sm:p-6 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0">
+            <section className="p-4 rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-4">
+              <div className="flex flex-col gap-3.5">
+                <div className="flex items-center gap-3.5 min-w-0">
                   <StudentAvatar
                     name={student.name}
                     avatarUrl={avatarUrl}
@@ -1539,13 +1847,13 @@ export function StudentMiniApp({
                     <p className="text-xs font-medium text-[var(--brand-text)]">
                       {brand.platformName} · Verified Telegram Account
                     </p>
-                    <h1 className="font-display text-xl font-bold text-slate-900 dark:text-on-surface truncate">{student.name}</h1>
+                    <h1 className="font-display text-lg font-bold text-slate-900 dark:text-on-surface truncate">{student.name}</h1>
                     <p className="text-xs font-medium text-slate-500 dark:text-outline truncate">
                       @{student.telegramUsername} · ID: {student.telegramId}
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   {brand.supportBotUrl && (
                     <a
                       href={brand.supportBotUrl}
@@ -1605,7 +1913,7 @@ export function StudentMiniApp({
 
                     return (
                       <div key={o.id} className="space-y-2.5 text-xs py-3.5">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-col gap-2">
                           <div className="space-y-0.5 min-w-0">
                             <p className="font-medium text-sm text-slate-900 dark:text-on-surface truncate">
                               {o.courseName}{' '}
@@ -1623,7 +1931,7 @@ export function StudentMiniApp({
                               {o.paidDate ? `${o.paidDate}${o.paidTime ? ` ${o.paidTime}` : ''}` : o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
                             </p>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-display font-bold tabular-nums text-sm text-slate-900 dark:text-on-surface">
                               ₹{o.finalAmount ?? o.expectedAmount}
                             </span>
@@ -1724,14 +2032,14 @@ export function StudentMiniApp({
         return (
           <div
             onClick={() => setShareSheetOpen(false)}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-0 sm:p-4"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 backdrop-blur-xs"
           >
             <div
               role="dialog"
               aria-modal="true"
               aria-label="Share course"
               onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-md rounded-t-[24px] sm:rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl animate-surface-enter"
+              className="w-full max-w-[430px] rounded-t-[24px] border-t border-x border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl animate-teacher-sheet-up"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -1754,7 +2062,7 @@ export function StudentMiniApp({
 
               {/* Preview Card */}
               <div className="p-2.5 rounded-[14px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-high/60 flex items-center gap-3">
-                <div className="w-24 aspect-[16/9] rounded-[9px] overflow-hidden bg-surface-lowest shrink-0">
+                <div className="w-24 aspect-[2/1] rounded-[9px] overflow-hidden bg-surface-lowest shrink-0">
                   {selectedStoreCourse.thumbnailUrl ? (
                     <img
                       src={selectedStoreCourse.thumbnailUrl}
@@ -1831,8 +2139,8 @@ export function StudentMiniApp({
         );
       })()}
 
-      {/* Sticky Course Action Bottom Bar (Matches reference screenshot) */}
-      {isStoreDetailOpen && selectedStoreCourse && (() => {
+      {/* Sticky Course Action Bottom Bar (hidden whenever teacher profile overlay is open) */}
+      {isStoreDetailOpen && selectedStoreCourse && !isCourseOverlayOpen && (() => {
         const discount = computeCourseDiscount(
           selectedStoreCourse.isFree,
           selectedStoreCourse.priceInr,
@@ -1847,8 +2155,8 @@ export function StudentMiniApp({
             : null;
 
         return (
-          <div className="fixed bottom-0 left-0 right-0 z-40 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
-            <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
+          <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
+            <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 shrink-0">
                 <div className="flex items-baseline gap-2 leading-none">
                   <span className="font-display text-[20px] font-extrabold text-slate-900 dark:text-on-surface tabular-nums tracking-[-0.02em]">
@@ -1904,7 +2212,7 @@ export function StudentMiniApp({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-3 right-3 z-40 max-w-2xl mx-auto animate-toast-up"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[406px] z-40 animate-toast-up"
         >
           <div className="relative overflow-hidden rounded-[16px] border border-[var(--brand-primary)]/45 bg-white/95 dark:bg-surface-container/95 backdrop-blur-md shadow-2xl shadow-black/25 dark:shadow-black/60 p-3.5 flex items-start gap-3">
             <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-[var(--brand-primary)]" />
@@ -1938,6 +2246,31 @@ export function StudentMiniApp({
           onSelect={switchTab}
         />
       )}
+
+      {/* In-App Private AWS S3 PDF Reader */}
+      {viewerPdf && (
+        <InAppPdfViewer
+          materialId={viewerPdf.id}
+          title={viewerPdf.title}
+          role="student"
+          watermarkText={`${student.name} • ID ${student.telegramId}`}
+          onClose={() => setViewerPdf(null)}
+        />
+      )}
+
+      {/* In-App Recorded Video Player */}
+      {viewerVideo && (
+        <InAppVideoPlayer
+          recordingId={viewerVideo.id}
+          liveClassId={viewerVideo.liveClassId}
+          title={viewerVideo.title}
+          classStartedAt={viewerVideo.classStartedAt}
+          classEndedAt={viewerVideo.classEndedAt}
+          role="student"
+          onClose={() => setViewerVideo(null)}
+        />
+      )}
+      </div>
     </div>
   );
 }

@@ -329,7 +329,7 @@ export function PracticeRoom({
             )}
           </div>
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-on-surface">{mcqSet.title}</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-slate-100 dark:border-outline-variant">
+          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-outline-variant">
             <div>
               <p className="text-xs text-slate-500 dark:text-outline">Score</p>
               <p className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-on-surface">
@@ -419,7 +419,8 @@ export function PracticeRoom({
   const isTimeLow = remainingSec < 300;
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface animate-surface-enter">
+    <div className="fixed inset-0 z-40 bg-slate-100/90 dark:bg-surface-lowest flex justify-center overflow-hidden">
+      <div className="relative w-full max-w-[430px] h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface sm:border-x sm:border-slate-200/80 dark:sm:border-outline-variant/60 sm:shadow-2xl animate-surface-enter">
       {/* Slim Top CBT Progress Track */}
       <div
         aria-label={`Test progress: ${progressPct}% answered`}
@@ -432,7 +433,7 @@ export function PracticeRoom({
       </div>
 
       {/* Compact CBT Header Bar */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 bg-white dark:bg-surface-low border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2">
+      <header className="shrink-0 h-14 px-3 bg-white dark:bg-surface-low border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {!hideTopBack && (
             <button
@@ -445,7 +446,7 @@ export function PracticeRoom({
             </button>
           )}
           <div className="min-w-0">
-            <h1 className="font-display text-sm sm:text-base font-bold truncate leading-tight">
+            <h1 className="font-display text-sm font-bold truncate leading-tight">
               {mcqSet.title}
             </h1>
             <p className="text-[11px] font-medium text-slate-500 dark:text-outline truncate tabular-nums">
@@ -454,10 +455,10 @@ export function PracticeRoom({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
             aria-label={`Time remaining: ${formatDurationClock(remainingSec)}`}
-            className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] font-display text-xs sm:text-sm font-bold tabular-nums border ${
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-[10px] font-display text-xs font-bold tabular-nums border ${
               isTimeLow
                 ? 'bg-red-50 border-red-200 text-red-700 dark:bg-error/15 dark:border-error/40 dark:text-error'
                 : 'bg-slate-100 border-slate-200 text-slate-900 dark:bg-surface-high dark:border-outline-variant dark:text-on-surface'
@@ -472,10 +473,9 @@ export function PracticeRoom({
               onClick={() => setPaletteOpen(true)}
               aria-expanded={paletteOpen}
               aria-controls="mcq-questions-sidebar"
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-container hover:border-[var(--brand-primary)] text-xs font-semibold text-slate-900 dark:text-on-surface transition-colors"
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-[10px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-container hover:border-[var(--brand-primary)] text-xs font-semibold text-slate-900 dark:text-on-surface transition-colors"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-              <span className="hidden sm:inline">Questions</span>
               <span className="text-[11px] font-bold tabular-nums">
                 {currentIdx + 1}/{questions.length}
               </span>
@@ -485,10 +485,9 @@ export function PracticeRoom({
             type="button"
             onClick={() => setShowLeaveConfirm(true)}
             aria-label="Close exam"
-            className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-[10px] border border-red-200 dark:border-error/35 text-red-700 dark:text-error hover:bg-red-50 dark:hover:bg-error/10 text-xs font-semibold transition-colors"
+            className="inline-flex items-center justify-center h-9 w-9 rounded-[10px] border border-red-200 dark:border-error/35 text-red-700 dark:text-error hover:bg-red-50 dark:hover:bg-error/10 text-xs font-semibold transition-colors"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Leave</span>
           </button>
         </div>
       </header>
@@ -574,57 +573,53 @@ export function PracticeRoom({
 
       {/* Pinned Bottom CBT Action Bar */}
       {questions.length > 0 && q && (
-        <footer className="shrink-0 bg-white dark:bg-surface-low border-t border-slate-200 dark:border-outline-variant px-3 sm:px-5 py-2.5">
-          <div className="max-w-3xl mx-auto grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2">
-            <div className="contents sm:flex sm:gap-2">
+        <footer className="shrink-0 bg-white dark:bg-surface-low border-t border-slate-200 dark:border-outline-variant px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                updateAnswer(q.id, ans?.selectedIndex ?? null, !ans?.marked);
+                if (!ans?.marked && currentIdx < questions.length - 1) {
+                  setCurrentIdx((i) => i + 1);
+                }
+              }}
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-[10px] border border-amber-300 dark:border-primary/40 text-amber-800 dark:text-primary hover:bg-amber-50 dark:hover:bg-primary/10 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <Flag className="w-3.5 h-3.5 shrink-0" />
+              {ans?.marked ? 'Unmark' : 'Mark & Next'}
+            </button>
+            <button
+              type="button"
+              onClick={() => updateAnswer(q.id, null, false)}
+              className="inline-flex items-center justify-center h-10 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              disabled={currentIdx === 0}
+              onClick={() => setCurrentIdx((i) => i - 1)}
+              className="inline-flex items-center justify-center h-10 px-4 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-xs font-medium disabled:opacity-40 transition-colors whitespace-nowrap"
+            >
+              Previous
+            </button>
+            {currentIdx < questions.length - 1 ? (
               <button
                 type="button"
-                onClick={() => {
-                  updateAnswer(q.id, ans?.selectedIndex ?? null, !ans?.marked);
-                  if (!ans?.marked && currentIdx < questions.length - 1) {
-                    setCurrentIdx((i) => i + 1);
-                  }
-                }}
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-[10px] border border-amber-300 dark:border-primary/40 text-amber-800 dark:text-primary hover:bg-amber-50 dark:hover:bg-primary/10 text-xs font-semibold transition-colors whitespace-nowrap"
+                onClick={() => setCurrentIdx((i) => i + 1)}
+                className="inline-flex items-center justify-center h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold transition-colors whitespace-nowrap"
               >
-                <Flag className="w-3.5 h-3.5 shrink-0" />
-                {ans?.marked ? 'Unmark' : 'Mark & Next'}
+                Save &amp; Next
               </button>
+            ) : (
               <button
                 type="button"
-                onClick={() => updateAnswer(q.id, null, false)}
-                className="inline-flex items-center justify-center h-10 px-3 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-xs font-medium transition-colors whitespace-nowrap"
+                onClick={() => setShowSubmitConfirm(true)}
+                className="inline-flex items-center justify-center h-10 px-5 rounded-[12px] bg-emerald-600 hover:bg-emerald-700 dark:bg-success dark:text-on-success text-white text-xs font-semibold transition-colors whitespace-nowrap"
               >
-                Clear
+                Submit Test
               </button>
-            </div>
-            <div className="contents sm:flex sm:gap-2">
-              <button
-                type="button"
-                disabled={currentIdx === 0}
-                onClick={() => setCurrentIdx((i) => i - 1)}
-                className="inline-flex items-center justify-center h-10 px-4 rounded-[10px] border border-slate-300 dark:border-outline-variant hover:bg-slate-50 dark:hover:bg-surface-high text-xs font-medium disabled:opacity-40 transition-colors whitespace-nowrap"
-              >
-                Previous
-              </button>
-              {currentIdx < questions.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setCurrentIdx((i) => i + 1)}
-                  className="inline-flex items-center justify-center h-10 px-5 rounded-[12px] bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-[var(--brand-on-primary)] text-xs font-semibold transition-colors whitespace-nowrap"
-                >
-                  Save &amp; Next
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowSubmitConfirm(true)}
-                  className="inline-flex items-center justify-center h-10 px-5 rounded-[12px] bg-emerald-600 hover:bg-emerald-700 dark:bg-success dark:text-on-success text-white text-xs font-semibold transition-colors whitespace-nowrap"
-                >
-                  Submit Test
-                </button>
-              )}
-            </div>
+            )}
           </div>
         </footer>
       )}
@@ -820,6 +815,7 @@ export function PracticeRoom({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

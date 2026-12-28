@@ -131,10 +131,11 @@ export function GoalSelectionPage({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col">
+    <div className="min-h-screen w-full bg-slate-100/80 dark:bg-surface-lowest">
+      <div className="student-mobile-viewport min-h-screen bg-slate-50 dark:bg-surface text-slate-900 dark:text-on-surface flex flex-col sm:border-x sm:border-slate-200/80 dark:sm:border-outline-variant/60 sm:shadow-[0_0_80px_-20px_rgba(15,23,42,0.14)] dark:sm:shadow-[0_0_90px_-10px_rgba(0,0,0,0.8)]">
       {/* Top Header matched identically in scale, spacing & controls with StudentMiniApp headers */}
-      <header className="sticky top-0 z-30 h-16 px-3.5 sm:px-6 lg:px-8 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2.5 sm:gap-3">
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+      <header className="sticky top-0 z-30 h-16 px-3.5 bg-white/95 dark:bg-surface-low/95 backdrop-blur border-b border-slate-200 dark:border-outline-variant flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
@@ -143,7 +144,7 @@ export function GoalSelectionPage({
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <h1 className="font-display font-bold text-[15px] sm:text-[17px] tracking-[-0.01em] text-slate-900 dark:text-on-surface truncate">
+          <h1 className="font-display font-bold text-[15px] tracking-[-0.01em] text-slate-900 dark:text-on-surface truncate">
             Select Your Goal
           </h1>
         </div>
@@ -160,7 +161,7 @@ export function GoalSelectionPage({
         )}
       </header>
 
-      <main className="w-full max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-6 flex-1 animate-surface-enter">
+      <main className="w-full px-4 py-5 space-y-6 flex-1 animate-surface-enter">
         {loading ? (
           <AppPreloader
             variant="goal_selection"
@@ -306,7 +307,7 @@ export function GoalSelectionPage({
           {/* Bottom sheet container */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl max-h-[78vh] rounded-t-[24px] bg-white dark:bg-surface-container border-t border-x border-slate-200 dark:border-outline-variant shadow-2xl flex flex-col overflow-hidden animate-surface-enter"
+            className="w-full max-w-[430px] max-h-[78vh] rounded-t-[24px] bg-white dark:bg-surface-container border-t border-x border-slate-200 dark:border-outline-variant shadow-2xl flex flex-col overflow-hidden animate-surface-enter"
           >
             {/* Grab bar */}
             <div className="pt-2.5 pb-1 flex justify-center shrink-0">
@@ -373,6 +374,7 @@ export function GoalSelectionPage({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

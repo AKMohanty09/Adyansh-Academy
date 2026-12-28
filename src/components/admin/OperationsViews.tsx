@@ -1502,7 +1502,9 @@ export function SettingsView({
     miniAppUrl: string;
   } | null>(null);
   const [database, setDatabase] = useState<{
-    mode: 'supabase' | 'local_empty' | 'supabase_error';
+    mode: 'aws_postgres' | 'supabase' | 'local_empty' | 'aws_postgres_error' | 'supabase_error';
+    provider?: 'aws_postgres' | 'supabase' | 'local';
+    awsPostgresConfigured?: boolean;
     supabaseConfigured: boolean;
     connected: boolean;
     keyRole?: string;
@@ -1888,14 +1890,31 @@ export function SettingsView({
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
           <div className="space-y-0.5 min-w-0">
             <p className="text-xs text-slate-500">
-              Database Connection{database.keyRole ? ` · Key Role: ${database.keyRole}` : ''}
+              Database Connection
+              {database.provider === 'aws_postgres'
+                ? ' · AWS RDS PostgreSQL'
+                : database.keyRole
+                  ? ` · Key Role: ${database.keyRole}`
+                  : ''}
             </p>
-            <p className={`font-semibold ${database.connected ? 'text-emerald-700 dark:text-emerald-400' : database.mode === 'supabase_error' ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`}>
+            <p
+              className={`font-semibold ${
+                database.connected
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : database.mode === 'aws_postgres_error' || database.mode === 'supabase_error'
+                    ? 'text-red-700 dark:text-red-400'
+                    : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
               {database.connected
-                ? 'Supabase PostgreSQL Connected'
-                : database.mode === 'supabase_error'
-                  ? 'Supabase Connection Error'
-                  : 'Empty Local Store (awaiting SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY)'}
+                ? database.mode === 'aws_postgres'
+                  ? 'AWS RDS PostgreSQL Connected'
+                  : 'Supabase PostgreSQL Connected (Fallback)'
+                : database.mode === 'aws_postgres_error'
+                  ? 'AWS RDS PostgreSQL Connection Error'
+                  : database.mode === 'supabase_error'
+                    ? 'Supabase Connection Error'
+                    : 'Empty Local Store (awaiting AWS_DATABASE_URL or Supabase config)'}
             </p>
             <p className="text-xs text-slate-500 break-words">{database.lastSyncError || database.detail}</p>
             {(database.keyRole === 'anon' || database.keyRole?.startsWith('publishable')) && (
@@ -1917,8 +1936,15 @@ export function SettingsView({
               try {
                 const res = await adminApi.post<{ database?: typeof database }>('/api/admin/database/reconnect', {});
                 if (res.database) setDatabase(res.database);
-                if (res.database?.connected) toast.success('Reconnected to Supabase PostgreSQL.');
-                else toast.error(res.database?.detail || 'Still unable to connect to Supabase.');
+                if (res.database?.connected) {
+                  toast.success(
+                    res.database.mode === 'aws_postgres'
+                      ? 'Reconnected to AWS RDS PostgreSQL.'
+                      : 'Reconnected to PostgreSQL.',
+                  );
+                } else {
+                  toast.error(res.database?.detail || 'Still unable to connect to database.');
+                }
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : 'Reconnect failed.');
               } finally {

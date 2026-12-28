@@ -4,17 +4,6 @@ export type CourseStatus = 'draft' | 'published' | 'archived';
 export type DifficultyLevel = 'easy' | 'medium' | 'hard';
 export type StudentStatus = 'active' | 'blocked';
 
-export type ExamStatus =
-  | 'draft'
-  | 'scheduled'
-  | 'registration_open'
-  | 'waiting_room'
-  | 'live'
-  | 'completed'
-  | 'results_pending'
-  | 'results_published'
-  | 'cancelled';
-
 export type PaletteStatus =
   | 'not_visited'
   | 'not_answered'
@@ -268,73 +257,6 @@ export interface ScoredResult {
   topicBreakdown: TopicBreakdownItem[];
 }
 
-export interface ExamSnapshotQuestion {
-  id: string;
-  sourceQuestionId: string;
-  order: number;
-  questionText: string;
-  options: [string, string, string, string];
-  correctOptionIndex: number;
-  explanation: string;
-  topicTag: string;
-  difficulty: DifficultyLevel;
-}
-
-export interface LiveExamination {
-  id: string;
-  title: string;
-  description: string;
-  instructions: string;
-  courseId: string;
-  subjectId?: string;
-  chapterId?: string;
-  selectedSetIds: string[];
-  selectedQuestionIds: string[];
-  randomCount: number;
-  durationMinutes: number;
-  timePerQuestionSeconds?: number;
-  questionCount?: number;
-  marksPerCorrect: number;
-  negativeMarking: number;
-  scheduledStartAt: string;
-  scheduledEndAt: string;
-  maxAttempts: number;
-  eligibilityType: 'enrolled_only' | 'all_students';
-  status: ExamStatus;
-  leaderboardEnabled: boolean;
-  provisionalLeaderboard: boolean;
-  hideStudentNames: boolean;
-  resultReleasePolicy: 'immediate' | 'after_close' | 'manual';
-  tieBreaker: 'time_taken' | 'correct_count';
-  reminderMinutes: number[];
-  snapshotLocked: boolean;
-  snapshotQuestions: ExamSnapshotQuestion[];
-  createdAt: string;
-}
-
-export interface ExamAnswerRecord {
-  snapshotQuestionId: string;
-  selectedIndex: number | null;
-  status: PaletteStatus;
-  idempotencyKey?: string;
-  updatedAt: string;
-}
-
-export interface ExamSession {
-  id: string;
-  examinationId: string;
-  studentId: string;
-  state: 'waiting_room' | 'active' | 'submitted' | 'expired';
-  joinedWaitingAt: string;
-  startedAt?: string;
-  deadlineAt: string;
-  submittedAt?: string;
-  lastSeenAt: string;
-  answers: Record<string, ExamAnswerRecord>;
-  result?: ScoredResult;
-  rank?: number;
-}
-
 export interface LeaderboardEntry {
   rank: number;
   studentId: string;
@@ -530,21 +452,6 @@ export interface UpiBankTransaction {
   importedAt: string;
 }
 
-export type LiveExamSessionStatus = 'live' | 'paused' | 'completed' | 'cancelled';
-
-export interface LiveExamSession {
-  id: string;
-  examinationId: string;
-  courseId: string;
-  telegramGroupId: string;
-  groupName: string;
-  sessionNumber: number;
-  status: LiveExamSessionStatus;
-  startedBy: string;
-  startedAt: string;
-  endedAt?: string;
-}
-
 export interface TelegramBotPermissions {
   canChangeInfo: boolean;
   canDeleteMessages: boolean;
@@ -587,36 +494,6 @@ export interface TelegramCommunity {
   botIsAdmin: boolean;
   autoRemoveOnExpiry: boolean;
   createdAt: string;
-}
-
-export interface TelegramQuizPoll {
-  id: string;
-  examinationId: string;
-  liveExamSessionId?: string;
-  questionId: string;
-  questionOrder: number;
-  telegramGroupId: string;
-  telegramPollId: string;
-  telegramMessageId?: number;
-  questionText: string;
-  options: [string, string, string, string];
-  correctOptionIndex: number;
-  explanation: string;
-  openPeriodSeconds: number;
-  sentAt: string;
-  closesAt?: string;
-}
-
-export interface TelegramQuizAnswer {
-  id: string;
-  examinationId: string;
-  liveExamSessionId?: string;
-  telegramPollId: string;
-  studentId: string;
-  telegramUserId: string;
-  selectedOptionIndex: number;
-  isCorrect: boolean;
-  answeredAt: string;
 }
 
 export interface TelegramInviteLink {
@@ -873,6 +750,8 @@ export interface StudyMaterial {
   title: string;
   description?: string;
   materialType: 'pdf' | 'note' | 'link' | 'image';
+  sourceType?: 'upload' | 'aws_s3' | 'external_link';
+  s3Key?: string;
   attachmentId?: string; // Private attachment UUID in private_attachments
   externalUrl?: string;
   originalFilename?: string;
@@ -882,22 +761,195 @@ export interface StudyMaterial {
   uploadedById: string;
   uploadedByName: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 // ============================================================
-// Global Single Active Live MCQ Lock
+// Live Classroom, Attendance, Chat, Polls & Recorded Videos
 // ============================================================
 
-export interface LiveQuizGlobalLock {
-  isLocked: boolean;
-  activeExamId?: string | null;
-  activeExamTitle?: string | null;
-  activeSessionId?: string | null;
-  courseId?: string | null;
-  courseName?: string | null;
-  ownerRole?: 'admin' | 'teacher' | null;
-  ownerId?: string | null;
-  ownerName?: string | null;
-  lockedAt?: string | null;
-  heartbeatAt?: string | null;
+export type LiveClassPublishStatus = 'draft' | 'published';
+export type LiveClassRunStatus = 'scheduled' | 'live' | 'ended' | 'cancelled';
+export type LiveClassStreamProvider = 'aws_ivs';
+
+export interface LiveClass {
+  id: string;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string;
+  scheduledDate: string; // YYYY-MM-DD
+  scheduledTime: string; // HH:MM (24h)
+  scheduledAt: string; // ISO timestamptz
+  publishStatus: LiveClassPublishStatus;
+  liveStatus: LiveClassRunStatus;
+  streamProvider?: LiveClassStreamProvider;
+  awsIvsChannelArn?: string;
+  awsIvsIngestEndpoint?: string;
+  awsIvsStreamKey?: string;
+  awsIvsPlaybackUrl?: string;
+  createdByRole: 'admin' | 'teacher';
+  createdById: string;
+  createdByName: string;
+  teacherId?: string;
+  allowOtherTeachersStart: boolean;
+  startedAt?: string;
+  endedAt?: string;
+  startedByRole?: 'admin' | 'teacher';
+  startedById?: string;
+  endedByRole?: 'admin' | 'teacher';
+  endedById?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LiveAttendanceStatus = 'present' | 'reconnecting' | 'left' | 'absent';
+
+export interface LiveClassConnectionEvent {
+  type: 'join' | 'leave' | 'reconnect' | 'disconnect_grace';
+  at: string;
+  source: 'client_heartbeat' | 'token_issue' | 'class_end';
+  participantSid?: string;
+}
+
+export interface LiveClassAttendanceRecord {
+  id: string;
+  liveClassId: string;
+  studentId: string;
+  status: LiveAttendanceStatus;
+  isCurrentlyLive: boolean;
+  firstJoinedAt: string;
+  lastJoinedAt: string;
+  lastLeftAt?: string;
+  lastHeartbeatAt?: string;
+  reconnectCount: number;
+  totalDurationSeconds: number;
+  connectionEvents: LiveClassConnectionEvent[];
+  updatedAt: string;
+}
+
+export interface LiveClassChatMessage {
+  id: string;
+  liveClassId: string;
+  clientMessageId?: string;
+  senderRole: 'admin' | 'teacher' | 'student';
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl: string;
+  messageText: string;
+  isPinned: boolean;
+  isDeleted: boolean;
+  deletedByRole?: 'admin' | 'teacher';
+  deletedByName?: string;
+  deletedAt?: string;
+  createdAt: string;
+}
+
+export interface LiveClassMute {
+  id: string;
+  liveClassId: string;
+  studentId: string;
+  mutedByRole: 'admin' | 'teacher';
+  mutedByName: string;
+  reason: string;
+  createdAt: string;
+}
+
+export type LivePollStatus = 'draft' | 'live' | 'closed' | 'voided';
+
+export interface LiveClassPoll {
+  id: string;
+  liveClassId: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctOptionIndex: number; // 0..3 — STRIPPED on student payloads while poll is live/draft
+  positiveMarks: number;
+  negativeMarks: number;
+  timerSeconds: number;
+  status: LivePollStatus;
+  publishedAt?: string;
+  closesAt?: string;
+  closedAt?: string;
+  voidedAt?: string;
+  voidReason?: string;
+  createdByRole: 'admin' | 'teacher';
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LiveClassPollResponse {
+  id: string;
+  pollId: string;
+  liveClassId: string;
+  studentId: string;
+  selectedOptionIndex: number;
+  isCorrect: boolean;
+  marksAwarded: number;
+  responseTimeMs: number;
+  submittedAt: string;
+}
+
+export interface LivePollLeaderboardRow {
+  rank: number;
+  studentId: string;
+  studentName: string;
+  avatarUrl: string;
+  selectedOptionIndex: number;
+  isCorrect: boolean;
+  marksAwarded: number;
+  responseTimeMs: number;
+  submittedAt: string;
+}
+
+export interface OverallClassLeaderboardRow {
+  rank: number;
+  studentId: string;
+  studentName: string;
+  avatarUrl: string;
+  totalPollsAttempted: number;
+  correctAnswers: number;
+  incorrectAnswers: number;
+  totalSecuredMarks: number;
+  avgResponseTimeMs: number | null;
+}
+
+export type RecordedVideoProvider =
+  | 'youtube'
+  | 'vimeo'
+  | 'bunny'
+  | 'aws_ivs'
+  | 'aws_s3'
+  | 'direct_hls'
+  | 'direct_mp4'
+  | 'custom_embed';
+
+export interface RecordedVideo {
+  id: string;
+  liveClassId?: string | null;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  title: string;
+  thumbnailUrl: string;
+  videoProvider: RecordedVideoProvider;
+  videoUrl: string;
+  s3Key?: string;
+  ivsRecordingPrefix?: string;
+  classStartedAt: string; // Inherited from live_classes.startedAt or upload timestamp for standalone videos
+  classEndedAt?: string; // Inherited from live_classes.endedAt (empty for standalone direct videos)
+  isPublished: boolean;
+  isPrimary: boolean;
+  allowDuplicateOverride: boolean;
+  createdByRole: 'admin' | 'teacher';
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
 }

@@ -12,16 +12,19 @@ import type {
   Course,
   CourseEnrollment,
   DetectedTelegramGroup,
-  ExamSession,
-  LiveExamination,
-  LiveExamSession,
-  LiveQuizGlobalLock,
+  LiveClass,
+  LiveClassAttendanceRecord,
+  LiveClassChatMessage,
+  LiveClassMute,
+  LiveClassPoll,
+  LiveClassPollResponse,
   McqSet,
   NotificationRecord,
   PaymentOrder,
   PlatformSettings,
   PracticeAttempt,
   Question,
+  RecordedVideo,
   ScheduledGroupMessage,
   Student,
   StudyMaterial,
@@ -31,11 +34,16 @@ import type {
   TeacherAccount,
   TelegramCommunity,
   TelegramInviteLink,
-  TelegramQuizAnswer,
-  TelegramQuizPoll,
   UpiBankStatement,
   UpiBankTransaction,
 } from '../src/shared/types.ts';
+import {
+  awsPostgresSyncer,
+  describeAwsPostgresEndpoint,
+  fetchAwsPostgresTableCounts,
+  isAwsPostgresConfigured,
+  loadDatabaseFromAwsPostgres,
+} from './awsPostgres.ts';
 import {
   detectSupabaseKeyRole,
   fetchSupabaseTableCounts,
@@ -54,11 +62,6 @@ export interface PlatformDatabase {
   mcqSets: McqSet[];
   questions: Question[];
   practiceAttempts: PracticeAttempt[];
-  examinations: LiveExamination[];
-  examSessions: ExamSession[];
-  liveExamSessions: LiveExamSession[];
-  telegramQuizPolls: TelegramQuizPoll[];
-  telegramQuizAnswers: TelegramQuizAnswer[];
   payments: PaymentOrder[];
   coupons: Coupon[];
   bankStatements: UpiBankStatement[];
@@ -78,10 +81,21 @@ export interface PlatformDatabase {
   subcategories: Subcategory[];
   teachers: TeacherAccount[];
   studyMaterials: StudyMaterial[];
-  liveQuizGlobalLock: LiveQuizGlobalLock;
+  liveClasses: LiveClass[];
+  liveClassAttendance: LiveClassAttendanceRecord[];
+  liveClassChatMessages: LiveClassChatMessage[];
+  liveClassMutes: LiveClassMute[];
+  liveClassPolls: LiveClassPoll[];
+  liveClassPollResponses: LiveClassPollResponse[];
+  recordedVideos: RecordedVideo[];
 }
 
-export type StorageMode = 'supabase' | 'local_empty' | 'supabase_error';
+export type StorageMode =
+  | 'aws_postgres'
+  | 'supabase'
+  | 'local_empty'
+  | 'aws_postgres_error'
+  | 'supabase_error';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'examsphere-store.json');
@@ -154,11 +168,6 @@ export function buildEmptyDatabase(): PlatformDatabase {
     mcqSets: [],
     questions: [],
     practiceAttempts: [],
-    examinations: [],
-    examSessions: [],
-    liveExamSessions: [],
-    telegramQuizPolls: [],
-    telegramQuizAnswers: [],
     payments: [],
     coupons: [],
     bankStatements: [],
@@ -178,7 +187,13 @@ export function buildEmptyDatabase(): PlatformDatabase {
     subcategories: [],
     teachers: [],
     studyMaterials: [],
-    liveQuizGlobalLock: { isLocked: false },
+    liveClasses: [],
+    liveClassAttendance: [],
+    liveClassChatMessages: [],
+    liveClassMutes: [],
+    liveClassPolls: [],
+    liveClassPollResponses: [],
+    recordedVideos: [],
   };
 }
 
@@ -227,9 +242,6 @@ class PlatformStore {
           parsed.settings.logoUrlLight = parsed.settings.logoUrl;
         }
         parsed.coupons = Array.isArray(parsed.coupons) ? parsed.coupons : [];
-        parsed.liveExamSessions = parsed.liveExamSessions || [];
-        parsed.telegramQuizPolls = parsed.telegramQuizPolls || [];
-        parsed.telegramQuizAnswers = parsed.telegramQuizAnswers || [];
         parsed.bankStatements = parsed.bankStatements || [];
         parsed.bankTransactions = parsed.bankTransactions || [];
         parsed.scheduledGroupMessages = parsed.scheduledGroupMessages || [];
@@ -237,9 +249,13 @@ class PlatformStore {
         parsed.subcategories = Array.isArray(parsed.subcategories) ? parsed.subcategories : [];
         parsed.teachers = Array.isArray(parsed.teachers) ? parsed.teachers : [];
         parsed.studyMaterials = Array.isArray(parsed.studyMaterials) ? parsed.studyMaterials : [];
-        parsed.liveQuizGlobalLock = parsed.liveQuizGlobalLock && typeof parsed.liveQuizGlobalLock === 'object'
-          ? parsed.liveQuizGlobalLock
-          : { isLocked: false };
+        parsed.liveClasses = Array.isArray(parsed.liveClasses) ? parsed.liveClasses : [];
+        parsed.liveClassAttendance = Array.isArray(parsed.liveClassAttendance) ? parsed.liveClassAttendance : [];
+        parsed.liveClassChatMessages = Array.isArray(parsed.liveClassChatMessages) ? parsed.liveClassChatMessages : [];
+        parsed.liveClassMutes = Array.isArray(parsed.liveClassMutes) ? parsed.liveClassMutes : [];
+        parsed.liveClassPolls = Array.isArray(parsed.liveClassPolls) ? parsed.liveClassPolls : [];
+        parsed.liveClassPollResponses = Array.isArray(parsed.liveClassPollResponses) ? parsed.liveClassPollResponses : [];
+        parsed.recordedVideos = Array.isArray(parsed.recordedVideos) ? parsed.recordedVideos : [];
         return parsed;
       }
     } catch (err) {
@@ -251,9 +267,28 @@ class PlatformStore {
   }
 
   async init(): Promise<void> {
+    if (isAwsPostgresConfigured()) {
+      try {
+        const remoteDb = await loadDatabaseFromAwsPostgres(buildDefaultSettings());
+        this.db = remoteDb;
+        awsPostgresSyncer.seedSnapshot(remoteDb);
+        this.mode = 'aws_postgres';
+        this.connectionDetail = `Connected to AWS RDS PostgreSQL (${describeAwsPostgresEndpoint()}).`;
+        console.log(`Adyansh Academy connected to AWS RDS PostgreSQL (${describeAwsPostgresEndpoint()}).`);
+      } catch (err) {
+        this.mode = 'aws_postgres_error';
+        this.connectionDetail =
+          err instanceof Error ? err.message : 'Unable to connect to AWS RDS PostgreSQL.';
+        console.error('AWS RDS PostgreSQL connection failed:', this.connectionDetail);
+      }
+      this.purgeExpiredEnrollments();
+      return;
+    }
+
     if (!isSupabaseConfigured()) {
       this.mode = 'local_empty';
-      this.connectionDetail = 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set. Running with a clean empty store (no demo data).';
+      this.connectionDetail =
+        'AWS_DATABASE_URL (and Supabase fallback credentials) are not set. Running with a clean local store.';
       return;
     }
 
@@ -262,8 +297,8 @@ class PlatformStore {
       this.db = remoteDb;
       supabaseSyncer.seedSnapshot(remoteDb);
       this.mode = 'supabase';
-      this.connectionDetail = 'Connected to Supabase PostgreSQL.';
-      console.log('ExamSphere connected to Supabase PostgreSQL.');
+      this.connectionDetail = 'Connected to Supabase PostgreSQL (fallback).';
+      console.log('Adyansh Academy connected to Supabase PostgreSQL (fallback).');
     } catch (err) {
       this.mode = 'supabase_error';
       this.connectionDetail = err instanceof Error ? err.message : 'Unable to connect to Supabase PostgreSQL.';
@@ -294,18 +329,11 @@ class PlatformStore {
     return this.db;
   }
 
-  getLatestLiveSession(examId: string): LiveExamSession | null {
-    const sessions = (this.db.liveExamSessions || []).filter((s) => s.examinationId === examId);
-    if (!sessions.length) return null;
-    return [...sessions].sort((a, b) => {
-      if (b.sessionNumber !== a.sessionNumber) return b.sessionNumber - a.sessionNumber;
-      return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
-    })[0];
-  }
-
   save(): void {
     if (this.persistDisabled) return;
-    if (this.mode === 'supabase') {
+    if (this.mode === 'aws_postgres') {
+      awsPostgresSyncer.enqueue(this.db);
+    } else if (this.mode === 'supabase') {
       supabaseSyncer.enqueue(this.db);
     } else {
       this.persistLocal(this.db);
@@ -314,18 +342,29 @@ class PlatformStore {
 
   async saveNow(): Promise<{ ok: boolean; error?: string }> {
     if (this.persistDisabled) return { ok: true };
-    if (this.mode === 'supabase_error' && isSupabaseConfigured()) {
+    if (
+      (this.mode === 'aws_postgres_error' && isAwsPostgresConfigured()) ||
+      (this.mode === 'supabase_error' && isSupabaseConfigured())
+    ) {
       const pendingBackup = this.db;
       await this.init();
-      // If reconnect succeeded, restore unsaved local edits if Supabase was empty? Keep Supabase as source of truth
-      if (this.mode === 'supabase_error') {
+      if (this.mode === 'aws_postgres_error' || this.mode === 'supabase_error') {
         this.db = pendingBackup;
       }
+    }
+    if (this.mode === 'aws_postgres') {
+      return awsPostgresSyncer.flushNow(this.db);
     }
     if (this.mode === 'supabase') {
       return supabaseSyncer.flushNow(this.db);
     }
     this.persistLocal(this.db);
+    if (this.mode === 'aws_postgres_error') {
+      return {
+        ok: false,
+        error: `Not saved to AWS RDS PostgreSQL: ${this.connectionDetail}`,
+      };
+    }
     if (this.mode === 'supabase_error') {
       return {
         ok: false,
@@ -335,9 +374,41 @@ class PlatformStore {
     return { ok: true };
   }
 
-  async reconnectSupabase(): Promise<ReturnType<PlatformStore['getStorageStatus']>> {
+  async reconnectDatabase(): Promise<ReturnType<PlatformStore['getStorageStatus']>> {
     await this.init();
     return this.getStorageStatus();
+  }
+
+  async reconnectSupabase(): Promise<ReturnType<PlatformStore['getStorageStatus']>> {
+    return this.reconnectDatabase();
+  }
+
+  async forceSyncDatabase(): Promise<{
+    ok: boolean;
+    error?: string;
+    tableErrors: Record<string, string>;
+    database: ReturnType<PlatformStore['getStorageStatus']>;
+  }> {
+    if (this.mode === 'aws_postgres') {
+      const res = await awsPostgresSyncer.forceFullPush(this.db);
+      return {
+        ...res,
+        database: this.getStorageStatus(),
+      };
+    }
+    if (this.mode === 'supabase') {
+      const res = await supabaseSyncer.forceFullPush(this.db);
+      return {
+        ...res,
+        database: this.getStorageStatus(),
+      };
+    }
+    return {
+      ok: false,
+      error: this.connectionDetail || 'PostgreSQL database is not currently connected.',
+      tableErrors: { _client: this.connectionDetail || 'PostgreSQL database is not currently connected.' },
+      database: this.getStorageStatus(),
+    };
   }
 
   async forceSyncSupabase(): Promise<{
@@ -346,19 +417,7 @@ class PlatformStore {
     tableErrors: Record<string, string>;
     database: ReturnType<PlatformStore['getStorageStatus']>;
   }> {
-    if (this.mode !== 'supabase') {
-      return {
-        ok: false,
-        error: this.connectionDetail || 'Supabase is not currently connected.',
-        tableErrors: { _client: this.connectionDetail || 'Supabase is not connected.' },
-        database: this.getStorageStatus(),
-      };
-    }
-    const res = await supabaseSyncer.forceFullPush(this.db);
-    return {
-      ...res,
-      database: this.getStorageStatus(),
-    };
+    return this.forceSyncDatabase();
   }
 
   async getDatabaseDiagnostics(): Promise<{
@@ -382,13 +441,6 @@ class PlatformStore {
       chapters: db.chapters.length,
       mcq_sets: db.mcqSets.length,
       questions: db.questions.length,
-      examinations: db.examinations.length,
-      examination_question_snapshots: db.examinations.reduce((n, e) => n + e.snapshotQuestions.length, 0),
-      examination_sessions: db.examSessions.length,
-      examination_results: db.examSessions.filter((s) => Boolean(s.result)).length,
-      live_exam_sessions: (db.liveExamSessions || []).length,
-      telegram_quiz_polls: (db.telegramQuizPolls || []).length,
-      telegram_quiz_answers: (db.telegramQuizAnswers || []).length,
       coupons: (db.coupons || []).length,
       payment_orders: db.payments.length,
       payment_verification_logs: db.payments.reduce((n, p) => n + (p.logs?.length || 0), 0),
@@ -402,19 +454,33 @@ class PlatformStore {
       subcategories: (db.subcategories || []).length,
       teachers: (db.teachers || []).length,
       study_materials: (db.studyMaterials || []).length,
+      live_classes: (db.liveClasses || []).length,
+      live_class_attendance: (db.liveClassAttendance || []).length,
+      live_class_chat_messages: (db.liveClassChatMessages || []).length,
+      live_class_mutes: (db.liveClassMutes || []).length,
+      live_class_polls: (db.liveClassPolls || []).length,
+      live_class_poll_responses: (db.liveClassPollResponses || []).length,
+      recorded_videos: (db.recordedVideos || []).length,
     };
     const { counts: remoteCounts, errors: readErrors } =
-      this.mode === 'supabase' ? await fetchSupabaseTableCounts() : { counts: {}, errors: {} };
-    const tableErrors = supabaseSyncer.lastTableErrors || {};
+      this.mode === 'aws_postgres'
+        ? await fetchAwsPostgresTableCounts()
+        : this.mode === 'supabase'
+          ? await fetchSupabaseTableCounts()
+          : { counts: {}, errors: {} };
+    const tableErrors =
+      this.mode === 'aws_postgres'
+        ? awsPostgresSyncer.lastTableErrors || {}
+        : supabaseSyncer.lastTableErrors || {};
     const tables = Object.entries(memoryCounts).map(([table, inMemory]) => {
-      const inSupabase = remoteCounts[table] ?? null;
+      const inRemote = remoteCounts[table] ?? null;
       return {
         table,
         inMemory,
-        inSupabase,
+        inSupabase: inRemote,
         syncError: tableErrors[table] || undefined,
         readError: readErrors[table] || undefined,
-        inSync: inSupabase !== null && inSupabase === inMemory && !tableErrors[table],
+        inSync: inRemote !== null && inRemote === inMemory && !tableErrors[table],
       };
     });
     return { database: this.getStorageStatus(), tables };
@@ -422,6 +488,8 @@ class PlatformStore {
 
   getStorageStatus(): {
     mode: StorageMode;
+    provider: 'aws_postgres' | 'supabase' | 'local';
+    awsPostgresConfigured: boolean;
     supabaseConfigured: boolean;
     connected: boolean;
     keyRole: string;
@@ -429,15 +497,20 @@ class PlatformStore {
     lastSyncError?: string;
     lastTableErrors?: Record<string, string>;
   } {
-    const tableErrorKeys = Object.keys(supabaseSyncer.lastTableErrors || {});
+    const awsConfigured = isAwsPostgresConfigured();
+    const isAws = this.mode === 'aws_postgres' || this.mode === 'aws_postgres_error';
+    const activeSyncer = isAws ? awsPostgresSyncer : supabaseSyncer;
+    const tableErrorKeys = Object.keys(activeSyncer.lastTableErrors || {});
     return {
       mode: this.mode,
+      provider: isAws ? 'aws_postgres' : this.mode === 'local_empty' ? 'local' : 'supabase',
+      awsPostgresConfigured: awsConfigured,
       supabaseConfigured: isSupabaseConfigured(),
-      connected: this.mode === 'supabase',
-      keyRole: detectSupabaseKeyRole(),
+      connected: this.mode === 'aws_postgres' || this.mode === 'supabase',
+      keyRole: isAws ? 'aws_rds_pool' : detectSupabaseKeyRole(),
       detail: this.connectionDetail,
-      lastSyncError: supabaseSyncer.lastError || undefined,
-      lastTableErrors: tableErrorKeys.length > 0 ? { ...supabaseSyncer.lastTableErrors } : undefined,
+      lastSyncError: activeSyncer.lastError || undefined,
+      lastTableErrors: tableErrorKeys.length > 0 ? { ...activeSyncer.lastTableErrors } : undefined,
     };
   }
 
@@ -496,9 +569,6 @@ class PlatformStore {
       const mcqSetIds = new Set(
         this.db.mcqSets.filter((m) => chapterIds.has(m.chapterId)).map((m) => m.id),
       );
-      const examIds = new Set(
-        this.db.examinations.filter((ex) => ex.courseId === enr.courseId).map((ex) => ex.id),
-      );
 
       const beforePractice = this.db.practiceAttempts.length;
       this.db.practiceAttempts = this.db.practiceAttempts.filter(
@@ -506,18 +576,12 @@ class PlatformStore {
       );
       const removedPractice = beforePractice - this.db.practiceAttempts.length;
 
-      const beforeSessions = this.db.examSessions.length;
-      this.db.examSessions = this.db.examSessions.filter(
-        (s) => !(s.studentId === enr.studentId && examIds.has(s.examinationId)),
-      );
-      const removedSessions = beforeSessions - this.db.examSessions.length;
-
       this.addAudit(
         'System',
         'Course Validity Expired — Scores Purged',
         'enrollment',
         enr.id,
-        `${course?.name || enr.courseId} expired: removed ${removedPractice} practice attempt(s) and ${removedSessions} exam session(s).`,
+        `${course?.name || enr.courseId} expired: removed ${removedPractice} practice attempt(s).`,
       );
     }
 

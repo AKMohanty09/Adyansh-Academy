@@ -6,6 +6,7 @@ export type AdminRouteSection =
   | 'teachers'
   | 'students'
   | 'courses'
+  | 'live_classes'
   | 'payments'
   | 'coupons'
   | 'communities'
@@ -18,6 +19,7 @@ export type AdminRouteSection =
 export type TeacherRouteSection =
   | 'dashboard'
   | 'courses'
+  | 'live_classes'
   | 'announcements'
   | 'profile'
   | 'login'
@@ -31,7 +33,8 @@ export type MiniAppRoute =
   | { view: 'payment_status'; orderId: string }
   | { view: 'account' }
   | { view: 'practice'; setId: string }
-  | { view: 'leaderboard'; setId: string };
+  | { view: 'leaderboard'; setId: string }
+  | { view: 'live_classroom'; classId: string };
 
 export type AppRoute =
   | { kind: 'legal'; slug: LegalPageSlug }
@@ -45,6 +48,8 @@ const ADMIN_PATH_MAP: Record<string, AdminRouteSection> = {
   teachers: 'teachers',
   students: 'students',
   courses: 'courses',
+  'live-classes': 'live_classes',
+  live: 'live_classes',
   payments: 'payments',
   coupons: 'coupons',
   communities: 'communities',
@@ -63,6 +68,7 @@ const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
   teachers: '/admin/teachers',
   students: '/admin/students',
   courses: '/admin/courses',
+  live_classes: '/admin/live-classes',
   payments: '/admin/payments',
   coupons: '/admin/coupons',
   communities: '/admin/communities',
@@ -76,6 +82,8 @@ const ADMIN_SECTION_PATH: Record<AdminRouteSection, string> = {
 const TEACHER_PATH_MAP: Record<string, TeacherRouteSection> = {
   dashboard: 'dashboard',
   courses: 'courses',
+  'live-classes': 'live_classes',
+  live: 'live_classes',
   announcements: 'announcements',
   profile: 'profile',
   login: 'login',
@@ -85,6 +93,7 @@ const TEACHER_PATH_MAP: Record<string, TeacherRouteSection> = {
 const TEACHER_SECTION_PATH: Record<TeacherRouteSection, string> = {
   dashboard: '/teacher/dashboard',
   courses: '/teacher/courses',
+  live_classes: '/teacher/live-classes',
   announcements: '/teacher/announcements',
   profile: '/teacher/profile',
   login: '/teacher/login',
@@ -134,6 +143,8 @@ export function buildMiniAppPath(route: MiniAppRoute): string {
       return `/miniapp/practice/${encodeURIComponent(route.setId)}`;
     case 'leaderboard':
       return `/miniapp/leaderboard/${encodeURIComponent(route.setId)}`;
+    case 'live_classroom':
+      return `/miniapp/live/${encodeURIComponent(route.classId)}`;
     default:
       return '/miniapp';
   }
@@ -172,6 +183,15 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
     return {
       kind: 'miniapp',
       route: { view: 'course_detail', courseId: safeDecodeSegment(topCourse[1]) },
+    };
+  }
+
+  // Top-level live classroom alias: /live/:classId
+  const topLive = path.match(/^\/live\/([^/]+)$/i);
+  if (topLive) {
+    return {
+      kind: 'miniapp',
+      route: { view: 'live_classroom', classId: safeDecodeSegment(topLive[1]) },
     };
   }
 
@@ -233,6 +253,14 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
       return {
         kind: 'miniapp',
         route: { view: 'leaderboard', setId: safeDecodeSegment(leaderboardMatch[1]) },
+      };
+    }
+
+    const liveMatch = rest.match(/^\/live\/([^/]+)$/i);
+    if (liveMatch) {
+      return {
+        kind: 'miniapp',
+        route: { view: 'live_classroom', classId: safeDecodeSegment(liveMatch[1]) },
       };
     }
 

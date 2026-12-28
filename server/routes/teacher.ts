@@ -15,6 +15,7 @@ import {
   saveImageToDatabase,
   savePrivateAttachment,
 } from '../mediaStore.ts';
+import { deleteAwsS3ObjectSafely } from '../awsS3.ts';
 import {
   clearTeacherSessionCookie,
   extractTeacherTokenFromRequest,
@@ -703,6 +704,7 @@ export function createTeacherRouter(broadcast: (event: string, payload: unknown)
       return;
     }
     if (mat.attachmentId) await deletePrivateAttachment(mat.attachmentId);
+    if (mat.s3Key) await deleteAwsS3ObjectSafely(mat.s3Key);
     db.studyMaterials = (db.studyMaterials || []).filter((m) => m.id !== mat.id);
     await store.saveNow();
     res.json({ ok: true });

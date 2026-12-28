@@ -125,7 +125,7 @@ export function TeacherDashboardView({
                 onClick={() => onOpenCourse(c.id)}
                 className="text-left rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden hover:border-[var(--brand-border)] transition-colors flex flex-col cursor-pointer group"
               >
-                <div className="aspect-[16/9] bg-slate-100 dark:bg-surface-high overflow-hidden w-full border-b border-slate-100 dark:border-outline-variant">
+                <div className="aspect-[2/1] bg-slate-100 dark:bg-surface-high overflow-hidden w-full border-b border-slate-100 dark:border-outline-variant">
                   {c.thumbnailUrl ? (
                     <img
                       src={c.thumbnailUrl}

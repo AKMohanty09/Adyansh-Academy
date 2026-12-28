@@ -6,6 +6,7 @@ export type ShimmerVariant =
   | 'storefront'
   | 'goal_selection'
   | 'goal_subcategories'
+  | 'course_details'
   | 'checkout'
   | 'payment_status'
   | 'courses'
@@ -53,14 +54,14 @@ export function AppPreloader({
         role="status"
         aria-live="polite"
         aria-label={message}
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+        className="grid grid-cols-1 gap-4"
       >
         {[0, 1, 2].map((i) => (
           <div
             key={i}
             className="rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden flex flex-col"
           >
-            <SkeletonBlock className="aspect-[16/9] w-full rounded-none" />
+            <SkeletonBlock className="aspect-[2/1] w-full rounded-none" />
             <div className="px-4 pt-3.5 pb-4 space-y-3">
               <div className="flex items-center justify-between gap-2.5">
                 <SkeletonBlock className="h-3.5 w-28 rounded-[6px]" />
@@ -161,6 +162,108 @@ export function AppPreloader({
     );
   }
 
+  if (variant === 'course_details') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={message}
+        className="w-full pb-28"
+      >
+        {/* Top 2:1 Banner Skeleton with subtle floating circular Back & Share placeholders */}
+        <div className="relative w-full aspect-[2/1] overflow-hidden bg-slate-200 dark:bg-surface-lowest">
+          <SkeletonBlock className="w-full h-full rounded-none" />
+          <div className="absolute top-2.5 inset-x-3.5 flex items-center justify-between pointer-events-none">
+            <div className="w-9 h-9 rounded-full bg-black/25 dark:bg-white/10 backdrop-blur-xs" />
+            <div className="w-9 h-9 rounded-full bg-black/25 dark:bg-white/10 backdrop-blur-xs" />
+          </div>
+        </div>
+
+        <div className="w-full px-4">
+          {/* Centered Validity Badge & Course Title */}
+          <div className="mt-4 flex flex-col items-center gap-2.5">
+            <SkeletonBlock className="h-5 w-24 rounded-[6px]" />
+            <SkeletonBlock className="h-7 w-3/4 max-w-[340px] rounded-[8px]" />
+            <SkeletonBlock className="h-6 w-1/2 max-w-[220px] rounded-[8px]" />
+          </div>
+
+          {/* Course Details Card Skeleton */}
+          <div className="mt-4 p-4 sm:p-5 rounded-[18px] bg-white dark:bg-surface-container border border-slate-200 dark:border-outline-variant/60 space-y-3.5">
+            {/* 3 compact teacher avatars + View all teachers link */}
+            <div className="flex items-center gap-2.5 pb-1">
+              <div className="flex items-center gap-[5px]">
+                <SkeletonBlock className="w-[30px] h-[30px] rounded-[7px]" />
+                <SkeletonBlock className="w-[30px] h-[30px] rounded-[7px]" />
+                <SkeletonBlock className="w-[30px] h-[30px] rounded-[7px]" />
+              </div>
+              <SkeletonBlock className="h-4 w-32 rounded-[6px]" />
+            </div>
+
+            {/* Metadata rows */}
+            <div className="space-y-2.5">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-2.5">
+                  <SkeletonBlock className="w-[17px] h-[17px] rounded-[5px] shrink-0" />
+                  <SkeletonBlock className={`h-4 rounded-[6px] ${i === 0 ? 'w-36' : i === 1 ? 'w-48' : 'w-44'}`} />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Full-width Overview / Teachers Tabs Skeleton */}
+          <div className="mt-5 -mx-4 px-4 sm:mx-0 sm:px-0 relative border-b border-slate-200 dark:border-outline-variant/60 flex items-center gap-8 pb-3">
+            <SkeletonBlock className="h-4 w-20 rounded-[6px]" />
+            <SkeletonBlock className="h-4 w-20 rounded-[6px]" />
+          </div>
+
+          {/* Description Skeleton */}
+          <div className="mt-5 space-y-7">
+            <div className="space-y-3">
+              <SkeletonBlock className="h-6 w-28 rounded-[7px]" />
+              <div className="space-y-2">
+                <SkeletonBlock className="h-3.5 w-full rounded-[5px]" />
+                <SkeletonBlock className="h-3.5 w-[94%] rounded-[5px]" />
+                <SkeletonBlock className="h-3.5 w-[88%] rounded-[5px]" />
+                <SkeletonBlock className="h-3.5 w-2/3 rounded-[5px]" />
+              </div>
+              <SkeletonBlock className="h-3 w-56 rounded-[5px]" />
+            </div>
+
+            {/* FAQ Accordion Skeleton */}
+            <div className="space-y-3">
+              <SkeletonBlock className="h-6 w-52 rounded-[7px]" />
+              <div className="space-y-2.5">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="rounded-[12px] border border-slate-200/90 dark:border-outline-variant/60 bg-white dark:bg-surface-container px-4 py-3.5 flex items-center justify-between gap-3"
+                  >
+                    <SkeletonBlock className={`h-4 rounded-[6px] ${i === 0 ? 'w-3/4' : i === 1 ? 'w-2/3' : 'w-4/5'}`} />
+                    <SkeletonBlock className="w-4 h-4 rounded-[4px] shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky Bottom Purchase Bar Skeleton */}
+        <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-1.5 shrink-0">
+              <div className="flex items-baseline gap-2">
+                <SkeletonBlock className="h-6 w-16 rounded-[6px]" />
+                <SkeletonBlock className="h-4 w-12 rounded-[5px]" />
+              </div>
+              <SkeletonBlock className="h-3.5 w-14 rounded-[5px]" />
+            </div>
+            <SkeletonBlock className="flex-1 max-w-[62%] h-12 rounded-[14px]" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (variant === 'checkout') {
     return (
       <>
@@ -168,11 +271,11 @@ export function AppPreloader({
           role="status"
           aria-live="polite"
           aria-label={message}
-          className="max-w-2xl mx-auto space-y-4 pb-28"
+          className="w-full space-y-4 pb-28"
         >
           {/* Course Summary Horizontal Card Skeleton */}
           <div className="p-3.5 sm:p-4 rounded-[18px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container flex items-center gap-3.5 sm:gap-4">
-            <SkeletonBlock className="w-[116px] sm:w-[140px] aspect-[16/9] rounded-[12px] shrink-0" />
+            <SkeletonBlock className="w-[116px] sm:w-[140px] aspect-[2/1] rounded-[12px] shrink-0" />
             <div className="min-w-0 flex-1 space-y-2.5">
               <SkeletonBlock className="h-4 w-4/5" />
               <SkeletonBlock className="h-4 w-1/2" />
@@ -240,10 +343,8 @@ export function AppPreloader({
         </div>
 
         {/* Sticky Bottom Slide-to-Pay Skeleton */}
-        <div className="fixed bottom-0 inset-x-0 z-30 px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
-          <div className="max-w-2xl mx-auto">
-            <SkeletonBlock className="h-[58px] w-full rounded-[16px]" />
-          </div>
+        <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-surface-lowest/95 backdrop-blur border-t border-slate-200 dark:border-outline-variant">
+          <SkeletonBlock className="h-[58px] w-full rounded-[16px]" />
         </div>
       </>
     );
@@ -255,7 +356,7 @@ export function AppPreloader({
         role="status"
         aria-live="polite"
         aria-label={message}
-        className="max-w-xl mx-auto py-6 sm:py-10"
+        className="w-full py-6"
       >
         <div className="p-6 sm:p-8 rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container space-y-6">
           <div className="flex flex-col items-center gap-3">
@@ -264,7 +365,7 @@ export function AppPreloader({
             <SkeletonBlock className="h-3.5 w-64 max-w-full" />
           </div>
           <div className="p-3.5 rounded-[14px] border border-slate-200 dark:border-outline-variant flex items-center gap-3.5">
-            <SkeletonBlock className="w-20 aspect-[16/10] rounded-[10px] shrink-0" />
+            <SkeletonBlock className="w-24 aspect-[2/1] rounded-[10px] shrink-0" />
             <div className="flex-1 space-y-2">
               <SkeletonBlock className="h-4 w-3/4" />
               <SkeletonBlock className="h-3 w-2/5" />
@@ -286,13 +387,13 @@ export function AppPreloader({
 
   if (variant === 'courses') {
     return (
-      <div role="status" aria-live="polite" aria-label={message} className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      <div role="status" aria-live="polite" aria-label={message} className="grid grid-cols-1 gap-3.5">
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
             className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container p-3 sm:p-3.5 flex items-center gap-3.5 sm:gap-4"
           >
-            <SkeletonBlock className="w-32 sm:w-40 aspect-[16/9] shrink-0" />
+            <SkeletonBlock className="w-32 sm:w-40 aspect-[2/1] shrink-0" />
             <div className="min-w-0 flex-1 space-y-2.5">
               <SkeletonBlock className="h-4 w-4/5" />
               <div className="flex items-center justify-between gap-2">
@@ -310,7 +411,7 @@ export function AppPreloader({
   if (variant === 'hierarchy') {
     return (
       <div role="status" aria-live="polite" aria-label={message} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 gap-3.5">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div
               key={i}
@@ -503,7 +604,7 @@ export function AppPreloader({
             key={i}
             className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden flex flex-col"
           >
-            <SkeletonBlock className="aspect-[16/10] w-full rounded-none" />
+            <SkeletonBlock className="aspect-[2/1] w-full rounded-none" />
             <div className="p-4 flex-1 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <SkeletonBlock className="h-3.5 w-16 rounded-[6px]" />
@@ -855,7 +956,7 @@ export function AppPreloader({
                 key={i}
                 className="rounded-[16px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container overflow-hidden"
               >
-                <SkeletonBlock className="aspect-[16/9] w-full rounded-none" />
+                <SkeletonBlock className="aspect-[2/1] w-full rounded-none" />
                 <div className="p-4 space-y-2.5">
                   <SkeletonBlock className="h-4 w-4/5" />
                   <SkeletonBlock className="h-3 w-3/5" />

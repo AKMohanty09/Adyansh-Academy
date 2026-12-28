@@ -8,10 +8,6 @@
   "mcqSets": [],
   "questions": [],
   "practiceAttempts": [],
-  "examinations": [],
-  "examSessions": [],
-  "telegramQuizPolls": [],
-  "telegramQuizAnswers": [],
   "payments": [],
   "processedWebhookEvents": [],
   "communities": [],
@@ -74,7 +70,6 @@
       "supportAvailability": "Monday to Saturday, 9:00 AM – 7:00 PM IST"
     }
   },
-  "liveExamSessions": [],
   "bankStatements": [],
   "bankTransactions": [],
   "coupons": [],
@@ -82,8 +77,5 @@
   "categories": [],
   "subcategories": [],
   "teachers": [],
-  "studyMaterials": [],
-  "liveQuizGlobalLock": {
-    "isLocked": false
-  }
+  "studyMaterials": []
 }

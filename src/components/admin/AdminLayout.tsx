@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Users,
   BookOpen,
+  Radio,
   CreditCard,
   FolderTree,
   GraduationCap,
@@ -34,6 +35,7 @@ export type AdminSection =
   | 'teachers'
   | 'students'
   | 'courses'
+  | 'live_classes'
   | 'payments'
   | 'coupons'
   | 'communities'
@@ -49,6 +51,7 @@ export const ADMIN_NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: typ
   { id: 'teachers', label: 'Teacher Management', icon: GraduationCap },
   { id: 'students', label: 'Student Management', icon: Users },
   { id: 'courses', label: 'Course Management', icon: BookOpen },
+  { id: 'live_classes', label: 'Live Classes', icon: Radio },
   { id: 'payments', label: 'Payment Management', icon: CreditCard },
   { id: 'coupons', label: 'Coupons & Discounts', icon: Tag },
   { id: 'communities', label: 'Telegram Groups', icon: MessageSquare },

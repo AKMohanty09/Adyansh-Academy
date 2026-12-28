@@ -87,7 +87,13 @@ export function sanitizeTeacherPublic(t: TeacherAccount, includeCounts = false):
   if (!includeCounts) return withColors;
   const assignedCourseIds = store
     .read()
-    .courses.filter((c) => c.assignedTeacherId === t.id && c.status !== 'archived')
+    .courses
+    .filter(
+      (c) =>
+        (c.assignedTeacherId === t.id ||
+          (Array.isArray(c.teacherIds) && c.teacherIds.includes(t.id))) &&
+        c.status !== 'archived',
+    )
     .map((c) => c.id);
   return {
     ...withColors,
@@ -147,7 +153,11 @@ export function requireTeacherAuth(options?: { allowPasswordChangePending?: bool
 export function verifyTeacherOwnsCourse(teacherId: string, courseId: string): boolean {
   if (!teacherId || !courseId) return false;
   const course = store.read().courses.find((c) => c.id === courseId);
-  return Boolean(course && course.assignedTeacherId === teacherId);
+  return Boolean(
+    course &&
+      (course.assignedTeacherId === teacherId ||
+        (Array.isArray(course.teacherIds) && course.teacherIds.includes(teacherId))),
+  );
 }
 
 export function verifyTeacherOwnsSubject(teacherId: string, subjectId: string): { ok: boolean; courseId?: string } {

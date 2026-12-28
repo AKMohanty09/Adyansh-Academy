@@ -53,6 +53,8 @@ import { sanitizeTelegramHtml } from './src/utils/telegramHtml.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createStudentRouter } from './server/routes/student.ts';
 import { createTeacherAuthRouter, createTeacherRouter } from './server/routes/teacher.ts';
+import { createClassroomRouter } from './server/routes/classroom.ts';
+import { sweepExpiredLivePolls, sweepStaleAttendanceHeartbeats } from './server/liveClassService.ts';
 import {
   RAZORPAY_ORDER_ID_RE,
   RAZORPAY_PAYMENT_ID_RE,
@@ -598,7 +600,7 @@ async function bootstrap() {
   // ---- Readiness Probe (for load balancers / orchestrators) ----
   app.get('/api/ready', async (_req, res) => {
     const dbStatus = store.getStorageStatus();
-    const dbReady = dbStatus.mode !== 'supabase_error';
+    const dbReady = dbStatus.mode !== 'supabase_error' && dbStatus.mode !== 'aws_postgres_error';
     const redisConfigured = appCache.isRedisConfigured();
     const redisOk = redisConfigured ? await appCache.pingRedis() : null;
     const ready = dbReady && (redisOk === null || redisOk);
@@ -951,10 +953,19 @@ async function bootstrap() {
     next();
   };
 
+  // Periodic server-side sweep: close expired live polls & mark dropped student heartbeats offline
+  const liveSweep = setInterval(() => {
+    sweepExpiredLivePolls(undefined, broadcast);
+    sweepStaleAttendanceHeartbeats(broadcast);
+  }, 10_000);
+  liveSweep.unref();
+
   // Mount modular routers (teacher auth & teacher dashboard with larger JSON body cap for study PDFs/images)
   app.use('/api/auth/teacher', createTeacherAuthRouter());
   app.use('/api/teacher/materials', express.json({ limit: '12mb' }));
   app.use('/api/teacher/announcements', express.json({ limit: '6mb' }));
+  app.use('/api/classroom/materials', express.json({ limit: '12mb' }));
+  app.use('/api/classroom', createClassroomRouter(broadcast));
   app.use('/api/teacher', createTeacherRouter(broadcast));
   app.use('/api/admin', autoBroadcastMiddleware('admin'), createAdminRouter(broadcast));
   app.use('/api/student', autoBroadcastMiddleware('student'), createStudentRouter(broadcast));
@@ -1043,6 +1054,7 @@ async function bootstrap() {
     shuttingDown = true;
     console.log(`[Shutdown] Received ${signal}, draining connections...`);
     clearInterval(expirySweep);
+    clearInterval(liveSweep);
     clearInterval(wsHeartbeat);
     for (const client of clients) {
       try {

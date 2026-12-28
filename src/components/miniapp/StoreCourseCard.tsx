@@ -84,8 +84,8 @@ export function StoreCourseCard({
       onClick={() => onSelect(course.id)}
       className="group rounded-[20px] border border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-container hover:border-[var(--brand-primary)]/70 shadow-[0_10px_28px_-14px_rgba(5,21,31,0.14)] dark:shadow-[0_18px_38px_-18px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col h-full transition-all duration-200 cursor-pointer"
     >
-      {/* Crisp 16:9 Cover Image (zero text clutter overlaid) */}
-      <div className="aspect-[16/9] w-full relative overflow-hidden bg-surface-lowest shrink-0">
+      {/* Crisp 2:1 Cover Image (matches 1080x540 thumbnail, zero gaps or cropping) */}
+      <div className="aspect-[2/1] w-full relative overflow-hidden bg-surface-lowest shrink-0">
         {showPhoto ? (
           <>
             {!imgLoaded && (
@@ -107,7 +107,7 @@ export function StoreCourseCard({
           <div className="w-full h-full relative select-none">
             <svg
               aria-hidden="true"
-              viewBox="0 0 640 360"
+              viewBox="0 0 640 320"
               preserveAspectRatio="xMidYMid slice"
               className="absolute inset-0 w-full h-full"
             >
@@ -130,9 +130,9 @@ export function StoreCourseCard({
                   />
                 </pattern>
               </defs>
-              <rect width="640" height="360" fill={`url(#${gradId})`} />
-              <rect width="640" height="360" fill={`url(#${gridId})`} />
-              <rect width="640" height="360" fill={`url(#${glowId})`} />
+              <rect width="640" height="320" fill={`url(#${gradId})`} />
+              <rect width="640" height="320" fill={`url(#${gridId})`} />
+              <rect width="640" height="320" fill={`url(#${glowId})`} />
               <circle cx="535" cy="72" r="142" fill="none" stroke={tone.accentHex} strokeOpacity="0.16" strokeWidth="1.25" />
               <circle cx="535" cy="72" r="96" fill="none" stroke={tone.accentHex} strokeOpacity="0.24" strokeWidth="1.25" strokeDasharray="6 6" />
               <text

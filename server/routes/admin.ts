@@ -190,9 +190,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         students: db.students,
         payments: adminVisiblePayments,
         practiceAttempts: db.practiceAttempts,
-        examinations: [],
-        examSessions: [],
-        telegramQuizAnswers: [],
       },
       days,
       now,
@@ -408,8 +405,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       enrollments: [...db.enrollments],
       payments: [...db.payments],
       practiceAttempts: [...db.practiceAttempts],
-      examSessions: [...db.examSessions],
-      telegramQuizAnswers: [...db.telegramQuizAnswers],
       memberships: [...db.memberships],
       inviteLinks: [...db.inviteLinks],
       supportTickets: [...db.supportTickets],
@@ -420,8 +415,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     db.enrollments = db.enrollments.filter((e) => e.studentId !== student.id);
     db.payments = db.payments.filter((p) => p.studentId !== student.id);
     db.practiceAttempts = db.practiceAttempts.filter((a) => a.studentId !== student.id);
-    db.examSessions = db.examSessions.filter((s) => s.studentId !== student.id);
-    db.telegramQuizAnswers = db.telegramQuizAnswers.filter((a) => a.studentId !== student.id);
     db.memberships = db.memberships.filter((m) => m.studentId !== student.id);
     db.inviteLinks = db.inviteLinks.filter((l) => l.studentId !== student.id);
     db.supportTickets = db.supportTickets.filter((t) => t.studentId !== student.id);
@@ -440,8 +433,6 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       db.enrollments = backup.enrollments;
       db.payments = backup.payments;
       db.practiceAttempts = backup.practiceAttempts;
-      db.examSessions = backup.examSessions;
-      db.telegramQuizAnswers = backup.telegramQuizAnswers;
       db.memberships = backup.memberships;
       db.inviteLinks = backup.inviteLinks;
       db.supportTickets = backup.supportTickets;
@@ -750,6 +741,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
         ? parsed.data.originalPriceInr
         : undefined;
     const db = store.read();
+    const existingTeacherIds = new Set((db.teachers || []).map((t) => t.id));
     const validTeacherIds = Array.from(
       new Set(
         (Array.isArray(parsed.data.teacherIds)
@@ -759,7 +751,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
             : []
         )
           .map((id) => id.trim())
-          .filter(Boolean),
+          .filter((id) => Boolean(id) && existingTeacherIds.has(id)),
       ),
     );
     const course = {
@@ -822,6 +814,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     broadcast('course:updated', { courseId: course.id });
+    if (validTeacherIds.length > 0) {
+      broadcast('teacher:updated', { courseId: course.id });
+    }
     if (createdCommunity) {
       broadcast('community:updated', { communityId: createdCommunity.id, courseId: course.id });
     }
@@ -897,14 +892,26 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
     if (parsed.data.endDate !== undefined) course.endDate = parsed.data.endDate?.trim() || undefined;
     if (parsed.data.categoryId !== undefined) course.categoryId = parsed.data.categoryId || undefined;
     if (parsed.data.subcategoryId !== undefined) course.subcategoryId = parsed.data.subcategoryId || undefined;
+    let teachersChanged = false;
+    const existingTeacherIds = new Set((db.teachers || []).map((t) => t.id));
     if (parsed.data.teacherIds !== undefined) {
-      const cleaned = Array.from(new Set(parsed.data.teacherIds.map((id) => id.trim()).filter(Boolean)));
+      const cleaned = Array.from(
+        new Set(
+          parsed.data.teacherIds
+            .map((id) => id.trim())
+            .filter((id) => Boolean(id) && existingTeacherIds.has(id)),
+        ),
+      );
+      const prevKey = (Array.isArray(backup.teacherIds) ? backup.teacherIds : backup.assignedTeacherId ? [backup.assignedTeacherId] : []).join(',');
       course.teacherIds = cleaned.length > 0 ? cleaned : undefined;
       course.assignedTeacherId = cleaned[0] || undefined;
+      teachersChanged = cleaned.join(',') !== prevKey;
     } else if (parsed.data.assignedTeacherId !== undefined) {
-      const single = parsed.data.assignedTeacherId || undefined;
+      const rawSingle = (parsed.data.assignedTeacherId || '').trim();
+      const single = rawSingle && existingTeacherIds.has(rawSingle) ? rawSingle : undefined;
       course.assignedTeacherId = single;
       course.teacherIds = single ? [single] : undefined;
+      teachersChanged = (single || '') !== (backup.assignedTeacherId || '');
     }
     if (parsed.data.courseIsFor !== undefined) course.courseIsFor = normalizeCourseIsFor(parsed.data.courseIsFor) || undefined;
     if (parsed.data.faqs !== undefined) course.faqs = sanitizeCourseFaqs(parsed.data.faqs);
@@ -928,6 +935,9 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
       return;
     }
     broadcast('course:updated', { courseId: course.id });
+    if (teachersChanged) {
+      broadcast('teacher:updated', { courseId: course.id });
+    }
     res.json({ course });
   });
 
@@ -3331,7 +3341,7 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   });
 
   router.post('/database/reconnect', async (_req, res) => {
-    const database = await store.reconnectSupabase();
+    const database = await store.reconnectDatabase();
     res.json({ database });
   });
 
@@ -3341,14 +3351,15 @@ export function createAdminRouter(broadcast: (event: string, payload: unknown) =
   });
 
   router.post('/database/sync-now', async (req, res) => {
-    const result = await store.forceSyncSupabase();
+    const result = await store.forceSyncDatabase();
+    const dbLabel = result.database.provider === 'aws_postgres' ? 'AWS RDS PostgreSQL' : 'Supabase';
     store.addAudit(
       actor(req),
-      'Supabase Full Sync Triggered',
+      `${dbLabel} Full Sync Triggered`,
       'database',
-      'supabase',
+      result.database.provider,
       result.ok
-        ? 'Force-pushed all in-memory records to Supabase cleanly.'
+        ? `Force-pushed all in-memory records to ${dbLabel} cleanly.`
         : `Completed with errors: ${result.error || 'Unknown error'}`,
     );
     res.status(result.ok ? 200 : 207).json(result);

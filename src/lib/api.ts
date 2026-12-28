@@ -110,6 +110,26 @@ export const teacherApi = {
     request<T>(url, { method: 'DELETE' }, teacherToken, meta),
 };
 
+export function getTokenForRole(role: 'admin' | 'teacher' | 'student'): string | null {
+  if (role === 'admin') return adminToken;
+  if (role === 'teacher') return teacherToken;
+  return studentToken;
+}
+
+export function createClassroomApi(role: 'admin' | 'teacher' | 'student') {
+  const token = () => getTokenForRole(role);
+  const roleHeaders = { 'X-Portal-Role': role };
+  return {
+    get: <T>(url: string) => request<T>(url, { headers: roleHeaders }, token()),
+    post: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+      request<T>(url, { method: 'POST', headers: roleHeaders, body: JSON.stringify(body) }, token(), meta),
+    patch: <T>(url: string, body: unknown, meta?: RequestLoaderMeta) =>
+      request<T>(url, { method: 'PATCH', headers: roleHeaders, body: JSON.stringify(body) }, token(), meta),
+    del: <T>(url: string, meta?: RequestLoaderMeta) =>
+      request<T>(url, { method: 'DELETE', headers: roleHeaders }, token(), meta),
+  };
+}
+
 export async function downloadProtectedFile(
   url: string,
   fallbackFilename: string,

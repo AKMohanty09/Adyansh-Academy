@@ -75,6 +75,12 @@ const TeacherAnnouncementsView = lazy(() =>
 const TeacherProfileView = lazy(() =>
   import('./components/teacher/TeacherProfileView').then((m) => ({ default: m.TeacherProfileView })),
 );
+const LiveClassesManager = lazy(() =>
+  import('./components/classroom/LiveClassesManager').then((m) => ({ default: m.LiveClassesManager })),
+);
+const LiveClassroomPage = lazy(() =>
+  import('./components/classroom/LiveClassroomPage').then((m) => ({ default: m.LiveClassroomPage })),
+);
 import {
   APP_NAVIGATE_EVENT,
   DEFAULT_BUSINESS_IDENTITY,
@@ -269,6 +275,7 @@ export default function App() {
 
   const navigateAdminSection = useCallback((nextSection: AdminSection) => {
     setHeaderOverride(null);
+    setActiveAdminLiveClassId(null);
     setSection(nextSection);
     navigateToPath(getAdminSectionPath(nextSection));
   }, []);
@@ -276,6 +283,7 @@ export default function App() {
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [communityRoute, setCommunityRoute] = useState<CommunitiesRouteTarget | null>(null);
   const [headerOverride, setHeaderOverride] = useState<AdminHeaderOverride | null>(null);
+  const [activeAdminLiveClassId, setActiveAdminLiveClassId] = useState<string | null>(null);
 
   // Teacher Portal State
   const [teacherAuth, setTeacherAuth] = useState<{
@@ -292,6 +300,7 @@ export default function App() {
   });
   const [teacherHeaderOverride, setTeacherHeaderOverride] = useState<TeacherHeaderOverride | null>(null);
   const [teacherCourseTarget, setTeacherCourseTarget] = useState('');
+  const [activeTeacherLiveClassId, setActiveTeacherLiveClassId] = useState<string | null>(null);
 
   useEffect(() => {
     if (
@@ -305,6 +314,7 @@ export default function App() {
 
   const navigateTeacherSection = useCallback((next: TeacherNavSection) => {
     setTeacherHeaderOverride(null);
+    setActiveTeacherLiveClassId(null);
     setTeacherSection(next);
     navigateToPath(getTeacherSectionPath(next));
   }, []);
@@ -588,7 +598,13 @@ export default function App() {
           onToggleTheme={toggleTheme}
           pathname={pathname}
           search={searchStr}
-          refreshSignal={signals.courses + signals.payments + signals.exams + signals.settings}
+          refreshSignal={
+            signals.courses +
+            signals.payments +
+            signals.exams +
+            signals.settings +
+            signals.live_classes
+          }
         />
       </Suspense>
     );
@@ -618,6 +634,17 @@ export default function App() {
             navigateToPath('/teacher/login');
           }}
         />
+      );
+    } else if (activeTeacherLiveClassId) {
+      content = (
+        <Suspense fallback={<AppPreloader brand={brand} message="Opening live classroom..." />}>
+          <LiveClassroomPage
+            classId={activeTeacherLiveClassId}
+            role="teacher"
+            refreshSignal={signals.live_classes}
+            onBack={() => setActiveTeacherLiveClassId(null)}
+          />
+        </Suspense>
       );
     } else {
       content = (
@@ -670,6 +697,13 @@ export default function App() {
                 refreshSignal={signals.courses + signals.announcements}
               />
             )}
+            {teacherSection === 'live_classes' && (
+              <LiveClassesManager
+                role="teacher"
+                refreshSignal={signals.live_classes + signals.courses}
+                onEnterClassroom={(classId) => setActiveTeacherLiveClassId(classId)}
+              />
+            )}
             {teacherSection === 'announcements' && (
               <TeacherAnnouncementsView refreshSignal={signals.announcements} />
             )}
@@ -697,6 +731,17 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onAuthenticated={(admin) => setAuthStatus((prev) => ({ ...prev, setupRequired: false, admin }))}
       />
+    );
+  } else if (activeAdminLiveClassId) {
+    content = (
+      <Suspense fallback={<AppPreloader brand={brand} message="Opening live classroom..." />}>
+        <LiveClassroomPage
+          classId={activeAdminLiveClassId}
+          role="admin"
+          refreshSignal={signals.live_classes}
+          onBack={() => setActiveAdminLiveClassId(null)}
+        />
+      </Suspense>
     );
   } else {
     content = (
@@ -757,6 +802,13 @@ export default function App() {
           {section === 'students' && <StudentsView refreshSignal={signals.students} />}
           {section === 'courses' && (
             <CoursesView refreshSignal={signals.courses} onHeaderChange={setHeaderOverride} />
+          )}
+          {section === 'live_classes' && (
+            <LiveClassesManager
+              role="admin"
+              refreshSignal={signals.live_classes + signals.courses}
+              onEnterClassroom={(classId) => setActiveAdminLiveClassId(classId)}
+            />
           )}
           {section === 'payments' && (
             <PaymentsView refreshSignal={signals.payments} onHeaderChange={setHeaderOverride} />

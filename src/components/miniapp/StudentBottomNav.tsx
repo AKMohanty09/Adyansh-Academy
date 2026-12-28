@@ -53,7 +53,7 @@ export function StudentBottomNav({
   return (
     <div
       aria-hidden="false"
-      className="md:hidden fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-5"
+      className="fixed left-1/2 -translate-x-1/2 w-full max-w-[430px] bottom-0 z-40 pointer-events-none px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-5"
     >
       {/* Subtle bottom gradient fade so content glides seamlessly behind the dock */}
       <div

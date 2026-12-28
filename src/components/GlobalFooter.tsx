@@ -10,9 +10,10 @@ import type { PublicBrandInfo } from '../shared/types';
 
 interface GlobalFooterProps {
   brand: PublicBrandInfo;
+  compact?: boolean;
 }
 
-export function GlobalFooter({ brand }: GlobalFooterProps) {
+export function GlobalFooter({ brand, compact = false }: GlobalFooterProps) {
   const identity = resolveBusinessIdentity(brand.businessIdentity, brand.supportContact);
 
   const handleNavClick = (e: MouseEvent<HTMLAnchorElement>, path: string) => {
@@ -23,10 +24,20 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
   };
 
   return (
-    <footer className="w-full border-t border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-700 dark:text-on-surface-variant pt-10 pb-12 sm:pt-12 sm:pb-14 px-4 sm:px-8 lg:px-12 transition-colors">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10">
+    <footer
+      className={`w-full border-t border-slate-200 dark:border-outline-variant bg-white dark:bg-surface-low text-slate-700 dark:text-on-surface-variant transition-colors ${
+        compact ? 'pt-8 pb-10 px-4' : 'pt-10 pb-12 sm:pt-12 sm:pb-14 px-4 sm:px-8 lg:px-12'
+      }`}
+    >
+      <div
+        className={
+          compact
+            ? 'w-full grid grid-cols-1 gap-7'
+            : 'max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10'
+        }
+      >
         {/* Brand & Legal Ownership Column */}
-        <div className="md:col-span-5 space-y-4">
+        <div className={compact ? 'space-y-4' : 'md:col-span-5 space-y-4'}>
           <div className="flex items-center gap-3">
             <BrandLogo
               name={brand.platformName}
@@ -44,7 +55,7 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
               </p>
             </div>
           </div>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-on-surface-variant leading-relaxed">
+          <p className={compact ? 'text-xs text-slate-600 dark:text-on-surface-variant leading-relaxed' : 'text-xs sm:text-sm text-slate-600 dark:text-on-surface-variant leading-relaxed'}>
             {brand.platformName} is an online learning platform providing educational courses, competitive examination preparation, practice tests and digital learning resources.
           </p>
           <div className="p-3.5 rounded-[12px] border border-slate-200 dark:border-outline-variant bg-slate-50 dark:bg-surface-lowest space-y-1 text-xs">
@@ -58,11 +69,11 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
         </div>
 
         {/* Dedicated Public Pages Navigation Column */}
-        <div className="md:col-span-4 space-y-3">
+        <div className={compact ? 'space-y-3' : 'md:col-span-4 space-y-3'}>
           <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-on-surface">
             Information &amp; Policies
           </h4>
-          <ul className="space-y-2 text-xs sm:text-sm font-medium">
+          <ul className={compact ? 'space-y-2 text-xs font-medium' : 'space-y-2 text-xs sm:text-sm font-medium'}>
             {LEGAL_PAGE_ROUTES.map((route) => (
               <li key={route.slug}>
                 <a
@@ -78,7 +89,7 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
         </div>
 
         {/* Contact & Verification Column */}
-        <div className="md:col-span-3 space-y-3">
+        <div className={compact ? 'space-y-3' : 'md:col-span-3 space-y-3'}>
           <h4 className="font-display text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-on-surface">
             Support &amp; Operations
           </h4>
@@ -124,7 +135,13 @@ export function GlobalFooter({ brand }: GlobalFooterProps) {
       </div>
 
       {/* Bottom Copyright Bar */}
-      <div className="max-w-7xl mx-auto mt-8 sm:mt-10 pt-5 sm:pt-6 border-t border-slate-200/80 dark:border-outline-variant flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline text-center sm:text-left">
+      <div
+        className={`pt-5 border-t border-slate-200/80 dark:border-outline-variant flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-outline ${
+          compact
+            ? 'mt-7 flex-col text-center'
+            : 'max-w-7xl mx-auto mt-8 sm:mt-10 sm:pt-6 flex-col sm:flex-row text-center sm:text-left'
+        }`}
+      >
         <p>&copy; 2026 {brand.platformName}. All rights reserved.</p>
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
           <a
